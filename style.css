@@ -535,3 +535,7 @@ a { color: var(--rg-clair); }
 .devis-grille .stk-cherche { width: auto; }
 .ligne-marge .marge { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; }
 .ligne-marge .marge b { margin-left: auto; }
+
+/* Inventaire (30/11/2026) : module partagé avec le PC (inventaire.css) ; 7 boutons dans le dock → plus étroits sur téléphone. */
+.inv-hote-mobile .inv { background: transparent; padding: 0 0 20px; min-height: 0; }
+@media (max-width: 480px) { .dock { gap: 2px; padding: 6px; } .dock button { width: 47px; font-size: 8.5px; } }

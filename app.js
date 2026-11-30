@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.166"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.167"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -70,7 +70,7 @@
   let margeCachee = (() => { try { return localStorage.getItem(CLE_MARGE) === '1'; } catch { return false; } })();
   const boutonMarge = () => `<button type="button" class="oeil-marge" data-marge aria-pressed="${margeCachee}" aria-label="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}" title="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}">${ico(margeCachee ? 'oeilBarre' : 'oeil', 18)}</button>`;
   const blocMarge = (v) => `<span class="marge">${margeCachee ? '' : `Marge <b>${euros(v)}</b>`}${boutonMarge()}</span>`;
-  const ROUTES = /^(accueil|agenda|taches|messages|clients|stock|devis)$/;
+  const ROUTES = /^(accueil|agenda|taches|messages|clients|stock|devis|inventaire)$/;
   const moi = () => (S.user ? S.user.id : null);
   const profil = (id) => S.profils.find((p) => p.id === id);
   const visible = (m) => !((m.de === moi() && m.masque_de) || (m.a === moi() && m.masque_a));
@@ -163,7 +163,7 @@
     const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
     const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
     const r = S.route;
-    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'devis' ? pageDevis() : pageAccueil();
+    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
     const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
     const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart } : null;
@@ -174,6 +174,7 @@
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
     const f2 = app.querySelector('.fil'); if (f2) f2.scrollTop = garderDefilement && yFil !== null && !enBas ? yFil : f2.scrollHeight;
     if (garderDefilement) window.scrollTo(0, y);
+    if (r === 'inventaire') placerInventaire();
     chargerImages();
     if (S.route === 'conv' && S.conv && document.visibilityState === 'visible') marquerLus(S.conv);
     const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route;
@@ -181,10 +182,80 @@
   }
   function aller(r) { S.route = r; S.feuille = null; rendre(); window.scrollTo(0, 0); }
 
+  // ---------- Inventaire (30/11/2026) : LE MÊME module que le logiciel PC (app/js/erp-inventaire.js + css/inventaire.css,
+  // copiés par construire.js avec js/erp-donnees.js). Seule la source des données est propre au téléphone / à la tablette :
+  // CRM = crm/crm.json (modifierCRM : relu juste avant chaque envoi → pas de collision avec les PC) ; articles = table
+  // crm_produits (lus à la demande, réécrits à la fin de l'inventaire). Le module garde son écran entre deux rendre().
+  const INV = { hote: null, module: null };
+  const propreRech = (q) => String(q || '').replace(/[,()*%\\]/g, ' ').trim();
+  const lignesProduits = (data) => (data || []).map((x) => x.data).filter((p) => p && p.id);
+  const sourceInventaire = {
+    db: () => S.crm || {},
+    async produits(ids) {
+      const l = []; const u = [...new Set(ids)].filter(Boolean);
+      for (let i = 0; i < u.length; i += 150) {
+        const { data, error } = await sb.from('crm_produits').select('id,data').eq('supprime', false).in('id', u.slice(i, i + 150));
+        if (error) throw new Error(error.message);
+        lignesProduits(data).forEach((p) => { l.push(p); S.produitsCache[p.id] = p; });
+      }
+      return l;
+    },
+    // Douchette / Entrée : code-barres ou référence exacts, sinon recherche large.
+    async chercher(q) {
+      const t = propreRech(q); if (!t) return [];
+      const cb = t.replace(/\s/g, '');
+      const { data: ex, error } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ean.eq.${cb},ref.ilike.${t}`).limit(8);
+      if (error) throw new Error(error.message);
+      if (ex && ex.length) return lignesProduits(ex);
+      const { data, error: e2 } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ref.ilike.%${t}%,ean.ilike.%${t}%,data->>libelle.ilike.%${t}%,marque.ilike.%${t}%`).limit(8);
+      if (e2) throw new Error(e2.message);
+      return lignesProduits(data);
+    },
+    // Menu déroulant : références et codes-barres qui commencent par la saisie, puis le reste.
+    async suggestions(q) {
+      const t = propreRech(q); if (t.length < 2) return [];
+      const { data: deb } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ref.ilike.${t}%,ean.ilike.${t}%`).order('ref').limit(8);
+      const l = lignesProduits(deb);
+      if (l.length < 8) {
+        const { data: aut } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ref.ilike.%${t}%,data->>libelle.ilike.%${t}%,marque.ilike.%${t}%`).limit(8);
+        lignesProduits(aut).forEach((p) => { if (!l.some((y) => y.id === p.id)) l.push(p); });
+      }
+      return l.slice(0, 8);
+    },
+    modifier: (fn) => modifierCRM((db) => fn(db)),
+    // Fin : articles relus sur le serveur, inventaire terminé dans crm.json (mouvements, bilan), puis fiches articles réécrites.
+    async finir(id) {
+      const D = window.FMDERP; const x0 = ((S.crm && S.crm.inventaires) || []).find((y) => y.id === id); if (!x0) throw new Error('Inventaire introuvable.');
+      const frais = await sourceInventaire.produits(x0.lignes.map((l) => l.produit)); let finaux = [];
+      await modifierCRM((db) => {
+        const x = (db.inventaires || []).find((y) => y.id === id); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est déjà terminé ou supprimé.');
+        if (!Array.isArray(db.mouvements)) db.mouvements = [];
+        const copies = JSON.parse(JSON.stringify(frais)); D.inventaire.finir({ ...db, produits: copies }, x); finaux = copies;
+      });
+      let err = null;
+      for (let essai = 0; essai < 3; essai++) {
+        const { error } = await sb.from('crm_produits').upsert(finaux.map((p) => ({ id: String(p.id), data: p, supprime: false, poste: 'mobile-' + moi() })), { onConflict: 'id' });
+        err = error; if (!error) break;
+      }
+      if (err) throw new Error('inventaire terminé mais stock des articles pas enregistré (' + err.message + ') : prévenez avant de recompter');
+      try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+    },
+  };
+  function placerInventaire() {
+    const place = app.querySelector('[data-inv-place]'); if (!place || !window.FMDERP || !window.FMDERP.inventaire) return;
+    const actif = INV.hote && INV.hote.contains(document.activeElement) ? document.activeElement : null;
+    if (!INV.hote) { INV.hote = document.createElement('div'); INV.hote.className = 'inv-hote-mobile'; }
+    place.replaceWith(INV.hote);
+    window.FMDERP.MOI = nomDe(S.profil);
+    if (!INV.module) INV.module = window.FMDERP.inventaire.monter(INV.hote, { source: sourceInventaire, notifier: toast, marque: 'FMD · Stock' });
+    if (actif && actif.isConnected) actif.focus({ preventScroll: true });
+  }
+
+
   function dock() {
     const n = nonLus();
     const b = (r, nom, lib, autres = [], attr = '') => `<button type="button" ${attr || `data-aller="${r}"`} class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}">${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
-    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('devis', 'devis', 'Devis', [], 'data-dock-devis')}${b('stock', 'stock', 'Stock')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
+    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('devis', 'devis', 'Devis', [], 'data-dock-devis')}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
   }
   const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></header>`;
 

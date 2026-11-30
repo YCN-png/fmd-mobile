@@ -1,0 +1,134 @@
+/* FMD — module INVENTAIRE, styles PARTAGÉS par le logiciel PC (app/index.html) et FMD Mobile / tablette (copié par
+   mobile/construire.js). D.A. de FMD Mobile : fond noir, widgets en verre, gros boutons rose gold, toujours sombre.
+   Voir js/erp-inventaire.js. */
+/* Dans le CRM du PC : la page prend toute la place, fond noir. */
+.page-erp .erp-contenu:has(.inv-hote) { padding: 0; max-width: none; }
+.page-erp .erp-page:has(.inv-hote) { background: #080808; }
+.inv-hote, .inv-hote > .inv { min-height: 100%; }
+/* ---------- CRM › Inventaire (30 nov. 2026, js/erp-inventaire.js) ----------
+   Demande : « un truc simple, comme la version tablette / mobile » → même D.A. que FMD Mobile (mobile/style.css) :
+   fond noir, widgets en verre, gros boutons rose gold, toujours sombre (même en mode clair du CRM). */
+.inv { --noir: #080808; --rg-clair: #F7DAC5; --champagne: #EAC2A9; --rg: #C9987D; --cuivre: #6F4A3C; --texte: #F5EFEA; --texte-3: #C9AFA0;
+  --ligne: rgba(247,218,197,.14); --ligne-forte: rgba(247,218,197,.24); --verre: linear-gradient(160deg, rgba(255,255,255,.075), rgba(255,255,255,.02));
+  --metal: linear-gradient(135deg, #F7DAC5, #C9987D 55%, #A3735C); --vert: #8FD3A8; --rouge: #F3A88F;
+  position: relative; min-height: 100%; padding: 22px clamp(14px, 3vw, 34px) 40px;
+  background: radial-gradient(520px 520px at -8% -12%, rgba(201,152,125,.28), transparent 70%), radial-gradient(480px 480px at 108% 108%, rgba(111,74,60,.38), transparent 70%), var(--noir);
+  color: var(--texte); font-family: Montserrat, system-ui, sans-serif; color-scheme: dark; }
+.inv * { box-sizing: border-box; }
+.inv :where(button, input) { font: inherit; color: inherit; }
+.inv-entete { display: flex; align-items: center; gap: 14px; margin: 0 0 20px; }
+.inv-entete > div:not(.inv-compteur) { flex: 1; min-width: 0; }
+.inv-entete small { display: block; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--texte-3); margin-bottom: 4px; }
+.inv-entete h1 { margin: 0; font: 700 clamp(24px, 3vw, 32px)/1.1 'Montserrat Alternates', Montserrat, sans-serif; color: var(--texte); }
+.inv-retour { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--ligne); background: rgba(255,255,255,.06); color: var(--rg-clair) !important; font-size: 24px; line-height: 1; cursor: pointer; }
+.inv-compteur { flex: none; display: grid; justify-items: center; padding: 8px 16px; border-radius: 18px; background: var(--verre); border: 1px solid var(--ligne); }
+.inv-compteur b { font: 700 24px 'Montserrat Alternates', Montserrat, sans-serif; color: var(--champagne); }
+.inv-compteur span { font-size: 11px; color: var(--texte-3); }
+.inv-h2 { margin: 26px 2px 12px; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--texte-3); font-weight: 600; }
+.inv-vide { color: var(--texte-3); font-size: 14px; padding: 6px 2px; }
+.inv-aide { color: var(--texte-3); font-size: 12.5px; margin: -4px 0 12px; }
+.inv-gros { width: 100%; min-height: 64px; border: 0; border-radius: 22px; background: var(--metal); color: var(--noir) !important; font: 700 17px Montserrat, sans-serif; letter-spacing: .04em; cursor: pointer; box-shadow: 0 0 34px -6px rgba(247,218,197,.55); }
+.inv-gros:hover { filter: brightness(1.05); }
+.inv-btn-metal { min-height: 52px; border: 0; border-radius: 18px; background: var(--metal); color: var(--noir) !important; font-weight: 700; font-size: 15px; padding: 0 20px; cursor: pointer; box-shadow: 0 0 26px -8px rgba(247,218,197,.55); }
+.inv-btn-verre { min-height: 52px; border-radius: 18px; border: 1px solid var(--ligne-forte); background: rgba(255,255,255,.06); font-weight: 600; font-size: 14px; padding: 0 18px; cursor: pointer; }
+.inv-btn-verre.danger, .inv-lien.danger { color: var(--rouge); }
+.inv-lien { border: 0; background: none; padding: 6px 0; cursor: pointer; text-decoration: underline; font-size: 13px; justify-self: start; }
+.inv-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.inv-carte { display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 18px; border-radius: 24px; background: var(--verre); border: 1px solid var(--ligne); cursor: pointer; }
+.inv-carte:hover { border-color: var(--ligne-forte); }
+.inv-carte-t { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 16px; }
+.inv-carte-s { font-size: 12.5px; color: var(--texte-3); }
+.inv-carte-c { display: flex; gap: 14px; font-size: 13px; font-weight: 600; }
+.inv-pastille { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 99px; flex: none; }
+.inv-pastille.cours { background: rgba(234,194,169,.18); color: var(--champagne); }
+.inv-pastille.ok { background: rgba(143,211,168,.16); color: var(--vert); }
+.inv .moins { color: var(--rouge); }
+.inv .plus { color: var(--vert); }
+.inv-scan { display: flex; gap: 10px; padding: 10px; border-radius: 26px; background: linear-gradient(160deg, rgba(247,218,197,.16), rgba(111,74,60,.12)); border: 1px solid var(--ligne-forte); box-shadow: 0 0 40px -12px rgba(234,194,169,.4); }
+.inv-scan-champ { position: relative; flex: 1; min-width: 0; }
+.inv-scan input { width: 100%; min-height: 56px; padding: 0 18px; border-radius: 18px; border: 1px solid var(--ligne); background: rgba(0,0,0,.35); font-size: 18px; outline: none; }
+.inv-scan input:focus { border-color: var(--rg); }
+.inv-video { width: 100%; max-height: 280px; object-fit: cover; margin-top: 12px; border-radius: 22px; border: 1px solid var(--ligne-forte); background: #000; }
+.inv-choix { margin-top: 12px; padding: 14px; border-radius: 22px; background: var(--verre); border: 1px solid var(--ligne); display: grid; gap: 8px; }
+.inv-choix p { margin: 0 0 4px; color: var(--texte-3); font-size: 13.5px; }
+.inv-choix button { display: flex; gap: 8px; align-items: baseline; text-align: left; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--ligne); background: rgba(255,255,255,.04); cursor: pointer; }
+.inv-choix button small { margin-left: auto; color: var(--texte-3); flex: none; }
+.inv-article { margin-top: 14px; padding: 18px; border-radius: 26px; background: var(--verre); border: 1px solid var(--ligne-forte); }
+.inv-article-t { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.inv-article-t img, .inv-article-i { width: 64px; height: 64px; flex: none; border-radius: 16px; object-fit: contain; background: #fff; }
+.inv-article-i { display: grid; place-items: center; background: rgba(255,255,255,.06) !important; color: var(--champagne); font-size: 26px; }
+.inv-article-t b { display: block; font-size: 18px; }
+.inv-article-t small { display: block; color: var(--texte-3); font-size: 12.5px; margin-top: 3px; }
+.inv-chiffres { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.inv-chiffre { padding: 12px 14px; border-radius: 18px; background: rgba(255,255,255,.04); border: 1px solid var(--ligne); display: grid; gap: 2px; }
+.inv-chiffre span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--texte-3); }
+.inv-chiffre b { font: 700 26px 'Montserrat Alternates', Montserrat, sans-serif; }
+.inv-chiffre small { font-size: 11px; color: var(--texte-3); }
+.inv-chiffre.fort { background: linear-gradient(160deg, rgba(247,218,197,.16), rgba(111,74,60,.12)); border-color: var(--ligne-forte); }
+.inv-chiffre.fort b { color: var(--champagne); }
+.inv-deja { margin: 14px 0 0; padding: 10px 14px; border-radius: 14px; background: rgba(234,194,169,.12); color: var(--champagne); font-size: 13.5px; }
+.inv-compte { margin-top: 16px; display: grid; gap: 10px; }
+.inv-compte label { font-size: 13px; color: var(--texte-3); }
+.inv-qte { display: flex; gap: 10px; }
+.inv-qte button { width: 64px; min-height: 64px; flex: none; border-radius: 18px; border: 1px solid var(--ligne-forte); background: rgba(255,255,255,.06); font-size: 28px; cursor: pointer; }
+.inv-qte input { flex: 1; min-width: 0; min-height: 64px; text-align: center; border-radius: 18px; border: 1px solid var(--rg); background: rgba(0,0,0,.35); font: 700 30px 'Montserrat Alternates', Montserrat, sans-serif; outline: none; }
+.inv-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.inv-actions .inv-btn-metal { flex: 1 1 220px; }
+.inv-liste { display: grid; gap: 8px; }
+.inv-ligne { display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 16px; border-radius: 18px; background: var(--verre); border: 1px solid var(--ligne); cursor: pointer; }
+.inv-ligne-n { flex: 1; min-width: 0; font-size: 14px; }
+.inv-ligne-n small, .inv-ligne-q small { display: block; color: var(--texte-3); font-size: 11.5px; }
+.inv-ligne-q { text-align: right; font-size: 18px; }
+.inv-ecart { display: inline-block; min-width: 54px; text-align: center; padding: 6px 10px; border-radius: 99px; font-weight: 700; font-size: 14px; background: rgba(255,255,255,.06); }
+.inv-ecart.moins { background: rgba(243,168,143,.16); }
+.inv-ecart.plus { background: rgba(143,211,168,.16); }
+.inv-ecart.juste { color: var(--texte-3); }
+.inv-pied { display: flex; gap: 12px; align-items: center; margin-top: 28px; flex-wrap: wrap; }
+.inv-pied .inv-gros { flex: 1 1 320px; width: auto; }
+.inv-tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.inv-tuile { padding: 18px; border-radius: 24px; background: var(--verre); border: 1px solid var(--ligne); display: grid; gap: 4px; }
+.inv-tuile span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--texte-3); }
+.inv-tuile b { font: 700 28px 'Montserrat Alternates', Montserrat, sans-serif; color: var(--texte); }
+.inv-tuile small { font-size: 12px; color: var(--texte-3); }
+.inv-tuile.moins { background: linear-gradient(160deg, rgba(243,168,143,.16), rgba(243,168,143,.04)); }
+.inv-tuile.moins b { color: var(--rouge); }
+.inv-tuile.plus { background: linear-gradient(160deg, rgba(143,211,168,.14), rgba(143,211,168,.03)); }
+.inv-tuile.plus b { color: var(--vert); }
+.inv-bloc { margin-top: 16px; padding: 18px; border-radius: 24px; background: var(--verre); border: 1px solid var(--ligne); }
+.inv-bloc h2 { margin: 0 0 12px; font-size: 16px; color: var(--texte); }
+.inv-barre { display: grid; grid-template-columns: minmax(140px, 1.2fr) 2fr auto; gap: 12px; align-items: center; padding: 6px 0; font-size: 13.5px; }
+.inv-barre span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-barre small { color: var(--texte-3); }
+.inv-barre i { display: block; height: 10px; border-radius: 99px; background: rgba(255,255,255,.06); position: relative; overflow: hidden; }
+.inv-barre i::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: var(--l); border-radius: 99px; background: linear-gradient(90deg, #F3A88F, #C9987D); }
+.inv-barre b { color: var(--rouge); white-space: nowrap; }
+.inv-table-zone { overflow-x: auto; }
+.inv-table { width: 100%; border-collapse: collapse; font-size: 13.5px; color: var(--texte); }
+.inv-table th { text-align: left; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--texte-3); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--ligne-forte); white-space: nowrap; }
+.inv-table td { padding: 10px; border-bottom: 1px solid var(--ligne); vertical-align: top; }
+.inv-table td small { display: block; color: var(--texte-3); font-size: 11.5px; }
+.inv-table .nb { text-align: right; white-space: nowrap; }
+@media (max-width: 700px) { .inv-scan { flex-wrap: wrap; } .inv-scan .inv-btn-metal { flex: 1; } .inv-barre { grid-template-columns: 1fr auto; } .inv-barre i { grid-column: 1 / -1; } }
+
+/* Menu déroulant des suggestions de l'inventaire (30 nov. 2026) */
+.inv-sugg { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 8px); max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; border-radius: 20px; background: rgba(20,16,14,.97); border: 1px solid var(--ligne-forte); box-shadow: 0 24px 50px -16px rgba(0,0,0,.9), 0 0 30px -14px rgba(234,194,169,.4); backdrop-filter: blur(14px); }
+.inv-sugg button { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; cursor: pointer; }
+.inv-sugg button:hover, .inv-sugg button.actif { background: rgba(247,218,197,.12); }
+.inv-sugg img, .inv-sugg-i { width: 40px; height: 40px; flex: none; border-radius: 10px; object-fit: contain; background: #fff; }
+.inv-sugg-i { display: grid; place-items: center; background: rgba(255,255,255,.06); color: var(--champagne); }
+.inv-sugg-n { flex: 1; min-width: 0; }
+.inv-sugg-n b { display: block; font-size: 15px; }
+.inv-sugg-n small { display: block; color: var(--texte-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-sugg-s { flex: none; text-align: right; }
+.inv-sugg-s b { display: block; font: 700 17px 'Montserrat Alternates', Montserrat, sans-serif; color: var(--champagne); }
+.inv-sugg-s small { color: var(--texte-3); font-size: 11px; }
+
+/* Fenêtre de confirmation du module (même aspect sur PC et tablette) */
+.inv-modale { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: rgba(8,8,8,.6); backdrop-filter: blur(6px); }
+.inv-modale-boite { width: min(520px, 100%); padding: 24px; border-radius: 28px; background: #141010; border: 1px solid rgba(247,218,197,.24); color: #F5EFEA; box-shadow: 0 30px 60px -20px rgba(0,0,0,.9); font-family: Montserrat, system-ui, sans-serif; }
+.inv-modale-boite h2 { margin: 0 0 10px; font: 700 20px 'Montserrat Alternates', Montserrat, sans-serif; }
+.inv-modale-boite p { margin: 0 0 18px; color: #E6D6CC; font-size: 14.5px; line-height: 1.5; }
+.inv-modale-boite .moins { color: #F3A88F; } .inv-modale-boite .plus { color: #8FD3A8; }
+.inv-modale-boite .inv-btn-metal { min-height: 48px; border: 0; border-radius: 16px; background: linear-gradient(135deg, #F7DAC5, #C9987D 55%, #A3735C); color: #080808; font-weight: 700; padding: 0 18px; cursor: pointer; font-family: inherit; }
+.inv-modale-boite .inv-btn-verre { min-height: 48px; border-radius: 16px; border: 1px solid rgba(247,218,197,.24); background: rgba(255,255,255,.06); color: #F5EFEA; font-weight: 600; padding: 0 18px; cursor: pointer; font-family: inherit; }
+.inv-table td:first-child { min-width: 190px; }

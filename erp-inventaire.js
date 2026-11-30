@@ -1,0 +1,410 @@
+// FMD — module INVENTAIRE, UN SEUL module pour le logiciel PC (CRM › Inventaire) et FMD Mobile / tablette (onglet Inventaire).
+// 30 nov. 2026, demande : « créer un nouvel inventaire, nommé avec le jour, le mois et l'année ; je scanne l'article (sinon je
+// tape la référence), ça me dit combien il y en a en stock en rayon et en virtuel (commande fournisseur qui arrive, commande
+// client qui part) ; tout est relié et synchronisé ; FINIR L'INVENTAIRE → analyse des pertes et des surplus par rapport à ce
+// qu'on a acheté et vendu ; D.A. simple comme la version mobile / tablette ». Puis : « je veux l'inventaire sur la tablette,
+// sans dupliquer le module : un seul et même module pour la synchro, dans deux endroits ».
+//
+// Ce fichier contient TOUT : calculs, écrans, styles (css/inventaire.css). Il est chargé tel quel par app/index.html (PC) et
+// copié dans FMD Mobile par mobile/construire.js (avec js/erp-donnees.js pour les règles du stock). Seule différence : la
+// « source » des données (D.inventaire.sourcePC ci-dessous ; celle de la tablette est dans mobile/app.js, sourceInventaire).
+// Une source fournit : db() (CRM sans les produits suffit), produits(ids), chercher(q), suggestions(q), modifier(fn) et finir(id).
+// modifier(fn) applique fn(db) sur la DERNIÈRE version du CRM puis l'enregistre (PC : fusion de js/erp-nuage.js ; tablette :
+// relecture de crm.json juste avant l'envoi). Toutes les modifications passent par les fonctions « appliquer » ci-dessous,
+// écrites pour être rejouées sans risque sur la dernière version (une ligne par article, id fixe 'l' + produit).
+//
+// Données : db.inventaires (dans crm.json : en ligne, partagé par tous les PC et tablettes).
+//   { id, nom: 'jj/mm/aaaa', date, cree, par, etat: 'en_cours' | 'fini', fini, fini_par, lignes: [ligne], bilan }
+//   ligne = { id: 'l' + produit, produit, ref, libelle, theo (stock du logiciel au moment du comptage), fc (compteurs achats /
+//             ventes à ce moment), compte, d, par ; + à la fin : depart, achats, ventes, autres, ecart, valeur, pa, ajuste }
+// Fin : pour chaque article compté, mouvement de stock « Inventaire » = compté − stock au moment du comptage (ce qui a bougé
+//   depuis le comptage, ventes ou réceptions, reste compté). Repère sur la fiche produit : p.inv = { date, compte, flux } → le
+//   prochain inventaire calcule les achats / ventes depuis celui-ci (p.flux, compteurs tenus par D.mouvement).
+//   Premier inventaire d'un article : achats = réceptions des commandes fournisseurs, ventes = commandes livrées ; « autres » =
+//   le reste (stock de départ, corrections, retours, magasin 3D) pour que départ + achats − ventes + autres = stock attendu.
+(function () {
+  'use strict';
+  const D = (window.FMDERP = window.FMDERP || {});
+  const P = (D.pages = D.pages || {});
+  const escL = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const esc = (s) => escL(s);
+  const invs = (db) => (Array.isArray(db.inventaires) ? db.inventaires : (db.inventaires = []));
+  const inv = (db, id) => invs(db).find((x) => x.id === id);
+  const nb = (n) => D.nombre(D.arrondi(+n || 0));
+  const signe = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + nb(Math.abs(n));
+  const heure = (d) => (d ? new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '');
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const sansAccent = (s) => norm(s).normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const avecProduits = (db, produits) => ({ ...db, produits });
+
+  // ---------- recherche dans une liste de produits en mémoire (PC) ----------
+  D.trouverArticle = (db, saisie) => {
+    const q = String(saisie || '').trim(); if (!q) return [];
+    const ql = q.toLowerCase(); const chiffres = q.replace(/\s/g, '');
+    const exact = db.produits.filter((p) => (p.code_barres && String(p.code_barres).replace(/\s/g, '') === chiffres) || norm(p.ref) === ql);
+    if (exact.length) return exact;
+    const mots = sansAccent(q).split(/\s+/).filter(Boolean);
+    const res = [];
+    for (const p of db.produits) {
+      const t = sansAccent(`${p.ref} ${p.libelle || ''} ${p.code_barres || ''} ${p.marque || ''}`);
+      if (mots.every((m) => t.includes(m))) { res.push(p); if (res.length >= 8) break; }
+    }
+    return res;
+  };
+  // Suggestions pendant la frappe (menu déroulant) : index préparé une fois par liste (84 000 réf. : ~10 ms par frappe).
+  // Ordre : référence qui commence par la saisie, puis code-barres qui commence par la saisie, puis tous les mots trouvés.
+  const index = new WeakMap();
+  const indexDe = (produits) => {
+    let ix = index.get(produits);
+    if (!ix || ix.n !== produits.length) {
+      ix = { n: produits.length, l: produits.map((p) => ({ p, ref: norm(p.ref), cb: String(p.code_barres || '').replace(/\s/g, ''), txt: sansAccent(`${p.ref} ${p.libelle || ''} ${p.marque || ''}`) })) };
+      index.set(produits, ix);
+    }
+    return ix.l;
+  };
+  D.suggestionsArticle = (db, saisie, max = 8) => {
+    const q = sansAccent(saisie); if (q.length < 2) return [];
+    const qc = q.replace(/\s/g, ''); const mots = q.split(/\s+/).filter(Boolean);
+    const a = []; const b = []; const c = [];
+    for (const x of indexDe(db.produits)) {
+      if (x.ref.startsWith(q)) a.push(x);
+      else if (x.cb && x.cb.startsWith(qc)) b.push(x);
+      else if (c.length < max && mots.every((m) => x.txt.includes(m))) c.push(x);
+    }
+    a.sort((x, y) => x.ref.length - y.ref.length || x.ref.localeCompare(y.ref));
+    return [...a, ...b, ...c].slice(0, max).map((x) => x.p);
+  };
+
+  // ---------- calculs ----------
+  const emplacements = (p) => (p.emplacements3d || []).filter((e) => e && e.rayon).map((e) => `Rayon ${e.rayon} · niv. ${e.niveau || 1} · case ${e.case || 1}${+e.qte ? ` (${nb(e.qte)})` : ''}`);
+  const achatsDocs = (db, id) => (db.achats || []).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + (+l.recu || 0), 0), 0);
+  const ventesDocs = (db, id) => (db.commandes || []).filter((c) => c.etat === 'livree').reduce((s, c) => s + (c.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + (+l.qte || 0), 0), 0);
+
+  // Analyse d'une ligne (achats, ventes depuis le dernier inventaire, écart, valeur). db.produits doit contenir l'article.
+  function analyser(db, l) {
+    const p = D.produit(db, l.produit) || {};
+    const base = p.inv && p.inv.date ? p.inv : null;
+    const flux = l.fc || p.flux || {}; // compteurs au moment du comptage (sinon maintenant)
+    const achats = base ? D.arrondi((+flux.commande || 0) - (+(base.flux || {}).commande || 0)) : achatsDocs(db, l.produit);
+    const ventes = base ? D.arrondi(-((+flux.livraison || 0) - (+(base.flux || {}).livraison || 0))) : ventesDocs(db, l.produit);
+    const depart = base ? +base.compte || 0 : 0;
+    const theo = +l.theo || 0;
+    const autres = D.arrondi(theo - depart - achats + ventes);
+    const ecart = D.arrondi((+l.compte || 0) - theo);
+    const pa = D.prixRevient ? D.prixRevient(p) : 0;
+    return { depart, depart_date: base ? base.date : null, achats, ventes, autres, ecart, pa, valeur: D.arrondi(ecart * pa) };
+  }
+  function bilan(db, x) {
+    const ls = x.lignes.map((l) => (x.etat === 'fini' ? l : { ...l, ...analyser(db, l) }));
+    const pertes = ls.filter((l) => l.ecart < 0); const surplus = ls.filter((l) => l.ecart > 0);
+    const s = (a, k) => D.arrondi(a.reduce((t, l) => t + (+l[k] || 0), 0));
+    return { lignes: ls, nb: ls.length, justes: ls.length - pertes.length - surplus.length, pertes: pertes.length, surplus: surplus.length,
+      qte_pertes: -s(pertes, 'ecart'), qte_surplus: s(surplus, 'ecart'), val_pertes: -s(pertes, 'valeur'), val_surplus: s(surplus, 'valeur'), val_net: s(ls, 'valeur') };
+  }
+
+  // ---------- modifications (rejouables sur la dernière version du CRM) ----------
+  function nouveau(db, o = {}) {
+    const base = new Date().toLocaleDateString('fr-FR');
+    const memeJour = invs(db).filter((x) => x.nom === base || x.nom.startsWith(base + ' (')).length;
+    const x = { id: o.id || D.id('inv'), nom: memeJour ? `${base} (${memeJour + 1})` : base, date: D.auj(), cree: D.maintenant(), par: D.MOI, etat: 'en_cours', lignes: [] };
+    if (inv(db, x.id)) return inv(db, x.id);
+    D.toucher(x); invs(db).unshift(x);
+    D.evt(db, `Inventaire du ${x.nom} créé`, { objet: { type: 'inventaire', id: x.id } });
+    return x;
+  }
+  // Comptage d'un article : « Remplacer » note le stock du logiciel et les compteurs d'achats / ventes À CET INSTANT ;
+  // « Ajouter » (même article à un 2e endroit) garde ceux du premier comptage.
+  function appliquerComptage(db, invId, p, n, ajout, quand) {
+    const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    let l = x.lignes.find((y) => y.produit === p.id);
+    if (!l) { l = { id: 'l' + p.id, produit: p.id, ref: p.ref, libelle: p.libelle || '' }; x.lignes.push(l); }
+    if (!ajout || l.theo == null) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
+    l.compte = ajout ? D.arrondi((+l.compte || 0) + n) : D.arrondi(n);
+    l.d = quand; l.par = D.MOI; D.toucher(x);
+    return l;
+  }
+  function appliquerRetrait(db, invId, produitId) { const x = inv(db, invId); if (!x) return; x.lignes = x.lignes.filter((y) => y.produit !== produitId); D.toucher(x); }
+  function appliquerSuppression(db, invId) { const x = inv(db, invId); if (!x) return; db.inventaires = invs(db).filter((y) => y.id !== invId); D.evt(db, `Inventaire du ${x.nom} supprimé`); }
+  // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
+  function finir(db, x) {
+    if (!Array.isArray(db.mouvements)) db.mouvements = []; if (!Array.isArray(db.evenements)) db.evenements = [];
+    const quand = D.maintenant();
+    x.lignes.forEach((l) => {
+      Object.assign(l, analyser(db, l));
+      const p = D.produit(db, l.produit); if (!p) return;
+      if (l.ecart) D.mouvement(db, p.id, l.ecart, `Inventaire du ${x.nom} (compté : ${nb(l.compte)}, attendu : ${nb(l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
+      l.ajuste = l.ecart;
+      p.inv = { date: quand, compte: D.arrondi(+p.stock || 0), flux: { ...(p.flux || {}) }, inventaire: x.id }; D.toucher(p);
+    });
+    x.etat = 'fini'; x.fini = quand; x.fini_par = D.MOI;
+    const b = bilan(db, x); delete b.lignes; x.bilan = b; D.toucher(x);
+    D.evt(db, `Inventaire du ${x.nom} terminé : pertes ${D.euros(b.val_pertes)}, surplus ${D.euros(b.val_surplus)}`, { objet: { type: 'inventaire', id: x.id } });
+  }
+
+  // Source du logiciel PC : la base du CRM en mémoire (v.db, tous les produits), enregistrée par v.sauver() (js/erp-nuage.js).
+  function sourcePC(v) {
+    return {
+      db: () => v.db,
+      produits: async (ids) => ids.map((id) => D.produit(v.db, id)).filter(Boolean),
+      chercher: async (q) => D.trouverArticle(v.db, q),
+      suggestions: async (q) => D.suggestionsArticle(v.db, q),
+      modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
+      finir: async (id) => { const x = inv(v.db, id); finir(v.db, x); v.sauver(); return x; },
+    };
+  }
+
+  // ---------- écrans (identiques PC / tablette) ----------
+  // ctx = { source, notifier(texte), marque: 'CRM · Stock' | 'FMD' } ; navigation interne : data-inv-aller="liste|saisie/<id>|analyse/<id>".
+  function fenetre(el, titre, texte, libOk, ok) {
+    const f = document.createElement('div'); f.className = 'inv-modale';
+    f.innerHTML = `<div class="inv-modale-boite" role="dialog" aria-modal="true"><h2>${esc(titre)}</h2><p>${texte}</p><div class="inv-actions"><button type="button" class="inv-btn-verre" data-non>Annuler</button><button type="button" class="inv-btn-metal" data-oui>${esc(libOk)}</button></div></div>`;
+    const fermer = () => f.remove();
+    f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('[data-non]')) fermer(); else if (e.target.closest('[data-oui]')) { fermer(); ok(); } });
+    el.appendChild(f); f.querySelector('[data-oui]').focus();
+  }
+  const retour = (dest = 'liste') => `<button type="button" class="inv-retour" data-inv-aller="${dest}" aria-label="Retour aux inventaires">‹</button>`;
+  const pageVide = (t) => `<div class="inv"><div class="inv-entete">${retour()}<div><h1>Inventaire</h1></div></div><p class="inv-vide">${esc(t)}</p></div>`;
+
+  function ecranListe(ctx) {
+    const db = ctx.source.db(); const tous = [...invs(db)].sort((a, b) => String(b.cree).localeCompare(String(a.cree)));
+    const enCours = tous.filter((x) => x.etat === 'en_cours'); const finis = tous.filter((x) => x.etat === 'fini');
+    const carte = (x) => { const b = x.etat === 'fini' ? x.bilan || {} : null;
+      return `<button type="button" class="inv-carte" data-inv-aller="${x.etat === 'fini' ? 'analyse' : 'saisie'}/${esc(x.id)}">
+        <span class="inv-carte-t"><b>Inventaire du ${esc(x.nom)}</b><span class="inv-pastille ${x.etat === 'fini' ? 'ok' : 'cours'}">${x.etat === 'fini' ? 'Terminé' : 'En cours'}</span></span>
+        <span class="inv-carte-s">${nb(x.lignes.length)} article${x.lignes.length > 1 ? 's' : ''} compté${x.lignes.length > 1 ? 's' : ''} · créé par ${esc(x.par || '—')}${x.etat === 'fini' ? ` · terminé le ${D.jour(x.fini)}` : ''}</span>
+        ${b ? `<span class="inv-carte-c"><span class="moins">Pertes ${D.euros(b.val_pertes)}</span><span class="plus">Surplus ${D.euros(b.val_surplus)}</span></span>` : ''}</button>`; };
+    return { html: `<div class="inv">
+      <div class="inv-entete"><div><small>${esc(ctx.marque || 'Stock')}</small><h1>Inventaire</h1></div></div>
+      <button type="button" class="inv-gros" data-nouvel>＋ CRÉER UN NOUVEL INVENTAIRE</button>
+      ${enCours.length ? `<h2 class="inv-h2">En cours</h2><div class="inv-grille">${enCours.map(carte).join('')}</div>` : ''}
+      <h2 class="inv-h2">Terminés</h2>
+      ${finis.length ? `<div class="inv-grille">${finis.map(carte).join('')}</div>` : '<p class="inv-vide">Aucun inventaire terminé pour l’instant.</p>'}
+    </div>`,
+    apres: (el) => el.querySelector('[data-nouvel]').addEventListener('click', (e) => {
+      const creer = async () => { e.target.disabled = true; try { const id = D.id('inv'); await ctx.source.modifier((d) => nouveau(d, { id })); ctx.aller(`saisie/${id}`); } catch (err) { e.target.disabled = false; ctx.notifier('Inventaire non créé : ' + err.message); } };
+      if (enCours.length) fenetre(el, 'Un inventaire est déjà en cours', `L’inventaire du <b>${esc(enCours[0].nom)}</b> n’est pas terminé. Créer quand même un nouvel inventaire ?`, 'Créer un nouvel inventaire', creer);
+      else creer();
+    }) };
+  }
+
+  function ecranSaisie(ctx, id) {
+    const S = ctx.source; let x = inv(S.db(), id);
+    if (!x) return { html: pageVide('Inventaire introuvable (supprimé ?).') };
+    if (x.etat === 'fini') return ecranAnalyse(ctx, id);
+    const camera = 'BarcodeDetector' in window && navigator.mediaDevices;
+    return { html: `<div class="inv">
+      <div class="inv-entete">${retour()}
+        <div><small>Inventaire en cours</small><h1>${esc(x.nom)}</h1></div>
+        <div class="inv-compteur"><b data-nb>${nb(x.lignes.length)}</b><span>compté(s)</span></div></div>
+      <form class="inv-scan" data-scan autocomplete="off">
+        <div class="inv-scan-champ"><input name="q" placeholder="Scannez le code-barres ou tapez la référence" aria-label="Code-barres ou référence" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inv-sugg">
+          <div class="inv-sugg" id="inv-sugg" role="listbox" data-sugg hidden></div></div>
+        ${camera ? '<button type="button" class="inv-btn-verre" data-camera title="Scanner avec la caméra">▣ Caméra</button>' : ''}
+        <button type="submit" class="inv-btn-metal">Chercher</button>
+      </form>
+      <video class="inv-video" data-video hidden playsinline muted></video>
+      <div data-choix></div>
+      <div data-article></div>
+      <h2 class="inv-h2">Articles comptés</h2>
+      <div class="inv-liste" data-comptes></div>
+      <div class="inv-pied">
+        <button type="button" class="inv-btn-verre danger" data-supprimer>Supprimer cet inventaire</button>
+        <button type="button" class="inv-gros fin" data-finir>FINIR L’INVENTAIRE</button>
+      </div>
+    </div>`,
+    apres: (el) => {
+      const form = el.querySelector('[data-scan]'); const champ = form.q;
+      const zoneArt = el.querySelector('[data-article]'); const zoneChoix = el.querySelector('[data-choix]');
+      const focus = () => setTimeout(() => { if (el.isConnected) { champ.focus(); champ.select(); } }, 0);
+      const relire = () => { x = inv(S.db(), id) || x; };
+
+      const dessinerComptes = () => {
+        relire();
+        el.querySelector('[data-nb]').textContent = nb(x.lignes.length);
+        const ls = [...x.lignes].sort((a, b) => String(b.d).localeCompare(String(a.d)));
+        el.querySelector('[data-comptes]').innerHTML = ls.length ? ls.map((l) => { const e = D.arrondi((+l.compte || 0) - (+l.theo || 0));
+          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}"><span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}</small></span>
+            <span class="inv-ligne-q"><b>${nb(l.compte)}</b><small>logiciel ${nb(l.theo)}</small></span>
+            <span class="inv-ecart ${e < 0 ? 'moins' : e > 0 ? 'plus' : 'juste'}">${e ? signe(e) : '='}</span></button>`; }).join('')
+          : '<p class="inv-vide">Scannez un premier article pour commencer.</p>';
+      };
+
+      const montrer = (p) => {
+        zoneChoix.innerHTML = ''; relire();
+        const db = S.db(); const l = x.lignes.find((y) => y.produit === p.id);
+        const res = D.stockReserve(db, p.id); const att = D.stockAttendu(db, p.id); const vir = D.stockVirtuel(db, p);
+        const emp = emplacements(p);
+        zoneArt.innerHTML = `<div class="inv-article">
+          <div class="inv-article-t">${p.image && /^(data:image|https?:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : '<span class="inv-article-i">▣</span>'}
+            <div><b>${esc(p.libelle || p.ref)}</b><small>Réf. ${esc(p.ref)}${p.code_barres ? ` · ${esc(p.code_barres)}` : ''}</small>${emp.length ? `<small>${esc(emp.join(' — '))}</small>` : ''}</div></div>
+          <div class="inv-chiffres">
+            <div class="inv-chiffre fort"><span>En rayon (physique)</span><b>${nb(p.stock)}</b></div>
+            <div class="inv-chiffre"><span>Part chez les clients</span><b class="moins">${res ? '−' + nb(res) : '0'}</b><small>commandes clients pas livrées</small></div>
+            <div class="inv-chiffre"><span>Arrive des fournisseurs</span><b class="plus">${att ? '+' + nb(att) : '0'}</b><small>commandes fournisseurs pas reçues</small></div>
+            <div class="inv-chiffre"><span>Stock virtuel</span><b>${nb(vir)}</b></div>
+          </div>
+          ${l ? `<p class="inv-deja">Déjà compté : <b>${nb(l.compte)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
+          <form class="inv-compte" data-compte>
+            <label>Quantité comptée en rayon</label>
+            <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(l.compte) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
+            <div class="inv-actions">${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
+              <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
+            ${l ? '<button type="button" class="inv-lien danger" data-retirer>Retirer cet article de l’inventaire</button>' : ''}
+          </form></div>`;
+        const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
+        setTimeout(() => { q.focus(); q.select(); }, 0);
+        f.querySelectorAll('[data-pm]').forEach((b) => b.addEventListener('click', () => { q.value = Math.max(0, (+q.value || 0) + +b.dataset.pm); q.focus(); }));
+        const occupe = (oui) => f.querySelectorAll('button').forEach((b) => { b.disabled = oui; });
+        const enregistrer = async (ajout) => {
+          if (q.value === '' || !(+q.value >= 0)) { q.focus(); return; }
+          const n = D.arrondi(+q.value); const quand = D.maintenant(); occupe(true);
+          try {
+            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand));
+            const e = D.arrondi(ligne.compte - ligne.theo);
+            ctx.notifier(`${p.ref} : ${nb(ligne.compte)} compté(s)${e ? ` (écart ${signe(e)})` : ''}.`);
+            zoneArt.innerHTML = ''; champ.value = ''; dessinerComptes(); focus();
+          } catch (err) { occupe(false); ctx.notifier('Comptage non enregistré : ' + err.message); }
+        };
+        f.addEventListener('submit', (e) => { e.preventDefault(); enregistrer(false); });
+        const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
+        const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
+          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
+      };
+
+      const chercher = async (q) => {
+        zoneArt.innerHTML = ''; zoneChoix.innerHTML = '<p class="inv-vide">Recherche…</p>';
+        let r = []; try { r = await S.chercher(q); } catch (err) { zoneChoix.innerHTML = `<div class="inv-choix vide"><p>${esc(err.message)}</p></div>`; return; }
+        if (r.length === 1) return montrer(r[0]);
+        cache = r;
+        zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}</div>`
+          : `<div class="inv-choix vide"><p>Aucun article pour « ${esc(q)} ». Vérifiez le code ou créez l’article dans le CRM (Catalogue › Nouveau produit).</p></div>`;
+        if (!r.length) focus();
+      };
+      let cache = [];
+
+      // Menu déroulant des suggestions : flèches haut / bas + Entrée, ou clic. Entrée sans flèche (douchette) = recherche exacte.
+      const sugg = el.querySelector('[data-sugg]'); let proposes = []; let choix = -1; let minuterie = null; let demande = 0;
+      const fermerSugg = () => { clearTimeout(minuterie); demande++; sugg.hidden = true; sugg.innerHTML = ''; proposes = []; choix = -1; champ.setAttribute('aria-expanded', 'false'); };
+      const surligner = () => sugg.querySelectorAll('[data-sugg-i]').forEach((b, i) => { b.classList.toggle('actif', i === choix); b.setAttribute('aria-selected', i === choix ? 'true' : 'false'); if (i === choix) b.scrollIntoView({ block: 'nearest' }); });
+      const majSugg = async () => {
+        const n = ++demande; const texte = champ.value;
+        let l = []; try { l = await S.suggestions(texte); } catch { l = []; }
+        if (n !== demande || champ.value !== texte) return; // une frappe plus récente est en cours
+        proposes = l; choix = -1; relire();
+        if (!proposes.length) { sugg.hidden = true; sugg.innerHTML = ''; champ.setAttribute('aria-expanded', 'false'); return; }
+        sugg.innerHTML = proposes.map((p, i) => { const deja = x.lignes.find((y) => y.produit === p.id);
+          return `<button type="button" role="option" aria-selected="false" data-sugg-i="${i}" tabindex="-1">${p.image && /^(data:image|https?:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : '<span class="inv-sugg-i">▣</span>'}
+            <span class="inv-sugg-n"><b>${esc(p.ref)}</b><small>${esc(p.libelle || '')}${p.code_barres ? ` · ${esc(p.code_barres)}` : ''}</small></span>
+            <span class="inv-sugg-s"><b>${nb(p.stock)}</b><small>${deja ? `compté ${nb(deja.compte)}` : 'en stock'}</small></span></button>`; }).join('');
+        sugg.hidden = false; champ.setAttribute('aria-expanded', 'true');
+      };
+      const prendre = (i) => { const p = proposes[i]; if (!p) return; fermerSugg(); champ.value = p.ref; montrer(p); };
+      champ.addEventListener('input', () => { clearTimeout(minuterie); zoneChoix.innerHTML = ''; if (champ.value.trim().length < 2) { fermerSugg(); return; } minuterie = setTimeout(majSugg, 160); });
+      champ.addEventListener('keydown', (e) => {
+        if (sugg.hidden) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); choix = (choix + 1) % proposes.length; surligner(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); choix = choix <= 0 ? proposes.length - 1 : choix - 1; surligner(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermerSugg(); }
+        else if (e.key === 'Enter' && choix >= 0) { e.preventDefault(); prendre(choix); }
+      });
+      sugg.addEventListener('mousedown', (e) => e.preventDefault()); // garder le champ actif pendant le clic
+      sugg.addEventListener('click', (e) => { const b = e.target.closest('[data-sugg-i]'); if (b) prendre(+b.dataset.suggI); });
+      champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
+      form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
+      zoneChoix.addEventListener('click', (e) => { const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
+      el.querySelector('[data-comptes]').addEventListener('click', async (e) => { const b = e.target.closest('[data-voir]'); if (!b) return;
+        const [p] = await S.produits([b.dataset.voir]); if (p) { montrer(p); zoneArt.scrollIntoView({ block: 'nearest' }); } });
+
+      // Caméra (si l'appareil sait lire les codes-barres ; sinon la douchette tape le code + Entrée dans le champ).
+      const cam = el.querySelector('[data-camera]');
+      if (cam) {
+        let flux = null; let boucle = null; const video = el.querySelector('[data-video]');
+        const arreter = () => { if (boucle) clearInterval(boucle); boucle = null; if (flux) flux.getTracks().forEach((t) => t.stop()); flux = null; video.hidden = true; cam.textContent = '▣ Caméra'; };
+        cam.addEventListener('click', async () => {
+          if (flux) return arreter();
+          try {
+            const det = new window.BarcodeDetector();
+            flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            video.srcObject = flux; video.hidden = false; await video.play(); cam.textContent = '✕ Arrêter';
+            boucle = setInterval(async () => { if (!el.isConnected) return arreter(); try { const c = await det.detect(video); if (c[0] && c[0].rawValue) { champ.value = c[0].rawValue; arreter(); chercher(champ.value); } } catch { /* image suivante */ } }, 300);
+          } catch { arreter(); ctx.notifier('Caméra indisponible : scannez avec la douchette ou tapez la référence.'); }
+        });
+      }
+
+      el.querySelector('[data-supprimer]').addEventListener('click', () => fenetre(el, 'Supprimer cet inventaire ?', `L’inventaire du <b>${esc(x.nom)}</b> et ses ${nb(x.lignes.length)} comptage(s) seront supprimés. Le stock ne change pas.`, 'Supprimer', async () => {
+        try { await S.modifier((d) => appliquerSuppression(d, id)); ctx.aller('liste'); } catch (err) { ctx.notifier(err.message); } }));
+      el.querySelector('[data-finir]').addEventListener('click', async (e) => {
+        relire(); if (!x.lignes.length) { ctx.notifier('Aucun article compté : scannez au moins un article.'); return; }
+        e.target.disabled = true;
+        let b; try { b = bilan(avecProduits(S.db(), await S.produits(x.lignes.map((l) => l.produit))), x); } catch (err) { e.target.disabled = false; ctx.notifier(err.message); return; }
+        e.target.disabled = false;
+        fenetre(el, 'Finir l’inventaire ?', `<b>${nb(b.nb)}</b> article(s) compté(s) : ${nb(b.justes)} juste(s), <span class="moins">${nb(b.pertes)} en perte (${D.euros(b.val_pertes)})</span>, <span class="plus">${nb(b.surplus)} en surplus (${D.euros(b.val_surplus)})</span>.<br><br>
+          Le stock des articles comptés sera corrigé (mouvements « Inventaire »). Les articles non comptés ne changent pas. L’inventaire ne pourra plus être modifié.`, 'Finir l’inventaire', async () => {
+          try { await S.finir(id); ctx.aller(`analyse/${id}`); } catch (err) { ctx.notifier('Inventaire non terminé : ' + err.message); } });
+      });
+
+      dessinerComptes(); focus();
+    } };
+  }
+
+  function htmlAnalyse(x, b) {
+    const fini = x.etat === 'fini';
+    const tri = [...b.lignes].sort((a, c) => (a.valeur - c.valeur) || (a.ecart - c.ecart));
+    const top = tri.filter((l) => l.ecart < 0).slice(0, 5);
+    const max = Math.max(1, ...top.map((l) => Math.abs(l.valeur) || Math.abs(l.ecart)));
+    return `
+      <div class="inv-tuiles">
+        <div class="inv-tuile moins"><span>Pertes</span><b>${D.euros(b.val_pertes)}</b><small>${nb(b.qte_pertes)} pièce(s) · ${nb(b.pertes)} article(s)</small></div>
+        <div class="inv-tuile plus"><span>Surplus</span><b>${D.euros(b.val_surplus)}</b><small>${nb(b.qte_surplus)} pièce(s) · ${nb(b.surplus)} article(s)</small></div>
+        <div class="inv-tuile"><span>Écart net</span><b class="${b.val_net < 0 ? 'moins' : b.val_net > 0 ? 'plus' : ''}">${D.euros(b.val_net)}</b><small>au prix de revient</small></div>
+        <div class="inv-tuile"><span>Articles justes</span><b>${nb(b.justes)} / ${nb(b.nb)}</b><small>${b.nb ? Math.round((b.justes / b.nb) * 100) : 0} % sans écart</small></div>
+      </div>
+      ${top.length ? `<div class="inv-bloc"><h2>Plus grosses pertes</h2>${top.map((l) => `<div class="inv-barre"><span>${esc(l.ref)} <small>${esc(l.libelle || '')}</small></span><i style="--l:${Math.round(((Math.abs(l.valeur) || Math.abs(l.ecart)) / max) * 100)}%"></i><b>${signe(l.ecart)} · ${D.euros(l.valeur)}</b></div>`).join('')}</div>` : ''}
+      <div class="inv-bloc"><h2>Détail par article</h2>
+        <p class="inv-aide">Attendu = stock au dernier inventaire + achetés − vendus ± autres mouvements (retours, corrections, magasin 3D). Écart = compté − attendu.</p>
+        <div class="inv-table-zone"><table class="inv-table"><thead><tr><th>Article</th><th class="nb">Dernier inventaire</th><th class="nb">+ Achetés</th><th class="nb">− Vendus</th><th class="nb">± Autres</th><th class="nb">Attendu</th><th class="nb">Compté</th><th class="nb">Écart</th><th class="nb">Valeur</th></tr></thead><tbody>
+        ${tri.map((l) => `<tr><td><b>${esc(l.ref)}</b><small>${esc(l.libelle || '')}</small></td><td class="nb">${l.depart_date ? `${nb(l.depart)}<small>${D.jour(l.depart_date)}</small>` : '<small>premier</small>'}</td><td class="nb">${nb(l.achats)}</td><td class="nb">${nb(l.ventes)}</td><td class="nb">${l.autres ? signe(l.autres) : '0'}</td>
+          <td class="nb">${nb(l.theo)}</td><td class="nb"><b>${nb(l.compte)}</b></td><td class="nb"><span class="inv-ecart ${l.ecart < 0 ? 'moins' : l.ecart > 0 ? 'plus' : 'juste'}">${l.ecart ? signe(l.ecart) : '='}</span></td><td class="nb ${l.valeur < 0 ? 'moins' : l.valeur > 0 ? 'plus' : ''}">${D.euros(l.valeur)}</td></tr>`).join('')}
+        </tbody></table></div></div>
+      ${fini ? '' : `<div class="inv-pied"><button type="button" class="inv-gros" data-inv-aller="saisie/${esc(x.id)}">‹ Reprendre le comptage</button></div>`}`;
+  }
+  function ecranAnalyse(ctx, id) {
+    const S = ctx.source; const x = inv(S.db(), id);
+    if (!x) return { html: pageVide('Inventaire introuvable.') };
+    const fini = x.etat === 'fini';
+    return { html: `<div class="inv">
+      <div class="inv-entete">${retour()}
+        <div><small>${fini ? `Inventaire terminé le ${D.jour(x.fini)} par ${esc(x.fini_par || '')}` : 'Aperçu (inventaire en cours)'}</small><h1>Analyse · ${esc(x.nom)}</h1></div></div>
+      <div data-analyse>${fini ? htmlAnalyse(x, bilan(S.db(), x)) : '<p class="inv-vide">Calcul…</p>'}</div></div>`,
+    apres: async (el) => { if (fini) return;
+      try { const ps = await S.produits(x.lignes.map((l) => l.produit)); el.querySelector('[data-analyse]').innerHTML = htmlAnalyse(x, bilan(avecProduits(S.db(), ps), x)); }
+      catch (err) { el.querySelector('[data-analyse]').innerHTML = `<p class="inv-vide">${esc(err.message)}</p>`; } } };
+  }
+
+  // Monte le module dans un élément (tablette : onglet Inventaire ; PC : page du CRM). Renvoie { aller(route), route }.
+  function monter(el, ctx, route = 'liste') {
+    const m = { route };
+    const c = { ...ctx, aller: (r) => m.aller(r) };
+    m.aller = (r) => {
+      m.route = r || 'liste'; if (ctx.surRoute) ctx.surRoute(m.route);
+      const [vue, id] = m.route.split('/');
+      const res = vue === 'saisie' ? ecranSaisie(c, id) : vue === 'analyse' ? ecranAnalyse(c, id) : ecranListe(c);
+      el.innerHTML = res.html;
+      if (res.apres) res.apres(el.firstElementChild);
+    };
+    el.addEventListener('click', (e) => { const a = e.target.closest('[data-inv-aller]'); if (a && el.contains(a)) { e.preventDefault(); e.stopPropagation(); m.aller(a.dataset.invAller); } });
+    m.aller(route);
+    return m;
+  }
+
+  // Page du CRM sur PC : route « inventaire[/saisie|analyse/<id>] » (js/crm.js). Le CRM garde la route (retour, rechargement).
+  P.inventaire = (v, a) => {
+    const route = a[0] === 'saisie' || a[0] === 'analyse' ? `${a[0]}/${a[1]}` : 'liste';
+    return { html: '<div class="inv-hote" data-inv-hote></div>', apres: (el) => {
+      monter(el.querySelector('[data-inv-hote]') || el, { source: sourcePC(v), notifier: v.notifier, marque: 'CRM · Stock',
+        surRoute: (r) => { if (r !== route) { const cible = r === 'liste' ? 'inventaire' : `inventaire/${r}`; setTimeout(() => v.aller(cible), 0); } } }, route);
+    } };
+  };
+
+  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, sourcePC, monter };
+})();
