@@ -539,3 +539,47 @@ a { color: var(--rg-clair); }
 /* Inventaire (30/11/2026) : module partagé avec le PC (inventaire.css) ; 7 boutons dans le dock → plus étroits sur téléphone. */
 .inv-hote-mobile .inv { background: transparent; padding: 0 0 20px; min-height: 0; }
 @media (max-width: 480px) { .dock { gap: 2px; padding: 6px; } .dock button { width: 47px; font-size: 8.5px; } }
+
+/* ================= Notes (02/12/2026, même module que le PC : app/js/notes.js) ================= */
+.nt-kpis { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+.nt-kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px; border-radius: 22px; text-align: left; color: var(--texte); font: inherit; }
+.nt-kpi b { font: 700 26px/1 var(--titre); }
+.nt-kpi small { font-size: 11.5px; color: var(--texte-2); }
+.nt-grille { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 900px) { .nt-grille { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); } }
+.nt-carte { position: relative; display: flex; flex-direction: column; gap: 7px; width: 100%; text-align: left; font: inherit; color: var(--texte); padding: 16px 16px 14px 20px; border-radius: 22px; border: 1px solid var(--ligne);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 18%, transparent), rgba(255,255,255,0.02) 65%), var(--verre); box-shadow: inset 0 1px 0 rgba(255,255,255,0.07); overflow: hidden; }
+.nt-carte::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 4px; border-radius: 0 4px 4px 0; background: var(--c); }
+.nt-carte.epinglee { border-color: color-mix(in srgb, var(--c) 50%, transparent); }
+.nt-tete { display: flex; align-items: center; gap: 6px; }
+.nt-epingle { margin-left: auto; }
+.nt-titre { font: 700 16px/1.25 var(--titre); overflow-wrap: anywhere; }
+.nt-texte { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; color: var(--texte-2); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-pied { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--texte-3); }
+.nt-av { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--metal); color: var(--noir); display: grid; place-items: center; font-weight: 800; font-size: 11px; }
+.nt-qui { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-rep { padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.08); color: var(--texte-2); font-weight: 600; }
+.nt-couleurs { display: flex; gap: 10px; padding: 6px 0; }
+.nt-couleurs input { position: absolute; opacity: 0; pointer-events: none; }
+.nt-couleurs span { display: block; width: 30px; height: 30px; border-radius: 50%; background: var(--c); border: 3px solid transparent; }
+.nt-couleurs input:checked + span { border-color: var(--noir); box-shadow: 0 0 0 2px var(--c); }
+.nt-case { display: flex; align-items: center; gap: 10px; min-height: 40px; color: var(--texte); font-size: 14px; }
+.nt-case input { width: 22px; height: 22px; accent-color: #C9987D; }
+.nt-choix { display: none; }
+.nt-form:has(select[name=partage] option[value=choix]:checked) .nt-choix { display: flex; }
+.nt-lecture { padding: 14px 16px; border-radius: 18px; border-left: 4px solid var(--c); background: linear-gradient(160deg, color-mix(in srgb, var(--c) 14%, transparent), transparent 70%), rgba(255,255,255,0.05); margin: 8px 0; }
+.nt-lecture b { font: 700 17px var(--titre); }
+.nt-lecture p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.5; }
+.nt-echange { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ligne); }
+.nt-echange h3 { margin: 0; font-size: 15px; }
+.nt-msg { padding: 9px 12px; border-radius: 4px 16px 16px 16px; background: rgba(255,255,255,0.06); border: 1px solid var(--ligne); }
+.nt-msg.moi { background: rgba(247,218,197,0.1); border-color: var(--ligne-forte); }
+.nt-msg-tete { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.nt-msg-tete small { color: var(--texte-3); }
+.nt-msg p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.nt-x { margin-left: auto; border: 0; background: none; color: var(--texte-3); font-size: 14px; min-width: 32px; min-height: 32px; }
+.nt-repondre { display: flex; gap: 8px; align-items: flex-end; }
+.nt-repondre textarea { flex: 1; min-height: 50px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--ligne); background: rgba(255,255,255,0.06); color: var(--texte); font: inherit; font-size: 15px; resize: none; }
+.nt-repondre .btn-metal { flex: none; padding: 0 18px; }
+/* dock à 8 boutons (Notes ajouté) : tient sur un téléphone de 360-390 px */
+@media (max-width: 480px) { .dock button { width: 42px; font-size: 8px; } }
