@@ -582,4 +582,38 @@ a { color: var(--rg-clair); }
 .nt-repondre textarea { flex: 1; min-height: 50px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--ligne); background: rgba(255,255,255,0.06); color: var(--texte); font: inherit; font-size: 15px; resize: none; }
 .nt-repondre .btn-metal { flex: none; padding: 0 18px; }
 /* dock à 8 boutons (Notes ajouté) : tient sur un téléphone de 360-390 px */
-@media (max-width: 480px) { .dock button { width: 42px; font-size: 8px; } }
+@media (max-width: 480px) { .dock button { width: 42px; font-size: 8px; } }/* Notes, mêmes fonctions que le PC (02/12/2026) */
+.nt-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.nt-kpis .large { grid-column: 1 / -1; }
+.nt-kpi em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--rg-clair); }
+@media (min-width: 900px) { .nt-kpis { grid-template-columns: 1.4fr 1fr 1fr 1fr; } .nt-kpis .large { grid-column: auto; } }
+.nt-rapide { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 14px; }
+.nt-rapide textarea { width: 100%; min-height: 56px; border: 0; background: transparent; color: var(--texte); font: inherit; font-size: 16px; resize: none; outline: none; }
+.nt-rapide-bas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nt-rapide-bas .nt-couleurs { flex: 1 1 100%; padding: 0; }
+.nt-rapide-bas select { flex: 1; min-height: 44px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--ligne); background: rgba(255,255,255,0.06); color: var(--texte); font: inherit; font-size: 14px; }
+.nt-rapide-bas .btn-metal { flex: none; padding: 0 20px; min-height: 44px; }
+@media (min-width: 900px) { .nt-rapide-bas .nt-couleurs { flex: 1 1 auto; } }
+.nt-outils { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.nt-outils .recherche { flex: 1 1 100%; }
+@media (min-width: 900px) { .nt-outils .recherche { flex: 1 1 240px; } }
+.nt-jour-nav { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid var(--ligne); }
+.nt-jour-nav span { font-size: 13px; font-weight: 600; padding: 0 6px; white-space: nowrap; }
+.nt-jour-nav button, .nt-fleches button { width: 38px; height: 38px; border-radius: 50%; border: 0; background: none; color: var(--texte); font-size: 20px; }
+.nt-fleches { display: inline-flex; gap: 2px; }
+.nt-corps { display: flex; flex-direction: column; gap: 14px; }
+.nt-cote { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+@media (min-width: 900px) { .nt-corps { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } .nt-cote { margin-top: 16px; position: sticky; top: 12px; } }
+.nt-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.nt-cal-t { text-align: center; font-size: 11px; color: var(--texte-3); font-weight: 600; }
+.nt-cal-j { position: relative; aspect-ratio: 1; min-width: 0; min-height: 0; width: 100%; padding: 0; border: 0; border-radius: 10px; background: rgba(255,255,255,0.05); color: var(--texte-2); font: inherit; font-size: 13px; }
+.nt-cal-j.plein { color: var(--texte); font-weight: 700; background: rgba(247,218,197,0.12); }
+.nt-cal-j.auj { box-shadow: inset 0 0 0 1px var(--ligne-forte); }
+.nt-cal-j.choisi { background: var(--metal); color: var(--noir); }
+.nt-cal-j i { position: absolute; right: 2px; top: 2px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--metal); color: var(--noir); font: 800 9px/14px inherit; font-style: normal; }
+.nt-mini { position: relative; display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; font: inherit; color: var(--texte); padding: 10px 12px 10px 16px; margin-top: 6px; border: 0; border-radius: 14px; background: rgba(255,255,255,0.05); }
+.nt-mini::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--c); }
+.nt-mini b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-mini small { font-size: 12px; color: var(--texte-2); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nt-mini small.nt-sur { color: var(--texte-3); }
+.pastille.nt-nouveau { background: var(--metal); color: var(--noir); border-color: transparent; }

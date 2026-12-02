@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.185"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.186"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -338,6 +338,7 @@
         <section class="widget" aria-label="Aujourd’hui"><div class="tete"><h2>Aujourd’hui</h2><small>${evtsJour.length} rendez-vous</small></div>${evtsJour.length ? evtsJour.slice(0, 3).map(ligneEvt).join('') : '<p class="vide">Rien de prévu aujourd’hui.</p>'}</section>
         <section class="widget chaud widget-messages" aria-label="Messages"><div class="tete"><h2>Messages</h2>${nonLus() ? `<span class="compteur">${nonLus()}</span>` : ''}</div>${convs.length ? convs.map(ligneConv).join('') : '<p class="vide">Aucun message.</p>'}${pied}</section>
         <section class="widget" aria-label="Tâches"><div class="tete"><h2>Tâches</h2><button type="button" class="lien" data-aller="taches">${restantes.length} restante${restantes.length > 1 ? 's' : ''} ›</button></div>${taches.length ? taches.map((t) => ligneTache(t, true)).join('') : '<p class="vide">Tout est fait.</p>'}</section>
+        ${raccourciNotes()}
         <section class="widget large" aria-label="Commandes à suivre"><div class="tete"><h2>Commandes à suivre</h2>${cmds.length ? '<button type="button" class="lien-tout" data-toutes-commandes>Tout voir</button>' : ''}</div>${cmds.length ? `<div class="cartes-cmd">${cmds.slice(0, 3).map((c) => `<button type="button" class="carte-cmd" data-fiche-client="${esc(c.tiers)}">${photoDoc(c)}<span class="l1"><b>${esc(c.nomTiers)}</b><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></span><small>${esc(c.ref)} · ${euros(c.ht)} HT</small></button>`).join('')}</div>` : '<p class="vide">Aucune commande en cours.</p>'}</section>
         <section class="widget" aria-label="Actions rapides"><div class="actions">
           <button type="button" class="action metal" data-nouveau-devis>${ico('devis', 24)}Nouveau devis</button>
@@ -479,32 +480,72 @@
   function majNotesDirect() {
     chargerNotes().then(() => {
       if (S.noteOuverte != null && S.feuille) { const n = S.notes.find((x) => x.id === S.noteOuverte); if (n) feuilleNote(n, true); else { S.noteOuverte = null; S.feuille = null; toast('Cette note a été supprimée ou ne vous est plus partagée.'); } }
-      if (S.route === 'notes' || S.noteOuverte != null) rendre(true);
+      if (S.route === 'notes' || S.route === 'accueil' || S.noteOuverte != null) rendre(true);
     });
   }
-  function pageNotes() {
-    const auj = aujISO(); const v = S.notesVue;
-    const duJour = S.notes.filter((n) => n.jour === auj).length;
-    const avecMoi = S.notes.filter((n) => n.auteur !== moi() && ntPartage(n) === 'choix').length;
-    const repJour = S.notesRep.filter((r) => String(r.created_at).slice(0, 10) === auj).length;
-    const l = S.notes.filter((n) => v === 'moi' ? n.auteur === moi() : v === 'avec' ? n.auteur !== moi() && ntPartage(n) === 'choix' : v === 'equipe' ? ntPartage(n) === 'equipe' : v === 'epinglees' ? n.epingle : true);
-    const jours = [...new Set(l.map((n) => n.jour))].sort((a, b) => b.localeCompare(a));
-    const carte = (n) => { const nb = ntRep(n.id).length; return `<button type="button" class="nt-carte${n.epingle ? ' epinglee' : ''}" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}">
-      <span class="nt-tete"><span class="pastille ${ntPartage(n) === 'prive' ? 'neutre' : ''}">${esc(ntLibPartage(n))}</span>${n.epingle ? '<span class="nt-epingle" aria-label="Épinglée">📌</span>' : ''}</span>
+  // Écran complet, mêmes fonctions que le PC (02/12/2026, demande : « la version mobile n'a pas les mêmes fonctionnalités
+  // que la version PC, je veux la même ») : 4 chiffres cliquables, note rapide (couleur + partage), filtres, jour ‹ ›,
+  // recherche, cartes par journée (« Nouveau » depuis ma dernière visite), calendrier du mois, Épinglées, Derniers échanges.
+  const ntCle = () => 'fmd-mobile-notes-vu-' + moi();
+  const ntNouvelle = (n) => n.auteur !== moi() && S.notesVuAvant && n.created_at > S.notesVuAvant;
+  function ntCarte(n) {
+    const nb = ntRep(n.id).length;
+    return `<button type="button" class="nt-carte${n.epingle ? ' epinglee' : ''}" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}">
+      <span class="nt-tete"><span class="pastille ${ntPartage(n) === 'prive' ? 'neutre' : ''}">${esc(ntLibPartage(n))}</span>${ntNouvelle(n) ? '<span class="pastille nt-nouveau">Nouveau</span>' : ''}${n.epingle ? '<span class="nt-epingle" aria-label="Épinglée">📌</span>' : ''}</span>
       ${n.titre ? `<b class="nt-titre">${esc(n.titre)}</b>` : ''}<span class="nt-texte">${esc(n.contenu)}</span>
-      <span class="nt-pied"><span class="nt-av">${esc((n.auteur_nom || '?').charAt(0).toUpperCase())}</span><span class="nt-qui">${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${ntHeure(n.created_at)}</span>${nb ? `<span class="nt-rep">💬 ${nb}</span>` : ''}</span></button>`; };
-    const vues = [['toutes', 'Toutes'], ['moi', 'Mes notes'], ['avec', 'Avec moi'], ['equipe', 'Équipe'], ['epinglees', 'Épinglées']];
-    return `${entete('Par journée · partagées', 'Notes')}
-      <div class="nt-kpis"><button type="button" class="widget chaud nt-kpi" data-nt-vue="toutes"><b>${duJour}</b><small>notes aujourd’hui</small></button>
-        <button type="button" class="widget nt-kpi" data-nt-vue="avec"><b>${avecMoi}</b><small>partagées avec moi</small></button>
-        <button type="button" class="widget nt-kpi" data-nt-vue="equipe"><b>${repJour}</b><small>échanges du jour</small></button></div>
-      <div class="puces">${vues.map(([k, t]) => `<button type="button" class="${v === k ? 'actif' : ''}" data-nt-vue="${k}">${t}</button>`).join('')}</div>
-      ${jours.length ? jours.map((j) => `<div class="groupe">${esc(ntJour(j))} · ${l.filter((n) => n.jour === j).length}</div><div class="nt-grille">${l.filter((n) => n.jour === j).sort((a, b) => (b.epingle - a.epingle) || String(b.created_at).localeCompare(String(a.created_at))).map(carte).join('')}</div>`).join('')
-        : `<section class="widget"><p class="vide">${v === 'toutes' ? 'Aucune note. Touchez + pour écrire la première.' : 'Aucune note ici.'}</p></section>`}`;
+      <span class="nt-pied"><span class="nt-av">${esc((n.auteur_nom || '?').charAt(0).toUpperCase())}</span><span class="nt-qui">${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${ntHeure(n.created_at)}</span>${nb ? `<span class="nt-rep">💬 ${nb}</span>` : ''}</span></button>`;
   }
-  function feuilleNote(n, garder) {
+  function ntCalendrier() {
+    const m0 = S.notesMois || new Date(); const an = m0.getFullYear(), m = m0.getMonth();
+    const nbJ = new Date(an, m + 1, 0).getDate(); const decal = (new Date(an, m, 1).getDay() + 6) % 7;
+    const compte = {}; S.notes.forEach((n) => { compte[n.jour] = (compte[n.jour] || 0) + 1; });
+    let cases = '<span></span>'.repeat(decal);
+    for (let j = 1; j <= nbJ; j++) { const iso = jourISO(new Date(an, m, j)); const nb = compte[iso] || 0; cases += `<button type="button" class="nt-cal-j${iso === aujISO() ? ' auj' : ''}${iso === S.notesJour ? ' choisi' : ''}${nb ? ' plein' : ''}" data-nt-cal="${iso}" aria-label="${j}${nb ? ` : ${nb} note${nb > 1 ? 's' : ''}` : ''}">${j}${nb ? `<i>${nb > 9 ? '9+' : nb}</i>` : ''}</button>`; }
+    const titre = new Date(an, m, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    return `<section class="widget"><div class="tete"><h2>${esc(titre.charAt(0).toUpperCase() + titre.slice(1))}</h2><span class="nt-fleches"><button type="button" data-nt-mois="-1" aria-label="Mois précédent">‹</button><button type="button" data-nt-mois="1" aria-label="Mois suivant">›</button></span></div>
+      <div class="nt-cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d) => `<span class="nt-cal-t">${d}</span>`).join('')}${cases}</div></section>`;
+  }
+  function pageNotes() {
+    if (S.notesVuAvant === undefined) { try { S.notesVuAvant = localStorage.getItem(ntCle()) || ''; localStorage.setItem(ntCle(), new Date().toISOString()); } catch { S.notesVuAvant = ''; } }
+    const auj = aujISO(); const v = S.notesVue; const q = (S.notesRech || '').trim().toLowerCase();
+    const duJour = S.notes.filter((n) => n.jour === auj);
+    const avecMoi = S.notes.filter((n) => n.auteur !== moi() && ntPartage(n) === 'choix');
+    const nouvelles = S.notes.filter(ntNouvelle).length;
+    const repJour = S.notesRep.filter((r) => jourISO(new Date(r.created_at)) === auj).length;
+    const epinglees = S.notes.filter((n) => n.epingle);
+    const l = S.notes.filter((n) => (v === 'moi' ? n.auteur === moi() : v === 'avec' ? n.auteur !== moi() && ntPartage(n) === 'choix' : v === 'equipe' ? ntPartage(n) === 'equipe' : v === 'epinglees' ? n.epingle : true)
+      && (!S.notesJour || n.jour === S.notesJour) && (!q || `${n.titre || ''} ${n.contenu} ${n.auteur_nom || ''}`.toLowerCase().includes(q)));
+    const jours = [...new Set(l.map((n) => n.jour))].sort((a, b) => b.localeCompare(a));
+    const vues = [['toutes', 'Toutes'], ['moi', 'Mes notes'], ['avec', 'Partagées avec moi'], ['equipe', 'Équipe'], ['epinglees', 'Épinglées']];
+    const kpi = (cls, cle, nb, lib, sous) => `<button type="button" class="widget nt-kpi ${cls}" data-nt-kpi="${cle}"><b>${nb}</b><small>${lib}</small>${sous ? `<em>${sous}</em>` : ''}</button>`;
+    const liste = jours.length ? jours.map((j) => { const ns = l.filter((n) => n.jour === j).sort((a, b) => (b.epingle - a.epingle) || String(b.created_at).localeCompare(String(a.created_at)));
+      return `<div class="groupe">${esc(ntJour(j))} · ${ns.length}</div><div class="nt-grille">${ns.map(ntCarte).join('')}</div>`; }).join('')
+      : `<section class="widget"><p class="vide">${S.notesJour ? 'Aucune note ce jour-là.' : q ? 'Aucune note ne correspond à la recherche.' : v === 'toutes' ? 'Aucune note. Écrivez la première ci-dessus.' : 'Aucune note ici.'}</p></section>`;
+    const lignesMini = (ns, vide, f) => ns.length ? ns.map(f).join('') : `<p class="vide">${vide}</p>`;
+    const cote = `${ntCalendrier()}
+      <section class="widget"><div class="tete"><h2>📌 Épinglées</h2><small>${epinglees.length}</small></div>${lignesMini(epinglees.slice(0, 6), 'Épinglez une note importante depuis sa fiche.', (n) => `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(n.titre || n.contenu.slice(0, 60))}</b><small>${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${esc(new Date(n.jour + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))}</small></button>`)}</section>
+      <section class="widget"><div class="tete"><h2>💬 Derniers échanges</h2><small>${S.notesRep.length}</small></div>${lignesMini([...S.notesRep].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5).filter((r) => S.notes.some((n) => n.id === r.note_id)), 'Aucune réponse pour le moment.', (r) => { const n = S.notes.find((x) => x.id === r.note_id); return `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(r.auteur === moi() ? 'Moi' : r.auteur_nom || '')} · ${ntHeure(r.created_at)}</b><small>${esc(r.contenu.slice(0, 90))}</small><small class="nt-sur">sur « ${esc((n.titre || n.contenu).slice(0, 30))} »</small></button>`; })}</section>`;
+    return `${entete('Par journée · partagées', 'Notes')}
+      <div class="nt-kpis">${kpi('chaud large', 'jour', duJour.length, 'notes aujourd’hui', `${duJour.filter((n) => n.auteur === moi()).length} de moi · ${duJour.filter((n) => n.auteur !== moi()).length} de l’équipe`)}${kpi('', 'avec', avecMoi.length, 'partagées avec moi', nouvelles ? `${nouvelles} nouvelle${nouvelles > 1 ? 's' : ''}` : '')}${kpi('', 'echanges', repJour, 'échanges du jour', '')}${kpi('', 'epinglees', epinglees.length, 'épinglées', '')}</div>
+      <form class="widget nt-rapide" data-form-nrapide><textarea name="nrapide" rows="2" maxlength="10000" placeholder="Écrire une note pour aujourd’hui…" aria-label="Nouvelle note"></textarea>
+        <div class="nt-rapide-bas"><div class="nt-couleurs">${Object.keys(NT_COUL).map((c, i) => `<label><input type="radio" name="nr_couleur" value="${c}" ${i ? '' : 'checked'}><span style="--c:${NT_COUL[c]}"></span></label>`).join('')}</div>
+        <select name="nr_partage" aria-label="Partage"><option value="equipe">Toute l’équipe</option><option value="prive">Privée</option><option value="choix">Choisir…</option></select><button class="btn-metal" type="submit">Ajouter</button></div></form>
+      <div class="puces">${vues.map(([k, x]) => `<button type="button" class="${v === k ? 'actif' : ''}" data-nt-vue="${k}">${x}</button>`).join('')}</div>
+      <div class="nt-outils"><div class="nt-jour-nav"><button type="button" data-nt-j="-1" aria-label="Jour précédent">‹</button><span>${S.notesJour ? esc(ntJour(S.notesJour)) : 'Tous les jours'}</span><button type="button" data-nt-j="1" aria-label="Jour suivant">›</button></div>${S.notesJour ? '<button type="button" class="btn-verre petit" data-nt-tous>Tous les jours</button>' : ''}
+        <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="notes" value="${esc(S.notesRech || '')}" placeholder="Rechercher une note…" aria-label="Rechercher une note"></label></div>
+      <div class="nt-corps"><div class="nt-liste">${liste}</div><div class="nt-cote">${cote}</div></div>`;
+  }
+  // Raccourci « Notes » de l'accueil (02/12/2026, demande : « je veux le voir dans le dashboard aussi, un raccourci »)
+  function raccourciNotes() {
+    const auj = aujISO(); const nb = S.notes.filter((n) => n.jour === auj).length;
+    const dernieres = S.notes.slice(0, 2);
+    return `<section class="widget nt-raccourci" aria-label="Notes"><div class="tete"><h2>Notes</h2><button type="button" class="lien" data-nt-ouvrir>${nb} aujourd’hui ›</button></div>
+      ${dernieres.length ? dernieres.map((n) => `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(n.titre || n.contenu.slice(0, 60))}</b><small>${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${esc(ntJour(n.jour))}</small></button>`).join('') : '<p class="vide">Aucune note.</p>'}
+      <button type="button" class="pied-widget" data-nt-ouvrir>Ouvrir les notes ›</button></section>`;
+  }
+  function feuilleNote(n, garder, defauts) {
     const nouveau = !n; const mien = nouveau || n.auteur === moi();
-    const x = n || { titre: '', contenu: '', jour: aujISO(), couleur: 'rg', partage: 'equipe', partage_avec: [], epingle: false };
+    const x = n || { titre: '', contenu: '', jour: S.notesJour || aujISO(), couleur: 'rg', partage: 'equipe', partage_avec: [], epingle: false, ...(defauts || {}) };
     S.noteOuverte = nouveau ? null : n.id;
     const autres = S.profils.filter((p) => p.id !== moi());
     const form = mien ? `<form data-form-note="${nouveau ? '' : esc(String(n.id))}" class="nt-form" style="display:flex;flex-direction:column;gap:10px">
@@ -528,6 +569,18 @@
   }
   function clicNotes(t) {
     const v = t.closest('[data-nt-vue]'); if (v) { S.notesVue = v.dataset.ntVue; rendre(true); return true; }
+    const k = t.closest('[data-nt-kpi]'); if (k) {
+      const c = k.dataset.ntKpi;
+      if (c === 'jour') { S.notesVue = 'toutes'; S.notesJour = aujISO(); }
+      else if (c === 'avec' || c === 'epinglees') { S.notesVue = c; S.notesJour = null; }
+      else { const r = [...S.notesRep].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]; const n = r && S.notes.find((x) => x.id === r.note_id); if (n) { feuilleNote(n); return true; } }
+      rendre(true); return true;
+    }
+    const j = t.closest('[data-nt-j]'); if (j) { const d = S.notesJour ? new Date(S.notesJour + 'T12:00:00') : new Date(); if (S.notesJour) d.setDate(d.getDate() + Number(j.dataset.ntJ)); else if (Number(j.dataset.ntJ) < 0) d.setDate(d.getDate() - 1); S.notesJour = jourISO(d); S.notesMois = new Date(d.getFullYear(), d.getMonth(), 1); rendre(true); return true; }
+    if (t.closest('[data-nt-tous]')) { S.notesJour = null; rendre(true); return true; }
+    const cal = t.closest('[data-nt-cal]'); if (cal) { S.notesJour = S.notesJour === cal.dataset.ntCal ? null : cal.dataset.ntCal; rendre(true); return true; }
+    const mo = t.closest('[data-nt-mois]'); if (mo) { const m = S.notesMois || new Date(); S.notesMois = new Date(m.getFullYear(), m.getMonth() + Number(mo.dataset.ntMois), 1); rendre(true); return true; }
+    const raccourci = t.closest('[data-nt-ouvrir]'); if (raccourci) { S.notesJour = null; S.notesVue = 'toutes'; aller('notes'); return true; }
     const c = t.closest('[data-note]'); if (c) { const n = S.notes.find((x) => String(x.id) === c.dataset.note); if (n) feuilleNote(n); return true; }
     const sn = t.closest('[data-suppr-note]'); if (sn) {
       if (!window.confirm('Supprimer définitivement cette note et son échange ?')) return true;
@@ -538,6 +591,15 @@
     return false;
   }
   async function envoiNotes(f) {
+    if (f.matches('[data-form-nrapide]')) {
+      const champ = f.nrapide; const contenu = champ.value.trim(); const partage = f.nr_partage.value; const couleur = (f.querySelector('[name=nr_couleur]:checked') || {}).value || 'rg';
+      if (partage === 'choix') { champ.value = ''; feuilleNote(null, false, { contenu, couleur, partage: 'choix' }); return true; }
+      if (!contenu) return true;
+      champ.value = '';
+      const { error } = await sb.from('notes').insert({ contenu, couleur, partage, partage_avec: [], jour: aujISO(), auteur: moi(), auteur_nom: nomDe(S.profil) });
+      if (error) { champ.value = contenu; toast('Non enregistrée : ' + error.message); return true; }
+      await chargerNotes(); rendre(true); toast('Note ajoutée (visible aussi sur le PC).'); return true;
+    }
     if (f.matches('[data-form-note]')) {
       const contenu = f.contenu.value.trim(); if (!contenu) { toast('Écrivez le texte de la note.'); return true; }
       const partage = f.partage.value; const avec = [...f.querySelectorAll('[name^="avec_"]:checked')].map((c) => c.value);
@@ -1440,6 +1502,7 @@
     if (r.dataset.recherche === 'clients') { S.rechClients = r.value; rendre(true); }
     if (r.dataset.recherche === 'accueil') rechercheAccueil(r.value);
     if (r.dataset.recherche === 'collegues') { S.rechCollegues = r.value; rendre(true); }
+    if (r.dataset.recherche === 'notes') { S.notesRech = r.value; rendre(true); }
     if (r.dataset.recherche === 'stock') { S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
   });
   app.addEventListener('change', (e) => {
