@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.187"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.188"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -128,6 +128,13 @@
   }
   async function chargerCRM() {
     try { const { data, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); S.crm = error || !data ? null : JSON.parse(await data.text()); } catch { S.crm = null; }
+    // 03/12/2026 (sécurité) : objectifs réglés par les administrateurs dans la table protégée reglages_crm (comme le PC) ;
+    // repli sur l'ancienne copie de crm.json si la table n'existe pas encore.
+    try { const { data, error } = await sb.from('reglages_crm').select('valeur').eq('cle', 'objectifs').maybeSingle(); S.objectifs = !error && data ? data.valeur : null; } catch { S.objectifs = null; }
+    // Commandes fournisseurs : fichier à part achats/achats.json (lecture seulement si ce compte a le droit Achats).
+    if (S.crm && S.crm.sections_migrees && S.crm.sections_migrees.achats) {
+      try { const { data, error } = await sb.storage.from('donnees-fmd').download('achats/achats.json'); const a = !error && data ? JSON.parse(await data.text()) : null; S.crm.achats = (a && a.achats) || []; } catch { S.crm.achats = []; }
+    }
   }
   function ecouter() {
     if (S.canal) sb.removeChannel(S.canal);
@@ -153,7 +160,7 @@
     const cle = aujISO().slice(0, 7);
     const cmds = (db.commandes || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee' && String(c.date || '').slice(0, 7) === cle);
     const ca = cmds.reduce((s, c) => s + htDoc(c), 0);
-    const o = (db.objectifs && db.objectifs.ca) || {}; const om = o.mois && o.mois[cle];
+    const o = ((S.objectifs || db.objectifs || {}).ca) || {}; const om = o.mois && o.mois[cle];
     const objectif = om !== undefined && om !== null && om !== '' ? +om || 0 : +o.defaut || 0;
     return { ca, nb: cmds.length, cmds, objectif, pc: objectif > 0 ? Math.round((ca / objectif) * 100) : null };
   }
