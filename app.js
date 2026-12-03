@@ -126,8 +126,47 @@
     const r = await sb.from('notes_reponses').select('*').order('created_at', { ascending: true }).limit(1500);
     S.notesRep = r.error ? [] : r.data || [];
   }
+  // 03/12/2026 (moins de trafic) : empreinte MD5 du fichier demandée d'abord (eTag Supabase = MD5 du contenu) ;
+  // téléchargement seulement si le contenu a changé depuis la dernière lecture (copie gardée sur le téléphone).
+  function md5(texte) {
+    const o = new TextEncoder().encode(texte); const n = o.length; const nb = ((n + 8) >> 6) + 1; const w = new Uint32Array(nb * 16);
+    for (let i = 0; i < n; i++) w[i >> 2] |= o[i] << ((i % 4) * 8);
+    w[n >> 2] |= 0x80 << ((n % 4) * 8); w[nb * 16 - 2] = (n * 8) >>> 0; w[nb * 16 - 1] = Math.floor(n / 0x20000000);
+    const SH = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    const K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0);
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    for (let j = 0; j < nb * 16; j += 16) {
+      let a = a0, b = b0, c = c0, d = d0;
+      for (let i = 0; i < 64; i++) {
+        let f, g; const r = i >> 4;
+        if (r === 0) { f = (b & c) | (~b & d); g = i; } else if (r === 1) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16; }
+        else if (r === 2) { f = b ^ c ^ d; g = (3 * i + 5) % 16; } else { f = c ^ (b | ~d); g = (7 * i) % 16; }
+        const t = d; d = c; c = b; const x = (a + f + K[i] + w[j + g]) >>> 0; const s = SH[r * 4 + (i % 4)];
+        b = (b + ((x << s) | (x >>> (32 - s)))) >>> 0; a = t;
+      }
+      a0 = (a0 + a) >>> 0; b0 = (b0 + b) >>> 0; c0 = (c0 + c) >>> 0; d0 = (d0 + d) >>> 0;
+    }
+    return [a0, b0, c0, d0].map((v) => [0, 8, 16, 24].map((s) => ((v >>> s) & 255).toString(16).padStart(2, '0')).join('')).join('');
+  }
+  const CACHE_CRM = 'fmd-mobile-crm-texte';
+  async function lireCrmEconome() {
+    let connu = null; try { connu = localStorage.getItem(CACHE_CRM); } catch { /* stockage indisponible */ }
+    if (connu) {
+      try {
+        const { data } = await sb.storage.from('donnees-fmd').list('crm', { search: 'crm.json', limit: 20 });
+        const f = (data || []).find((x) => x && x.name === 'crm.json');
+        const e = f && f.metadata && String(f.metadata.eTag || '').replace(/"/g, '').toLowerCase();
+        if (e && e === md5(connu)) return JSON.parse(connu); // identique : pas de téléchargement
+      } catch { /* empreinte illisible : on télécharge */ }
+    }
+    const { data, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
+    if (error || !data) return null;
+    const t = await data.text();
+    try { localStorage.setItem(CACHE_CRM, t); } catch { /* téléphone plein : pas de copie */ }
+    return JSON.parse(t);
+  }
   async function chargerCRM() {
-    try { const { data, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); S.crm = error || !data ? null : JSON.parse(await data.text()); } catch { S.crm = null; }
+    try { S.crm = await lireCrmEconome(); } catch { S.crm = null; }
     // 03/12/2026 (sécurité) : objectifs réglés par les administrateurs dans la table protégée reglages_crm (comme le PC) ;
     // repli sur l'ancienne copie de crm.json si la table n'existe pas encore.
     try { const { data, error } = await sb.from('reglages_crm').select('valeur').eq('cle', 'objectifs').maybeSingle(); S.objectifs = !error && data ? data.valeur : null; } catch { S.objectifs = null; }
@@ -1437,7 +1476,7 @@
     const al = t.closest('[data-aller]'); if (al) { aller(al.dataset.aller); return; }
     if (t.closest('[data-compte]')) { feuilleCompte(); return; }
     if (t.closest('[data-marge]')) { margeCachee = !margeCachee; try { localStorage.setItem(CLE_MARGE, margeCachee ? '1' : '0'); } catch { /* préférence non gardée */ } if (S.feuille) feuilleCompte(); else rendre(true); toast(margeCachee ? 'Marge cachée.' : 'Marge affichée.'); return; }
-    if (t.closest('[data-deconnexion]')) { S.feuille = null; if (S.canal) sb.removeChannel(S.canal); await sb.auth.signOut(); return; }
+    if (t.closest('[data-deconnexion]')) { S.feuille = null; if (S.canal) sb.removeChannel(S.canal); try { localStorage.removeItem(CACHE_CRM); } catch { /* ignoré */ } await sb.auth.signOut(); return; }
     if (t.closest('[data-chercher-maj]')) { const b = t.closest('[data-chercher-maj]'); b.disabled = true; b.textContent = 'Recherche…'; const r = await rechargerSiNouvelle(null, true); S.feuille = null; rendre(true); if (!r) toast(`FMD est à jour (version ${VERSION}).`); return; }
     if (clicNotes(t)) return;
     if (t.closest('[data-actualiser]')) { S.feuille = null; await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]); STK.stats = null; S.produitsCharges = false; rendre(); toast('À jour avec le serveur.'); return; }
