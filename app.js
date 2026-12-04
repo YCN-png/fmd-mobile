@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.197"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.198"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -194,13 +194,24 @@
   }
   // Produits modifiés depuis la dernière lecture (heure du serveur, 2 min de marge) : fiches gardées en mémoire et listes
   // affichées remplacées, écran redessiné (rendre garde la saisie en cours).
-  let prodDepuis = ''; let prodFile = Promise.resolve();
-  function majProduitsDirect() { prodFile = prodFile.then(majProduits).catch((e) => console.warn('Produits en direct :', e)); return prodFile; }
+  // 04/12/2026 (quota Supabase dépassé) : la marge de 2 min relisait à chaque signal jusqu'à 1 000 fiches complètes (envoi
+  // massif du 03/12). Une écriture terminée en retard n'a pu échapper qu'à la lecture précédente : marge bornée à 5 min avant
+  // le début de cette lecture (heure de l'appareil). Une seule lecture en attente à la fois.
+  let prodDepuis = ''; let prodLecture = 0; let prodFile = Promise.resolve(); let prodAttendue = null;
+  function majProduitsDirect() {
+    if (prodAttendue) return prodAttendue;
+    prodAttendue = prodFile = prodFile.then(() => { prodAttendue = null; return majProduits(); }).catch((e) => { prodAttendue = null; console.warn('Produits en direct :', e); });
+    return prodFile;
+  }
   async function majProduits() {
     if (!sb) return;
-    if (!prodDepuis) { const { data } = await sb.from('crm_produits').select('modifie').order('modifie', { ascending: false }).limit(1); prodDepuis = (data && data[0] && data[0].modifie) || new Date().toISOString(); return; }
-    const { data, error } = await sb.from('crm_produits').select('id,data,supprime,modifie').gt('modifie', new Date(Date.parse(prodDepuis) - 120000).toISOString()).order('modifie', { ascending: true }).limit(1000);
-    if (error || !data || !data.length) return;
+    const debut = Date.now();
+    if (!prodDepuis) { const { data } = await sb.from('crm_produits').select('modifie').order('modifie', { ascending: false }).limit(1); prodDepuis = (data && data[0] && data[0].modifie) || new Date().toISOString(); prodLecture = debut; return; }
+    const d = Date.parse(prodDepuis); const borne = prodLecture ? Math.min(d, prodLecture - 300000) : d - 120000;
+    const { data, error } = await sb.from('crm_produits').select('id,data,supprime,modifie').gt('modifie', new Date(Math.max(d - 120000, borne)).toISOString()).order('modifie', { ascending: true }).limit(1000);
+    if (error) return;
+    if (!data || !data.length || data.length < 1000) prodLecture = debut;
+    if (!data || !data.length) return;
     let change = false;
     for (const r of data) {
       if (r.modifie > prodDepuis) prodDepuis = r.modifie;
