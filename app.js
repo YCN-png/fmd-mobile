@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.191"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.192"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -185,8 +185,33 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda' }, () => chargerAgenda().then(() => rendre(true)))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => majNotesDirect())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes_reponses' }, () => majNotesDirect())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'evenements' }, (p) => { if (p.new && p.new.module === 'crm') chargerCRM().then(() => { if (S.route === 'accueil') rendre(true); }); })
-      .subscribe();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'evenements' }, (p) => { if (!p.new || p.new.module !== 'crm') return;
+        // 04/12/2026 : produit modifié ailleurs → seules les fiches changées sont relues et l'écran ouvert est mis à jour
+        // (avant : crm.json entier relu, produits déjà affichés restés anciens jusqu'à une nouvelle recherche).
+        if (p.new.cle === 'produits') { majProduitsDirect(); return; }
+        chargerCRM().then(() => { if (S.route === 'accueil') rendre(true); }); })
+      .subscribe((statut) => { if (statut === 'SUBSCRIBED') majProduitsDirect(); });
+  }
+  // Produits modifiés depuis la dernière lecture (heure du serveur, 2 min de marge) : fiches gardées en mémoire et listes
+  // affichées remplacées, écran redessiné (rendre garde la saisie en cours).
+  let prodDepuis = ''; let prodFile = Promise.resolve();
+  function majProduitsDirect() { prodFile = prodFile.then(majProduits).catch((e) => console.warn('Produits en direct :', e)); return prodFile; }
+  async function majProduits() {
+    if (!sb) return;
+    if (!prodDepuis) { const { data } = await sb.from('crm_produits').select('modifie').order('modifie', { ascending: false }).limit(1); prodDepuis = (data && data[0] && data[0].modifie) || new Date().toISOString(); return; }
+    const { data, error } = await sb.from('crm_produits').select('id,data,supprime,modifie').gt('modifie', new Date(Date.parse(prodDepuis) - 120000).toISOString()).order('modifie', { ascending: true }).limit(1000);
+    if (error || !data || !data.length) return;
+    let change = false;
+    for (const r of data) {
+      if (r.modifie > prodDepuis) prodDepuis = r.modifie;
+      const id = r.data && r.data.id != null ? r.data.id : r.id;
+      if (r.supprime) { if (S.produitsCache[id]) { delete S.produitsCache[id]; change = true; } if (Array.isArray(S.produits) && S.produits.some((x) => x && String(x.id) === String(id))) { S.produits = S.produits.filter((x) => !x || String(x.id) !== String(id)); change = true; } continue; }
+      if (!r.data || typeof r.data !== 'object') continue;
+      const ancien = S.produitsCache[id]; if (ancien && JSON.stringify(ancien) === JSON.stringify(r.data)) continue;
+      if (ancien) { S.produitsCache[id] = r.data; change = true; }
+      if (Array.isArray(S.produits)) { const i = S.produits.findIndex((x) => x && String(x.id) === String(id)); if (i >= 0) { S.produits[i] = r.data; change = true; } }
+    }
+    if (change) rendre(true);
   }
   // Retour dans l'appli (iPhone : appli en arrière-plan) → tout est relu sur le serveur
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user && S.profil) Promise.all([chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]).then(() => rendre(true)); });
