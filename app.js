@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.221"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.222"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1003,6 +1003,85 @@
   const prixNet = (p) => +((p && p.prix) || [])[0] || 0;
   const emplacements = (p) => (p.emplacements3d || []).filter((e) => e && e.rayon).map((e) => `${e.rayon} · niv. ${e.niveau || 1} · case ${e.case || 1}${e.qte ? ` (${e.qte})` : ''}`);
   const imageProduit = (p, t = 64) => (p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" style="width:${t}px;height:${t}px;object-fit:contain;border-radius:14px;background:#fff">` : `<span style="width:${t}px;height:${t}px;flex:none;border-radius:14px;background:radial-gradient(120% 90% at 50% 15%,#fff,#f3ece7 45%,#d9cbc2);display:grid;place-items:center;color:#6F4A3C">${ico('stock', Math.round(t / 2.6))}</span>`);
+  // ---------- Photo proposée pour les articles sans photo (14/12/2026) ----------
+  // Demande : « pour tous les autres articles trouve une photo et lorsque je vais sur l'article pour la 1re fois demande-moi
+  // si la photo correspond bien à l'article pour la sauvegarder ou non ». À l'ouverture d'un article sans photo (fiche du
+  // Stock, page Article du devis), la fonction serveur « photo-article » (supabase/functions/photo-article) cherche des
+  // images ; l'utilisateur répond Oui (photo écrite dans la fiche) / Autre photo / Aucune (« photo_verifiee » = non : on ne
+  // redemande plus). Propositions gardées 30 jours sur l'appareil pour ne pas repayer la recherche.
+  const PH = {}; // id → { etat: 'cherche' | 'choix' | 'fin' | 'erreur' | 'enreg', l: [propositions], i, err }
+  let photoSansCle = false; // clé « brave » absente (Paramètres › Clés API) : on ne cherche plus pendant cette session
+  const aPhoto = (p) => !!(p && p.image && /^(data:image|https:)/.test(p.image));
+  const photoAProposer = (p) => !!p && !aPhoto(p) && !p.photo_verifiee && !photoSansCle && !!(p.ref || p.libelle);
+  const domaine = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  function blocPhoto(p) { return p && (photoAProposer(p) || PH[p.id]) ? `<div class="photo-prop" data-photo-prop="${esc(p.id)}">${contenuPhoto(p)}</div>` : ''; }
+  function contenuPhoto(p) {
+    const st = PH[p.id];
+    if (!st || st.etat === 'cherche') return `<p class="photo-prop-txt">${ico('photo', 18)} Recherche d’une photo pour cet article…</p>`;
+    if (st.etat === 'enreg') return `<p class="photo-prop-txt">Enregistrement…</p>`;
+    if (st.etat === 'erreur') return `<p class="photo-prop-txt">Recherche de photo impossible (${esc(st.err || 'erreur')}).</p><div class="photo-prop-btns"><button type="button" class="btn-verre petit" data-photo-reessayer="${esc(p.id)}">Réessayer</button></div>`;
+    if (st.etat === 'fin' || !st.l[st.i]) return `<p class="photo-prop-txt">${st.l.length ? 'Plus d’autre photo proposée.' : 'Aucune photo trouvée pour cet article.'}</p><div class="photo-prop-btns">${st.l.length ? `<button type="button" class="btn-verre petit" data-photo-revoir="${esc(p.id)}">Revoir les photos</button>` : ''}<button type="button" class="btn-verre petit" data-photo-aucune="${esc(p.id)}">Ne plus demander</button></div>`;
+    const c = st.l[st.i];
+    return `<b class="photo-prop-q">Cette photo correspond-elle bien à l’article ?</b>
+      <div class="photo-prop-img"><img src="${esc(c.vignette || c.image)}" alt="Photo proposée" referrerpolicy="no-referrer" data-photo-cand="${esc(p.id)}"></div>
+      <small class="photo-prop-src">${st.i + 1} / ${st.l.length}${domaine(c.page || c.image) ? ' · ' + esc(domaine(c.page || c.image)) : ''}${c.titre ? ' · ' + esc(c.titre) : ''}</small>
+      <div class="photo-prop-btns"><button type="button" class="btn-metal" data-photo-oui="${esc(p.id)}">Oui, enregistrer</button><button type="button" class="btn-verre" data-photo-autre="${esc(p.id)}">Autre photo</button></div>
+      <button type="button" class="lien-tout" data-photo-aucune="${esc(p.id)}">Aucune ne correspond (ne plus demander)</button>`;
+  }
+  function majPhoto(id) {
+    const p = S.produitsCache[id];
+    app.querySelectorAll('[data-photo-prop]').forEach((el) => { if (el.dataset.photoProp !== String(id)) return; const h = p && (photoAProposer(p) || PH[id]) ? contenuPhoto(p) : ''; if (h) el.innerHTML = h; else el.remove(); });
+  }
+  async function lancerPhoto(id) {
+    const p = S.produitsCache[id]; if (!photoAProposer(p) || (PH[id] && PH[id].etat !== 'erreur')) return;
+    try { const c = JSON.parse(localStorage.getItem('fmd-photo-' + id) || 'null'); if (c && Array.isArray(c.l) && Date.now() - c.t < 30 * 864e5) { PH[id] = { etat: c.l.length ? 'choix' : 'fin', l: c.l, i: 0 }; majPhoto(id); return; } } catch { /* pas de mémoire */ }
+    PH[id] = { etat: 'cherche', l: [], i: 0 }; majPhoto(id);
+    try {
+      const { data, error } = await sb.functions.invoke('photo-article', { body: { marque: p.marque || '', ref: p.ref || '', libelle: p.libelle || '' } });
+      if (error) throw new Error(error.message || 'serveur');
+      if (data && data.erreur === 'cle') { photoSansCle = true; delete PH[id]; majPhoto(id); return; }
+      if (data && data.erreur) throw new Error(data.erreur === 'quota' ? 'quota de recherche atteint' : 'service de recherche');
+      const l = ((data && data.propositions) || []).filter((x) => x && /^https:/.test(x.vignette || x.image));
+      PH[id] = { etat: l.length ? 'choix' : 'fin', l, i: 0 };
+      try { localStorage.setItem('fmd-photo-' + id, JSON.stringify({ t: Date.now(), l })); } catch { /* plein */ }
+    } catch (e) { PH[id] = { etat: 'erreur', l: [], i: 0, err: e.message || String(e) }; }
+    majPhoto(id);
+  }
+  // L'image d'origine (site du fabricant / marchand) s'affiche-t-elle ? Sinon on garde la vignette du moteur de recherche.
+  const imageChargeable = (u) => new Promise((ok) => { if (!/^https:/.test(u || '')) { ok(false); return; } const i = new Image(); i.referrerPolicy = 'no-referrer'; const m = setTimeout(() => ok(false), 8000); i.onload = () => { clearTimeout(m); ok(i.naturalWidth > 1); }; i.onerror = () => { clearTimeout(m); ok(false); }; i.src = u; });
+  async function enregistrerPhoto(id, choix) { // choix = proposition retenue, ou null = « aucune ne correspond »
+    const st = PH[id] || { l: [], i: 0 }; const avant = st.etat; st.etat = 'enreg'; PH[id] = st; majPhoto(id);
+    try {
+      let url = '';
+      if (choix) { url = (await imageChargeable(choix.image)) ? choix.image : (await imageChargeable(choix.vignette)) ? choix.vignette : ''; if (!url) throw new Error('cette photo ne se charge pas, choisissez-en une autre'); }
+      const { data, error } = await sb.from('crm_produits').select('id,data').eq('id', id).maybeSingle();
+      if (error) throw error; if (!data || !data.data) throw new Error('article introuvable');
+      const frais = data.data; let neuf = frais;
+      if (!aPhoto(frais) && !frais.photo_verifiee) { // un collègue a pu répondre entre-temps : on ne réécrit pas
+        neuf = { ...frais, ...(choix ? { image: url } : {}), photo_verifiee: { etat: choix ? 'oui' : 'non', le: new Date().toISOString(), par: nomDe(S.profil), source: choix ? (choix.page || choix.image) : '' }, modifie: new Date().toISOString() };
+        const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', id);
+        if (e2) throw e2;
+        try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+      }
+      S.produitsCache[id] = neuf; if (Array.isArray(S.produits)) S.produits = S.produits.map((x) => (x && String(x.id) === String(id) ? neuf : x));
+      delete PH[id]; try { localStorage.removeItem('fmd-photo-' + id); } catch { /* */ }
+      toast(choix ? 'Photo enregistrée sur la fiche de l’article.' : 'Compris : plus de proposition pour cet article.');
+      if (S.feuille && S.feuille.includes(`data-photo-prop="${esc(id)}"`)) feuilleProduit(id); else rendre(true);
+    } catch (e) { st.etat = avant === 'enreg' ? 'choix' : avant; majPhoto(id); toast('Photo : ' + (e.message || e)); }
+  }
+  // Clics des boutons de la question (renvoie true si le clic est traité)
+  function clicPhoto(t) {
+    const b = t.closest('[data-photo-oui],[data-photo-autre],[data-photo-aucune],[data-photo-revoir],[data-photo-reessayer]'); if (!b) return false;
+    const d = b.dataset; const id = d.photoOui || d.photoAutre || d.photoAucune || d.photoRevoir || d.photoReessayer; const st = PH[id];
+    if (d.photoOui !== undefined && st && st.l[st.i]) enregistrerPhoto(id, st.l[st.i]);
+    else if (d.photoAutre !== undefined && st) { st.i += 1; if (st.i >= st.l.length) st.etat = 'fin'; majPhoto(id); }
+    else if (d.photoRevoir !== undefined && st) { st.i = 0; st.etat = 'choix'; majPhoto(id); }
+    else if (d.photoAucune !== undefined) enregistrerPhoto(id, null);
+    else if (d.photoReessayer !== undefined) lancerPhoto(id);
+    return true;
+  }
+  // Vignette proposée qui ne s'affiche pas : on passe à la suivante sans rien demander
+  app.addEventListener('error', (e) => { const im = e.target; if (!im || !im.matches || !im.matches('img[data-photo-cand]')) return; const id = im.dataset.photoCand; const st = PH[id]; if (!st || st.etat !== 'choix') return; st.l.splice(st.i, 1); if (st.i >= st.l.length) st.etat = 'fin'; majPhoto(id); }, true);
   // Familles du devis (puces de la maquette) → catégories de l'arborescence du PC (app/js/erp-arbo.js)
   const FAMILLES_DEVIS = [['tout', 'Tout'], ['fixation', 'Fixation', ['visserie']], ['outillage', 'Outillage', ['outillage', 'electroportatif']], ['chimie', 'Chimie', ['collage', 'masquage']], ['genie', 'Génie climatique', ['genie_climatique']], ['vendus', 'Les + vendus']];
   const plusVendus = () => { const n = {}; ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + (+l.qte || 0); }));
@@ -1161,7 +1240,7 @@
     const p = S.produitsCache[id]; if (!p) return;
     const empl = emplacements(p);
     ouvrirFeuille(`<div style="display:flex;gap:14px;align-items:center">${imageProduit(p, 84)}<div><h3>${esc(p.libelle || p.ref)}</h3><p class="vide" style="padding:0">${esc([p.ref, p.marque, p.code_barres].filter(Boolean).join(' · '))}</p></div></div>
-      <div class="pastilles"><span class="pastille">${(+p.stock || 0).toLocaleString('fr-FR')} en stock</span>${+p.alerte ? `<span class="pastille neutre">seuil ${p.alerte}</span>` : ''}<span class="pastille neutre">${euros(prixNet(p))} HT</span></div>
+      ${blocPhoto(p)}<div class="pastilles"><span class="pastille">${(+p.stock || 0).toLocaleString('fr-FR')} en stock</span>${+p.alerte ? `<span class="pastille neutre">seuil ${p.alerte}</span>` : ''}<span class="pastille neutre">${euros(prixNet(p))} HT</span></div>
       <div><b style="font-size:14px">Emplacement</b><p class="vide" style="padding:4px 0">${empl.length ? empl.map(esc).join('<br>') : 'Pas encore rangé dans le magasin 3D.'}</p></div>
       ${enAlerte(p) ? `<button class="btn-metal" type="button" data-commander="${esc(p.id)}">Commander</button>` : ''}<button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
@@ -1291,7 +1370,7 @@
     const st = +p.stock || 0; const emp = emplacements(p);
     return `<div class="fil-tete" style="border:0;padding:0 0 8px"><button type="button" class="retour" data-article-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><b style="font:700 20px var(--titre)">Article</b></div>
       <div class="article-grille"><section class="widget article-fiche"><div class="visuel">${imageProduit(p, 180)}</div><h2>${esc(p.libelle || p.ref)}</h2>
-        <small>${esc([p.ref, p.marque].filter(Boolean).join(' · '))}</small><small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small></section>
+        <small>${esc([p.ref, p.marque].filter(Boolean).join(' · '))}</small><small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small>${blocPhoto(p)}</section>
       <section class="widget chaud article-prix">
         <div class="ligne-prix"><span>Prix net HT</span><b>${euros(net)}</b></div>
         ${promoActive(p) ? `<div class="ligne-prix"><span>Prix promo HT</span><b>${euros(+p.prix_promo)}</b></div>` : ''}
@@ -1320,7 +1399,7 @@
   }
   async function clicDevis(t) {
     const d = S.devis; if (!d) return false;
-    const va = t.closest('[data-voir-article]'); if (va && !t.closest('[data-ajout-produit]')) { if (!S.produitsCache[va.dataset.voirArticle]) return true; d.article = va.dataset.voirArticle; d.saisie = null; rendre(); window.scrollTo(0, 0); return true; }
+    const va = t.closest('[data-voir-article]'); if (va && !t.closest('[data-ajout-produit]')) { if (!S.produitsCache[va.dataset.voirArticle]) return true; d.article = va.dataset.voirArticle; d.saisie = null; rendre(); window.scrollTo(0, 0); lancerPhoto(d.article); return true; }
     const fa = t.closest('[data-famille]'); if (fa) { S.devisCat = fa.dataset.famille; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
     if (t.closest('[data-scanner-devis]')) { ouvrirScanner(); return true; }
     if (t.closest('[data-article-retour]')) { d.article = null; d.saisie = null; rendre(); return true; }
@@ -1529,6 +1608,7 @@
   // ================= actions =================
   app.addEventListener('click', async (e) => {
     const t = e.target;
+    if (clicPhoto(t)) return;
     if (t.closest('[data-fermer]') || t.matches('[data-fermer-feuille]')) { fermerFeuille(); return; }
     const al = t.closest('[data-aller]'); if (al) { aller(al.dataset.aller); return; }
     if (t.closest('[data-compte]')) { feuilleCompte(); return; }
@@ -1557,7 +1637,7 @@
       try { await supprimerPrixClient(S.client, f.dataset.formPxc); S.feuille = null; rendre(true); toast('Prix client supprimé (aussi sur le PC).'); } catch (er) { toast('Non supprimé : ' + er.message); } return; }
     const fc = t.closest('[data-fiche-client]'); if (fc) { S.client = fc.dataset.ficheClient; S.route = 'client'; rendre(); window.scrollTo(0, 0); return; }
     if (clicStock(t)) return;
-    const fo = t.closest('[data-fiche-produit]'); if (fo) { feuilleProduit(fo.dataset.ficheProduit); return; }
+    const fo = t.closest('[data-fiche-produit]'); if (fo) { feuilleProduit(fo.dataset.ficheProduit); lancerPhoto(fo.dataset.ficheProduit); return; }
     const cm = t.closest('[data-commander]'); if (cm) { feuilleCommander(cm.dataset.commander); return; }
     if (await clicDevis(t)) return;
     if (t.closest('[data-nouveau-rdv]')) { feuilleRdv(); return; }

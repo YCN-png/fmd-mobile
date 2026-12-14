@@ -617,3 +617,12 @@ a { color: var(--rg-clair); }
 .nt-mini small { font-size: 12px; color: var(--texte-2); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .nt-mini small.nt-sur { color: var(--texte-3); }
 .pastille.nt-nouveau { background: var(--metal); color: var(--noir); border-color: transparent; }
+/* Photo proposée pour un article sans photo (14/12/2026) : question Oui / Autre photo / Aucune */
+.photo-prop { width: 100%; margin: 10px 0 4px; padding: 14px; border-radius: 20px; border: 1px solid var(--ligne-forte); background: rgba(247,218,197,0.06); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.photo-prop-txt { margin: 0; color: var(--texte-3); font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
+.photo-prop-q { font-size: 15px; }
+.photo-prop-img { width: 200px; height: 200px; border-radius: 18px; background: #fff; display: grid; place-items: center; overflow: hidden; }
+.photo-prop-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.photo-prop-src { color: var(--texte-3); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-prop-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.photo-prop-btns .btn-metal { min-height: 44px; font-size: 15px; }
