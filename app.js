@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.219"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.220"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1052,9 +1052,14 @@
     if (STK.chargement || (STK.stats && !force)) return; STK.chargement = true;
     try {
       const l = [];
-      for (let i = 0; i < 30000; i += 1000) {
-        const { data, error } = await sb.from('crm_produits').select('id,stock:data->stock,pmp:data->pmp,alerte:data->alerte,ev:data->en_vente,pu:data->fournisseurs->0->pu').eq('supprime', false).range(i, i + 999);
-        if (error) throw new Error(error.message); l.push(...(data || [])); if (!data || data.length < 1000) break;
+      // 14/12/2026 : pages lues « après le dernier id » (index) au lieu de range() : avec offset, Postgres relisait toutes les
+      // fiches déjà passées (offset 23 000 : 3 s, au-delà : « statement timeout »). Même plafond de 30 pages qu'avant.
+      let dernier = null;
+      for (let i = 0; i < 30; i++) {
+        let r = sb.from('crm_produits').select('id,stock:data->stock,pmp:data->pmp,alerte:data->alerte,ev:data->en_vente,pu:data->fournisseurs->0->pu').eq('supprime', false).order('id').limit(1000);
+        if (dernier !== null) r = r.gt('id', dernier);
+        const { data, error } = await r;
+        if (error) throw new Error(error.message); l.push(...(data || [])); if (!data || data.length < 1000) break; dernier = data[data.length - 1].id;
       }
       const prods = l.filter((x) => x.ev !== false);
       const valeur = prods.reduce((s, x) => s + Math.max(0, +x.stock || 0) * (+x.pmp || +x.pu || 0), 0);
