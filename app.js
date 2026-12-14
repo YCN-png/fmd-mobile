@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.199"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.219"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -283,6 +283,16 @@
   const INV = { hote: null, module: null };
   const propreRech = (q) => String(q || '').replace(/[,()*%\\]/g, ' ').trim();
   const lignesProduits = (data) => (data || []).map((x) => x.data).filter((p) => p && p.id);
+  // 14/12/2026 : recherche par la fonction serveur crm_chercher_produits_complet (index trigrammes, droit CRM vérifié une
+  // fois) : la recherche directe « ilike » lisait les 84 614 fiches (16 s → « canceling statement due to statement timeout »).
+  // Tant que le SQL supabase/mobile-recherche-produits.sql n'est pas exécuté (fonction absente : PGRST202), ancienne recherche.
+  let rpcRechercheAbsente = false;
+  async function rechercheServeur(q, nb, cats) {
+    if (rpcRechercheAbsente) return null;
+    const { data, error } = await sb.rpc('crm_chercher_produits_complet', { q, nb, cats: cats && cats.length ? cats : null });
+    if (error) { if (error.code === 'PGRST202' || /crm_chercher_produits_complet/.test(error.message || '')) { rpcRechercheAbsente = true; return null; } throw new Error(error.message); }
+    return lignesProduits(data);
+  }
   const sourceInventaire = {
     db: () => S.crm || {},
     async produits(ids) {
@@ -298,6 +308,7 @@
     async chercher(q) {
       const t = propreRech(q); if (!t) return [];
       const cb = t.replace(/\s/g, '');
+      const rapide = await rechercheServeur(t, 8); if (rapide) { rapide.forEach((p) => { S.produitsCache[p.id] = p; }); return rapide; }
       const { data: ex, error } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ean.eq.${cb},ref.ilike.${t}`).limit(8);
       if (error) throw new Error(error.message);
       if (ex && ex.length) return lignesProduits(ex);
@@ -308,6 +319,7 @@
     // Menu déroulant : références et codes-barres qui commencent par la saisie, puis le reste.
     async suggestions(q) {
       const t = propreRech(q); if (t.length < 2) return [];
+      const rapide = await rechercheServeur(t, 8); if (rapide) return rapide;
       const { data: deb } = await sb.from('crm_produits').select('id,data').eq('supprime', false).or(`ref.ilike.${t}%,ean.ilike.${t}%`).order('ref').limit(8);
       const l = lignesProduits(deb);
       if (l.length < 8) {
@@ -1001,6 +1013,10 @@
     const fam = FAMILLES_DEVIS.find((x) => x[0] === famille); let ordre = null;
     if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
     if (famille === 'vendus') { ordre = plusVendus(); if (!ordre.length) return []; r = r.in('id', ordre); }
+    if (propre && famille !== 'vendus') {
+      const rapide = await rechercheServeur(propre, limite, fam && fam[2]);
+      if (rapide) { const l = rapide.filter((p) => p.en_vente !== false); l.forEach((p) => { S.produitsCache[p.id] = p; }); return l; }
+    }
     if (propre) r = r.or(`ref.ilike.%${propre}%,ean.ilike.%${propre}%,data->>libelle.ilike.%${propre}%,marque.ilike.%${propre}%`);
     const { data, error } = await r; if (error) throw new Error(error.message);
     const l = (data || []).map((x) => x.data).filter((p) => p && p.id && p.en_vente !== false);
