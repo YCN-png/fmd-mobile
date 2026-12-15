@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.232"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.233"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -920,8 +920,13 @@
     if (depuisDoc && S.route === 'doc' && S.doc) S.docPile = [...(S.docPile || []), S.doc];
     else { S.docPile = []; S.docRetour = S.route === 'doc' ? (S.docRetour || 'commerce') : S.route === 'devis' ? 'commerce' : S.route; }
     S.doc = cle; S.route = 'doc'; S.feuille = null; rendre(); window.scrollTo(0, 0);
+    const manque = [...new Set((docPar(k, id).lignes || []).map((l) => l.produit).filter((x) => x && !S.produitsCache[x]))].slice(0, 150);
+    if (manque.length) sb.from('crm_produits').select('id,data').in('id', manque).then(({ data }) => { (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); if (S.route === 'doc' && S.doc === cle) rendre(true); }, () => {});
   }
   const feuilleDoc = (cle) => ouvrirDoc(cle);
+  // Petite photo à gauche de chaque article du panier et des documents (15/12/2026, demande de Yacine)
+  // + la quantité tout à gauche (« avec quantité à gauche aussi »)
+  const vignetteLigne = (l) => `<span class="qte-gauche">${(+l.qte || 0).toLocaleString('fr-FR')}</span>${S.produitsCache[l.produit] ? imageProduit(S.produitsCache[l.produit], 40) : `<span class="vignette-vide">${ico('stock', 16)}</span>`}`;
   // Modifier un devis / une commande déjà validé(e) (15/12/2026, demande : « quand je valide un devis je veux pouvoir quand même
   // le modifier, sur la même page »). Possible tant que rien n'en découle : devis brouillon ou ouvert, commande brouillon ou validée,
   // sans commande ni facture liée, pas importé. Le document garde son numéro ; il est rouvert dans le panier (étape Produits).
@@ -952,7 +957,7 @@
           <section class="widget"><div class="tete"><h2>Informations</h2></div><dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
           <section class="widget"><div class="tete"><h2>Documents liés</h2><small>${lies.length}</small></div>${lies.length ? `<div class="convs">${lies.map(ligneDoc).join('')}</div>` : '<p class="vide">Aucun document lié (pas encore de commande ni de facture).</p>'}</section>
         </div>
-        <section class="widget doc-lignes"><div class="tete"><h2>Articles</h2><small>${(d.lignes || []).length}</small></div><div class="liste-feuille">${(d.lignes || []).map((l) => `<div class="ligne-devis"><span class="txt"><b>${esc(l.desc || (S.produitsCache[l.produit] || {}).libelle || '')}</b><small>${l.qte} × ${euros(l.pu)}${+l.remise ? ` −${pc(l.remise)}` : ''}</small></span><b>${euros(htL(l))}</b></div>`).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
+        <section class="widget doc-lignes"><div class="tete"><h2>Articles</h2><small>${(d.lignes || []).length}</small></div><div class="liste-feuille">${(d.lignes || []).map((l) => `<div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${esc(l.desc || (S.produitsCache[l.produit] || {}).libelle || '')}</b><small>${l.qte} × ${euros(l.pu)}${+l.remise ? ` −${pc(l.remise)}` : ''}</small></span><b>${euros(htL(l))}</b></div>`).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
           <div class="totaux"><span>Total HT <b>${euros(htD(d))}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - htD(d)))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
           <p class="vide" style="padding:8px 0 0">Le PDF se fabrique sur le PC.</p></section>
       </div>`;
@@ -1424,7 +1429,7 @@
     const controleur = S.profil && S.profil.controle_par && profil(S.profil.controle_par);
     const libValider = d.edite && d.edite.etat !== 'brouillon' ? 'Enregistrer les modifications' : controleur ? `Valider et envoyer à ${esc(nomDe(controleur).split(' ')[0])}` : cmd ? 'Valider la commande' : 'Valider le devis';
     const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 46)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
-      ${d.lignes.map((l, i) => `<div class="ligne-devis"><button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small>${euros(l.pu)}${l.remise ? ` −${pc(l.remise)}` : ''} · ${esc(l.auto)}${l.remise ? '' : ' · remise ›'}</small></button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
+      ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small>${euros(l.pu)}${l.remise ? ` −${pc(l.remise)}` : ''} · ${esc(l.auto)}${l.remise ? '' : ' · remise ›'}</small></button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
       ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-valider ${d.lignes.length ? '' : 'disabled'}>${libValider} ${ico('envoyer', 18, 2.2)}</button><button type="button" class="lien plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Ajouter une note ou enregistrer en brouillon ›</button>` : ''}</section>`;
     if (d.etape === 2) {
