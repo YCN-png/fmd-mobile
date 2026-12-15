@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.223"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.224"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1274,7 +1274,7 @@
     ouvrirFeuille('<h3>Scanner un code-barres</h3><video class="video-scan" playsinline muted autoplay></video><button class="btn-verre" type="button" data-fermer>Annuler</button>');
     const v = app.querySelector('.video-scan'); if (!v) { arreterScan(); return; } v.srcObject = STK.flux;
     const boucle = async () => { if (!STK.flux) return; const v2 = app.querySelector('.video-scan'); if (!v2) { arreterScan(); return; }
-      try { const r = await det.detect(v2); if (r && r[0] && r[0].rawValue) { arreterScan(); S.rechStock = r[0].rawValue; STK.sel = null; STK.rayon = null; S.feuille = null; lancerRechercheStock(); rendre(true); return; } } catch { /* image suivante */ }
+      try { const r = await det.detect(v2); if (r && r[0] && r[0].rawValue) { arreterScan(); if (S.route === 'devis' && S.devis && S.devis.etape === 2) { S.feuille = null; rendre(true); if (await scanDevis(r[0].rawValue)) return; } S.rechStock = r[0].rawValue; STK.sel = null; STK.rayon = null; S.feuille = null; lancerRechercheStock(); rendre(true); return; } } catch { /* image suivante */ }
       setTimeout(boucle, 250); };
     v.onloadedmetadata = () => { v.play().catch(() => {}); boucle(); };
   }
@@ -1354,6 +1354,27 @@
       <button type="button" class="btn-metal plein" data-devis-valider>${controleur ? `Valider et envoyer à ${esc(nomDe(controleur))}` : cmd ? 'Valider la commande' : 'Valider le devis'}</button>
       <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
   }
+  // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
+  function ajouterAuDevis(d, p) {
+    const l = d.lignes.find((x) => x.produit === p.id);
+    if (l) { l.qte += 1; const mx = remiseMaxLigne(p, l.pu, l.qte); if ((+l.remise || 0) > mx) l.remise = mx; return l.qte; }
+    const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: 1, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, 1)) });
+    return 1;
+  }
+  // Douchette / caméra sur l'étape « articles » du devis (15/12/2026, demande : « si je scanne plusieurs fois le même article
+  // sur la même commande, que ça ajoute en quantité au lieu de faire une nouvelle ligne ») : code-barres ou référence EXACTS
+  // → article ajouté tout de suite (ou quantité + 1), champ vidé pour le scan suivant. Sinon : simple recherche.
+  async function scanDevis(code) {
+    const d = S.devis; const q = String(code || '').trim(); if (!d || d.etape !== 2 || !q) return false;
+    const cb = q.replace(/\s/g, ''); const qn = q.toLowerCase();
+    let l = []; try { l = await chercherProduits(q, 8, 'tout'); } catch { return false; }
+    const ex = l.filter((p) => String(p.code_barres || '').replace(/\s/g, '') === cb || String(p.ref || '').trim().toLowerCase() === qn);
+    if (ex.length !== 1 || S.devis !== d) return false;
+    const p = ex[0]; S.produitsCache[p.id] = p; const n = ajouterAuDevis(d, p);
+    S.rechStock = ''; lancerRechercheStock(); rendre(true);
+    const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
+    toast(n > 1 ? `${p.ref} : quantité ${n}` : `${p.ref} ajouté`); return true;
+  }
   // Page article (25/11/2026) : prix net, prix de la ligne, quantité, remise (bloquée au maximum autorisé)
   function saisieArticle(d) {
     const p = S.produitsCache[d.article]; const l = d.lignes.find((x) => x.produit === p.id);
@@ -1412,9 +1433,7 @@
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
-    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; const l = d.lignes.find((x) => x.produit === p.id);
-      if (l) l.qte += 1; else { const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: 1, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, 1)) }); }
-      rendre(true); return true; }
+    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; ajouterAuDevis(d, p); rendre(true); return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true; l.qte += +q.dataset.pas; if (l.qte <= 0) d.lignes.splice(+q.dataset.qte, 1);
       else { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }
@@ -1691,6 +1710,8 @@
   app.addEventListener('change', (e) => {
     const aq = e.target.closest('[data-ag-qui]'); if (aq) { const id = aq.dataset.agQui; AG.qui = aq.checked ? [...new Set([...AG.qui, id])] : AG.qui.filter((x) => x !== id); if (!AG.qui.length) AG.qui = [moi()]; try { localStorage.setItem('fmd-agenda-qui', JSON.stringify(AG.qui)); } catch { /* */ } AG.cle = ''; rendre(true); return; }
     if (e.target.matches('[data-fichier], [data-fichier-photo]')) { const f = [...e.target.files]; e.target.value = ''; envoyerFichiers(f); } });
+  // Entrée dans la recherche du devis (douchette) : article exact ajouté directement (voir scanDevis).
+  app.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-recherche="stock"]') && S.route === 'devis' && S.devis && S.devis.etape === 2) { e.preventDefault(); scanDevis(e.target.value); } });
   app.addEventListener('keydown', (e) => { if (e.target.matches('[data-texte]') && e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); e.target.form.requestSubmit(); } });
   app.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
