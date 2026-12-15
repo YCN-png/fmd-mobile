@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.229"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.230"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -257,7 +257,7 @@
     const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
     const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
     const r = S.route;
-    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : pageAccueil();
+    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
     const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'notes' ? 'Nouvelle note' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
     const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart } : null;
@@ -361,7 +361,7 @@
   function dock() {
     const n = nonLus();
     const b = (r, nom, lib, autres = [], attr = '') => `<button type="button" ${attr || `data-aller="${r}"`} class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}">${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
-    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('devis', 'devis', 'Devis', [], 'data-dock-devis')}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
+    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis'])}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
   }
   const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></header>`;
 
@@ -1334,6 +1334,24 @@
     return { type: base <= autorise + 0.05 ? 'reduction' : 'hors', remise, autorise, net }; }
   const pc = (x) => `${(Math.round((+x || 0) * 10) / 10).toLocaleString('fr-FR')} %`;
   const prixRevient = (p) => { if (!p) return 0; if (+p.pmp > 0) return +p.pmp; const f = (p.fournisseurs || []).map((x) => (+x.pu || 0) * (1 - (+x.remise || 0) / 100)).filter((x) => x > 0); return f.length ? rond2(Math.min(...f)) : 0; };
+  // ---------- Commerce (15/12/2026) ----------
+  // Demande de Yacine : l'onglet « Devis » du bas s'appelle « Commerce » ; la page propose « Nouveau devis » et
+  // « Nouvelle commande » (à la place de « Nouveau client » / « Nouveau prospect ») et montre la liste des devis et
+  // commandes (les plus récents d'abord, filtre Tout / Devis / Commandes, recherche). Un devis commencé et pas fini
+  // reste proposé en haut (« Reprendre »).
+  function pageCommerce() {
+    const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
+    const docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
+      .filter((d) => !q || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q))
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.ref || '').localeCompare(String(a.ref || ''))).slice(0, 80);
+    const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Devis'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
+    const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
+    return `${entete('Ventes', 'Commerce')}${enCours}
+      <div class="actions-tiers com-actions"><button type="button" class="btn-verre" data-nouveau-doc="prop">${ico('devis', 18)}Nouveau devis</button><button type="button" class="btn-verre" data-nouveau-doc="cmd">${ico('plus', 18, 2.4)}Nouvelle commande</button></div>
+      <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="commerce" value="${esc(S.rechCommerce || '')}" placeholder="Chercher un devis, une commande, un client…" aria-label="Chercher un devis ou une commande"></label>
+      <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Devis')}${pil('cmd', 'Commandes')}</div>
+      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Devis' : f === 'cmd' ? 'Commandes' : 'Devis et commandes'}</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${esc(d._t)} · ${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>`;
+  }
   function pageDevis() {
     const d = S.devis; if (!d) return pageAccueil();
     if (d.article && S.produitsCache[d.article]) return pageArticle(d);
@@ -1515,7 +1533,7 @@
       if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
     if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
       const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
-    if (t.closest('[data-devis-retour]')) { if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'accueil'; } rendre(); return true; }
+    if (t.closest('[data-devis-retour]')) { if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
@@ -1612,7 +1630,7 @@
   }
   function feuilleCompte() {
     ouvrirFeuille(`<h3>${esc(nomDe(S.profil))}</h3><p class="vide" style="padding:0">${esc(S.user.email || '')}</p><p class="vide" style="padding:0">Données synchronisées avec le logiciel FMD sur PC.</p><p class="vide" style="padding:0">Version FMD ${esc(VERSION)}</p><button class="btn-verre" type="button" data-marge>${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}</button><button class="btn-verre" type="button" data-chercher-maj>Rechercher une mise à jour</button>${blocInstaller()}
-      <button class="btn-verre" type="button" data-actualiser>Tout relire sur le serveur</button><button class="btn-verre danger" type="button" data-deconnexion>Se déconnecter</button><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
+      <button class="btn-verre danger" type="button" data-deconnexion>Se déconnecter</button><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
   // ---------- nouveau client / prospect + modifier (25/11/2026, demande : « sur la version web je ne peux pas créer un
   // nouveau client ou un nouveau prospect, il me faudrait les mêmes fonctions que sur le logiciel PC ») ----------
@@ -1728,7 +1746,9 @@
     if (clicNotes(t)) return;
     if (t.closest('[data-actualiser]')) { S.feuille = null; await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]); STK.stats = null; S.produitsCharges = false; rendre(); toast('À jour avec le serveur.'); return; }
     if (t.closest('[data-ajouter]')) { if (S.route === 'notes') feuilleNote(null); else if (S.route === 'agenda') feuilleRdv(); else if (S.route === 'clients' || S.route === 'client') nouveauDevis(S.route === 'client' ? S.client : null); else feuilleTache(); return; }
-    if (t.closest('[data-dock-devis]')) { if (S.devis) { S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0); } else nouveauDevis(null); return; }
+    if (t.closest('[data-reprendre-devis]')) { if (S.devis) { S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0); } return; }
+    const nd = t.closest('[data-nouveau-doc]'); if (nd) { if (S.devis && S.devis.lignes.length && !window.confirm(S.devis.type === 'cmd' ? 'Une commande est en cours. L\'abandonner pour en commencer une nouvelle ?' : 'Un devis est en cours. L\'abandonner pour en commencer un nouveau ?')) return; nouveauDevis(null, nd.dataset.nouveauDoc); return; }
+    const cf = t.closest('[data-com-filtre]'); if (cf) { S.comFiltre = cf.dataset.comFiltre; rendre(true); return; }
     if (clicAgenda(t, e)) return;
     const ap = t.closest('[data-acc-produit]'); if (ap) { S.route = 'stock'; S.rechStock = ''; STK.sel = ap.dataset.accProduit; STK.rayon = null; S.produitsCharges = false; S.rechAccueil = ''; rendre(); window.scrollTo(0, 0); return; }
     if (t.closest('[data-toutes-commandes]')) { feuilleCommandes(); return; }
@@ -1793,6 +1813,7 @@
     if (e.target.matches('[data-pxc-recherche]')) { chercherPrixClient(e.target.value); return; }
     const r = e.target.closest('[data-recherche]'); if (!r) return;
     if (r.dataset.recherche === 'clients') { S.rechClients = r.value; rendre(true); }
+    if (r.dataset.recherche === 'commerce') { S.rechCommerce = r.value; rendre(true); }
     if (r.dataset.recherche === 'accueil') rechercheAccueil(r.value);
     if (r.dataset.recherche === 'collegues') { S.rechCollegues = r.value; rendre(true); }
     if (r.dataset.recherche === 'notes') { S.notesRech = r.value; rendre(true); }
