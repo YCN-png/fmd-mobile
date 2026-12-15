@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.230"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.231"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -72,7 +72,7 @@
   let margeCachee = (() => { try { return localStorage.getItem(CLE_MARGE) === '1'; } catch { return false; } })();
   const boutonMarge = () => `<button type="button" class="oeil-marge" data-marge aria-pressed="${margeCachee}" aria-label="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}" title="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}">${ico(margeCachee ? 'oeilBarre' : 'oeil', 18)}</button>`;
   const blocMarge = (v) => `<span class="marge">${margeCachee ? '' : `Marge <b>${euros(v)}</b>`}${boutonMarge()}</span>`;
-  const ROUTES = /^(accueil|agenda|taches|notes|messages|clients|stock|devis|inventaire)$/;
+  const ROUTES = /^(accueil|agenda|taches|notes|messages|clients|stock|devis|inventaire|commerce)$/;
   const moi = () => (S.user ? S.user.id : null);
   const profil = (id) => S.profils.find((p) => p.id === id);
   const visible = (m) => !((m.de === moi() && m.masque_de) || (m.a === moi() && m.masque_a));
@@ -257,7 +257,7 @@
     const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
     const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
     const r = S.route;
-    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : pageAccueil();
+    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
     const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'notes' ? 'Nouvelle note' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
     const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart } : null;
@@ -271,7 +271,7 @@
     if (r === 'inventaire') placerInventaire();
     chargerImages();
     if (S.route === 'conv' && S.conv && document.visibilityState === 'visible') marquerLus(S.conv);
-    const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route;
+    const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route === 'doc' ? 'commerce' : S.route;
     if (location.hash.slice(1) !== hRoute && ROUTES.test(hRoute)) history.replaceState(null, '', '#' + hRoute);
   }
   function aller(r) { S.route = r; S.feuille = null; rendre(); window.scrollTo(0, 0); }
@@ -361,7 +361,7 @@
   function dock() {
     const n = nonLus();
     const b = (r, nom, lib, autres = [], attr = '') => `<button type="button" ${attr || `data-aller="${r}"`} class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}">${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
-    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis'])}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
+    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
   }
   const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></header>`;
 
@@ -403,12 +403,12 @@
   function resultatsAccueil() {
     const q = normaliser(S.rechAccueil.trim()); const db = S.crm || {};
     const clients = (db.tiers || []).filter((t) => (t.client || t.prospect) && normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)).slice(0, 6);
-    const docs = [...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande' })), ...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis' }))]
+    const docs = [...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
       .filter((d) => normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
     const prods = S.accProduits || [];
     return `<div class="grille acc-resultats">
       <section class="widget"><div class="tete"><h2>Clients</h2><small>${clients.length}</small></div>${clients.length ? `<div class="convs">${clients.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t, 44)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' ') || (t.prospect && !t.client ? 'Prospect' : 'Client'))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun client.</p>'}</section>
-      <section class="widget"><div class="tete"><h2>Commandes et devis</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-fiche-client="${esc(d.tiers)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${esc((tiersDe(d.tiers) || {}).nom || '—')} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>
+      <section class="widget"><div class="tete"><h2>Commandes et devis</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${esc((tiersDe(d.tiers) || {}).nom || '—')} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>
       <section class="widget"><div class="tete"><h2>Produits</h2><small>${prods.length}</small></div>${prods.length ? prods.map((p) => `<button type="button" class="ligne-produit" data-acc-produit="${esc(p.id)}">${imageProduit(p, 44)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b>${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`).join('') : '<p class="vide">Aucun produit.</p>'}</section></div>`;
   }
   function pageAccueil() {
@@ -893,13 +893,55 @@
           ${prods.length ? `<div class="convs">${prods.map(ligneProduitClient).join('')}</div>` : '<p class="vide">Aucun produit acheté ni prix client pour l’instant.</p>'}</section>
       </div>`;
   }
-  function feuilleDoc(cle) {
-    const [k, id] = cle.split(':'); const d = ((S.crm && S.crm[k]) || []).find((x) => x.id === id); if (!d) return;
-    const t = tiersDe(d.tiers) || {}; const type = { propositions: 'Devis', commandes: 'Commande', factures: 'Facture' }[k];
-    const e = ETAT_DOC_TXT({ ...d, _t: type, etat: k === 'factures' ? (d.payee ? 'payee' : 'impayee') : d.etat });
-    ouvrirFeuille(`<h3>${esc(type)} ${esc(d.ref)}</h3><p class="vide" style="padding:0">${esc(t.nom || '')} · ${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''}${d.auteur ? ' · ' + esc(d.auteur) : ''} <span class="etat ${e[1]}">${esc(e[0])}</span></p>
-      <div class="liste-feuille">${(d.lignes || []).map((l) => `<div class="ligne-devis"><span class="txt"><b>${esc(l.desc || '')}</b><small>${l.qte} × ${euros(l.pu)}${+l.remise ? ` −${pc(l.remise)}` : ''}</small></span><b>${euros(htL(l))}</b></div>`).join('')}</div>
-      <div class="totaux"><span>Total HT <b>${euros(htD(d))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
+  // ---------- Page d'un document (15/12/2026) ----------
+  // Demande : « quand je clique sur un devis, je veux que ça me mette sur la page du devis avec les fichiers reliés à ce
+  // devis comme la facture et tout, comme sur PC ». Avant : petite feuille (lignes + total). Maintenant : page entière
+  // (infos, lignes, totaux) + « Documents liés » comme les « Objets liés » du PC : toute la chaîne devis → commande →
+  // facture → avoir (liens dans les deux sens, `liens` [{ type: prop|cmd|fact, id }] et `origine` des avoirs). Toucher un
+  // document lié ouvre sa page ; « Retour » revient au document précédent puis à la page d'où l'on venait.
+  const CLE_TYPE = { prop: 'propositions', cmd: 'commandes', fact: 'factures' };
+  const TYPE_CLE = { propositions: 'prop', commandes: 'cmd', factures: 'fact' };
+  const docPar = (k, id) => ((S.crm && S.crm[k]) || []).find((x) => x.id === id) || null;
+  const nomType = (k, d) => (k === 'factures' ? (d && d.avoir ? 'Avoir' : 'Facture') : k === 'commandes' ? 'Commande' : 'Devis');
+  const etatDoc = (k, d) => ETAT_DOC_TXT({ ...d, _t: nomType(k, d), etat: k === 'factures' ? (d.payee ? 'payee' : 'impayee') : d.etat });
+  function docsLies(k, id) {
+    const db = S.crm || {}; const vus = new Set([k + ':' + id]); const file = [[k, id]]; const res = [];
+    const voisins = (k0, d) => { const v = (d.liens || []).filter((x) => CLE_TYPE[x.type]).map((x) => [CLE_TYPE[x.type], x.id]);
+      if (k0 === 'factures' && d.origine) v.push(['factures', d.origine]);
+      ['propositions', 'commandes', 'factures'].forEach((k2) => (db[k2] || []).forEach((o) => { if ((o.liens || []).some((x) => x.id === d.id && CLE_TYPE[x.type] === k0) || (k2 === 'factures' && k0 === 'factures' && o.origine === d.id)) v.push([k2, o.id]); }));
+      return v; };
+    while (file.length) { const [k0, id0] = file.shift(); const d = docPar(k0, id0); if (!d) continue;
+      voisins(k0, d).forEach(([k2, id2]) => { const c = k2 + ':' + id2; if (vus.has(c)) return; vus.add(c); const o = docPar(k2, id2); if (!o) return; res.push({ k: k2, d: o }); file.push([k2, id2]); }); }
+    const ordre = { propositions: 0, commandes: 1, factures: 2 };
+    return res.sort((a, b) => ordre[a.k] - ordre[b.k] || String(a.d.date || '').localeCompare(String(b.d.date || '')));
+  }
+  function ouvrirDoc(cle, depuisDoc) {
+    const [k, id] = cle.split(':'); if (!docPar(k, id)) { toast('Document introuvable.'); return; }
+    if (depuisDoc && S.route === 'doc' && S.doc) S.docPile = [...(S.docPile || []), S.doc];
+    else { S.docPile = []; S.docRetour = S.route === 'doc' ? (S.docRetour || 'commerce') : S.route; }
+    S.doc = cle; S.route = 'doc'; S.feuille = null; rendre(); window.scrollTo(0, 0);
+  }
+  const feuilleDoc = (cle) => ouvrirDoc(cle);
+  function pageDoc() {
+    const [k, id] = String(S.doc || '').split(':'); const d = docPar(k, id); if (!d) return pageCommerce();
+    const t = tiersDe(d.tiers); const e = etatDoc(k, d); const type = nomType(k, d);
+    const jour = (x) => (x ? new Date(String(x).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR') : '');
+    const infos = [['Client', t ? `<button type="button" class="lien-tout" data-fiche-client="${esc(t.id)}">${esc(t.nom)}</button>` : '—'], ['Date', esc(jour(d.date))],
+      k === 'propositions' && d.validite ? ['Validité', `${esc(d.validite)} jours`] : null, k === 'factures' && d.echeance ? ['Échéance', esc(jour(d.echeance))] : null,
+      d.livraison ? ['Livraison', esc(jour(d.livraison))] : null, d.ref_client ? ['Réf. client', esc(d.ref_client)] : null, d.cond ? ['Conditions', esc(d.cond)] : null,
+      d.mode ? ['Règlement', esc(d.mode)] : null, k === 'factures' && d.payee && d.paiement ? ['Payée', esc(d.paiement)] : null, d.auteur ? ['Par', esc(d.auteur)] : null].filter(Boolean);
+    const lies = docsLies(k, id);
+    const ligneDoc = (x) => { const ex = etatDoc(x.k, x.d); return `<button type="button" class="conv" data-doc-lie="${esc(x.k)}:${esc(x.d.id)}"><span class="ico-doc">${ico(x.k === 'factures' ? 'notes' : 'devis', 20)}</span><span class="txt"><b>${esc(nomType(x.k, x.d))} ${esc(x.d.ref || '')}</b><small>${esc(jour(x.d.date))} · ${euros(htD(x.d))} HT</small></span><span class="etat ${ex[1]}">${esc(ex[0])}</span><span class="droite">›</span></button>`; };
+    return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span class="etat ${e[1]}" style="align-self:center">${esc(e[0])}</span></header>
+      <div class="doc-page">
+        <div class="doc-col">
+          <section class="widget"><div class="tete"><h2>Informations</h2></div><dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
+          <section class="widget"><div class="tete"><h2>Documents liés</h2><small>${lies.length}</small></div>${lies.length ? `<div class="convs">${lies.map(ligneDoc).join('')}</div>` : '<p class="vide">Aucun document lié (pas encore de commande ni de facture).</p>'}</section>
+        </div>
+        <section class="widget doc-lignes"><div class="tete"><h2>Articles</h2><small>${(d.lignes || []).length}</small></div><div class="liste-feuille">${(d.lignes || []).map((l) => `<div class="ligne-devis"><span class="txt"><b>${esc(l.desc || (S.produitsCache[l.produit] || {}).libelle || '')}</b><small>${l.qte} × ${euros(l.pu)}${+l.remise ? ` −${pc(l.remise)}` : ''}</small></span><b>${euros(htL(l))}</b></div>`).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
+          <div class="totaux"><span>Total HT <b>${euros(htD(d))}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - htD(d)))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
+          <p class="vide" style="padding:8px 0 0">Le PDF se fabrique sur le PC.</p></section>
+      </div>`;
   }
   // ---------- produits du client + prix clients (25/11/2026, demande : « sur la fiche client, toutes les commandes et devis
   // effectués, tous les produits reliés au client, pouvoir faire un prix condition client, et voir le prix minimal accepté ») ----------
@@ -1753,9 +1795,11 @@
     const ap = t.closest('[data-acc-produit]'); if (ap) { S.route = 'stock'; S.rechStock = ''; STK.sel = ap.dataset.accProduit; STK.rayon = null; S.produitsCharges = false; S.rechAccueil = ''; rendre(); window.scrollTo(0, 0); return; }
     if (t.closest('[data-toutes-commandes]')) { feuilleCommandes(); return; }
     if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; rendre(); ouvrirScanner(); return; }
-    const vd = t.closest('[data-voir-doc]'); if (vd) { feuilleDoc(vd.dataset.voirDoc); return; }
+    const vd = t.closest('[data-voir-doc]'); if (vd) { ouvrirDoc(vd.dataset.voirDoc); return; }
+    const dl = t.closest('[data-doc-lie]'); if (dl) { ouvrirDoc(dl.dataset.docLie, true); return; }
+    if (t.closest('[data-doc-retour]')) { if ((S.docPile || []).length) { S.doc = S.docPile.pop(); rendre(); window.scrollTo(0, 0); } else aller(S.docRetour || 'commerce'); return; }
     if (t.closest('[data-tous-docs]')) { feuilleDocsClient(); return; }
-    const od = t.closest('[data-ouvrir-doc]'); if (od) { const doc = docDeLien({ route: od.dataset.ouvrirDoc }); if (doc) { S.client = doc.tiers; S.route = 'client'; S.feuille = null; rendre(); window.scrollTo(0, 0); feuilleDoc((od.dataset.ouvrirDoc.startsWith('cmd') ? 'commandes:' : 'propositions:') + doc.id); } return; }
+    const od = t.closest('[data-ouvrir-doc]'); if (od) { const doc = docDeLien({ route: od.dataset.ouvrirDoc }); if (doc) { ouvrirDoc((od.dataset.ouvrirDoc.startsWith('cmd') ? 'commandes:' : 'propositions:') + doc.id); } return; }
     if (t.closest('[data-nouveau-devis]')) { nouveauDevis(t.closest('[data-nouveau-devis]').dataset.nouveauDevis || null); return; }
     if (t.closest('[data-nouvelle-commande]')) { nouveauDevis(t.closest('[data-nouvelle-commande]').dataset.nouvelleCommande || null, 'cmd'); return; }
     const nt = t.closest('[data-nouveau-tiers]'); if (nt) { feuilleTiers(null, nt.dataset.nouveauTiers, nt.hasAttribute('data-pour-devis')); return; }
