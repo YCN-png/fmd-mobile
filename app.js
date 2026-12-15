@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.228"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.229"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1321,7 +1321,9 @@
   const prixReference = (p) => { const net = prixNet(p); const promo = promoActive(p) ? +p.prix_promo : 0; return promo && promo < net ? promo : net; };
   // Remise maximale (%) possible sur le prix unitaire de la ligne (prix net, promo ou prix client) : le prix remisé ne descend
   // jamais sous « prix de référence − remise autorisée ».
-  const remiseMaxLigne = (p, pu, qte) => { if (!p || !(+pu > 0)) return 0; const plancher = plancherPrix(p, qte); if (!plancher) return 0; return Math.max(0, Math.floor((1 - plancher / pu) * 1000 + 1e-6) / 10); };
+  // 15/12/2026 : en pourcentage ROND (« tu appliques les remises en décimal ») : 39,98 % dû aux arrondis du prix = 40 % ;
+  // le vrai contrôle reste le prix (jamais sous le prix minimum accepté, voir saisieArticle).
+  const remiseMaxLigne = (p, pu, qte) => { if (!p || !(+pu > 0)) return 0; const plancher = plancherPrix(p, qte); if (!plancher) return 0; let m = Math.max(0, Math.floor((1 - plancher / pu) * 100)); if (rond2(pu * (1 - (m + 1) / 100)) >= plancher - 0.005) m += 1; return m; };
   // Type de prix figé à la validation (comme D.figerPrix du PC : commissions)
   function typePrix(l) { const p = S.produitsCache[l.produit]; if (!p) return null; const net = prixNet(p); const eff = (+l.pu || 0) * (1 - (+l.remise || 0) / 100); const autorise = remiseAutorisee(p, l.qte);
     if (!net) return { type: 'net', remise: 0, autorise, net };
@@ -1426,7 +1428,7 @@
     if (!d.saisie || d.saisie.produit !== p.id) { const px = l ? { pu: l.pu, auto: l.auto, remise: l.remise } : prixPour(d.tiers, p); const q = l ? l.qte : 1;
       d.saisie = { produit: p.id, pu: +px.pu || 0, auto: px.auto, qte: q, remise: String(Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, q)) || '') }; }
     const x = d.saisie; const max = remiseMaxLigne(p, x.pu, x.qte); const r = x.remise === '' ? 0 : Number(String(x.remise).replace(',', '.'));
-    const invalide = !Number.isFinite(r) || r < 0; const trop = !invalide && r > max + 1e-9;
+    const invalide = !Number.isFinite(r) || r < 0; const trop = !invalide && r > max + 1e-9 && rond2(x.pu * (1 - r / 100)) < plancherPrix(p, x.qte) - 0.005;
     const pu = rond2(x.pu * (1 - (invalide || trop ? 0 : r) / 100));
     return { p, l, x, max, r, invalide, trop, pu, ht: rond2(pu * x.qte), ttc: rond2(pu * x.qte * 1.2) };
   }
@@ -1503,7 +1505,8 @@
     const pv = t.closest('[data-art-pave]'); if (pv && d.saisie) { const a = saisieArticle(d); const k = +pv.dataset.artPave; const base = a.x.pu;
       if (!(base > 0)) return true; const avant = a.trop || a.invalide ? 0 : a.r;
       let r = k === 0 ? 0 : Math.max(0, Math.round((avant - k) * 100) / 100);
-      if (r > a.max + 1e-9) { r = a.max; toast(`Remise limitée au maximum autorisé pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''} (${pc(a.max)}).`); }
+      // Au-delà du maximum : on applique le maximum (rond) au lieu de refuser.
+      if (r > a.max + 1e-9) { r = a.max; toast(`Remise maximale appliquée : ${pc(a.max)} (le plus possible pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''}).`); }
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
