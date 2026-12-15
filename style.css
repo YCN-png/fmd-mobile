@@ -684,3 +684,7 @@ a { color: var(--rg-clair); }
 .doc-infos dt { color: var(--texte-3); } .doc-infos dd { margin: 0; color: var(--texte); font-weight: 600; }
 .doc-note { margin: 12px 0 0; font-size: 13px; color: var(--texte-2); white-space: pre-line; }
 .ico-doc { width: 40px; height: 40px; flex: none; border-radius: 14px; display: grid; place-items: center; background: rgba(247,218,197,0.1); color: var(--champagne); }
+/* Petite photo des lignes du panier / des documents (15/12/2026) */
+.ligne-devis > img, .ligne-devis > .vignette-vide { flex: none; width: 40px; height: 40px; border-radius: 12px; }
+.qte-gauche { flex: none; min-width: 34px; height: 28px; padding: 0 8px; border-radius: 999px; background: var(--metal); color: var(--noir); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+.vignette-vide { display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 15%, #fff, #f3ece7 45%, #d9cbc2); color: #6F4A3C; }
