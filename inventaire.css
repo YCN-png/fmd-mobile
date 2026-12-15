@@ -162,3 +162,10 @@
 .inv-rayon-ajout .inv-btn-verre { min-height: 44px; }
 .inv-rayon-grille > .inv-lien { margin-top: 4px; }
 .inv-rayon-grille .inv-rayon-x { min-width: 30px; width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%; border-color: rgba(243,168,143,.4); background: rgba(243,168,143,.12); color: var(--rouge) !important; }
+/* Photos + code-barres à enregistrer (15/12/2026) */
+.inv-article-t img, .inv-article-t .inv-article-i { width: 96px; height: 96px; border-radius: 20px; }
+.inv-ligne-ph { width: 44px !important; height: 44px !important; flex: none; border-radius: 12px; object-fit: contain; background: #fff; font-size: 18px !important; }
+.inv-cb { margin: 0 0 14px; padding: 12px 14px; border-radius: 16px; border: 1px dashed rgba(247,218,197,.45); background: rgba(247,218,197,.06); }
+.inv-cb label { display: block; font-size: 13px; font-weight: 600; color: var(--champagne); margin-bottom: 8px; }
+.inv-cb-l { display: flex; gap: 8px; }
+.inv-cb-l input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--ligne); background: rgba(0,0,0,.25); color: var(--texte); font: inherit; font-size: 16px; letter-spacing: .04em; }

@@ -192,6 +192,14 @@
       suggestions: async (q) => D.suggestionsArticle(v.db, q),
       modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
       finir: async (id) => { const x = inv(v.db, id); finir(v.db, x); v.sauver(); return x; },
+      // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
+      codeBarres: async (p0, code) => {
+        const p = D.produit(v.db, p0.id); if (!p) throw new Error('article introuvable');
+        if (p.code_barres) throw new Error(`cet article a déjà le code-barres ${p.code_barres}`);
+        const autre = v.db.produits.find((y) => y.id !== p.id && String(y.code_barres || '').replace(/\s/g, '') === code);
+        if (autre) throw new Error(`ce code-barres est déjà celui de ${autre.ref} (${autre.libelle || ''})`);
+        p.code_barres = code; D.toucher(p); D.evt(v.db, `Code-barres ${code} ajouté à ${p.ref} (inventaire)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return p;
+      },
     };
   }
 
@@ -260,6 +268,9 @@
       const zoneArt = el.querySelector('[data-article]'); const zoneChoix = el.querySelector('[data-choix]');
       const focus = () => setTimeout(() => { if (el.isConnected) { champ.focus(); champ.select(); } }, 0);
       const relire = () => { x = inv(S.db(), id) || x; };
+      // Photos (15/12/2026, demande : « que dans l'inventaire ça affiche la photo ») : fiches des articles comptés relues une fois.
+      const fiches = new Map(); const demandees = new Set();
+      const photo = (p, cl = '') => (p && p.image && /^(data:image|https?:)/.test(p.image) ? `<img class="${cl}" src="${esc(p.image)}" alt="">` : `<span class="inv-article-i ${cl}">▣</span>`);
       // Rayon en cours (gardé sur cet appareil) : par défaut le premier rayon pas encore terminé.
       const cleR = `fmd-inv-rayon-${id}`; let tout = false; let grille = false; let edition = false;
       // Nom proposé pour un nouveau rayon : même lettre, numéro suivant (A24 → A25).
@@ -309,22 +320,24 @@
         el.querySelector('[data-titre-comptes]').textContent = tout ? 'Tous les articles comptés' : `Articles comptés dans le rayon ${rayon}`;
         el.querySelector('[data-filtre-rayon]').textContent = tout ? `Voir le rayon ${rayon}` : `Voir tout (${nb(x.lignes.length)})`;
         const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(b.d).localeCompare(String(a.d)));
+        const manque = ls.map((l) => l.produit).filter((pid) => pid && !fiches.has(pid) && !demandees.has(pid)).slice(0, 150);
+        if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
         el.querySelector('[data-comptes]').innerHTML = ls.length ? ls.map((l) => { const e = D.arrondi((+l.compte || 0) - (+l.theo || 0));
           const ou = l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
-          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}"><span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small></span>
+          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}">${photo(fiches.get(l.produit), 'inv-ligne-ph')}<span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small></span>
             <span class="inv-ligne-q"><b>${nb(tout || !l.rayons ? l.compte : l.rayons[rayon])}</b><small>${!tout && l.rayons && Object.keys(l.rayons).length > 1 ? `total ${nb(l.compte)} · ` : ''}logiciel ${nb(l.theo)}</small></span>
             <span class="inv-ecart ${e < 0 ? 'moins' : e > 0 ? 'plus' : 'juste'}">${e ? signe(e) : '='}</span></button>`; }).join('')
           : `<p class="inv-vide">${tout ? 'Scannez un premier article pour commencer.' : `Rien de compté dans le rayon ${esc(rayon)} pour l’instant : scannez le premier article.`}</p>`;
       };
 
       const montrer = (p) => {
-        zoneChoix.innerHTML = ''; relire();
+        zoneChoix.innerHTML = ''; relire(); fiches.set(p.id, p);
         const db = S.db(); const lg = x.lignes.find((y) => y.produit === p.id);
         const ici = lg ? (lg.rayons ? lg.rayons[rayon] : null) : null; const l = ici != null && +ici >= 0 && lg.rayons && rayon in lg.rayons ? lg : null;
         const res = D.stockReserve(db, p.id); const att = D.stockAttendu(db, p.id); const vir = D.stockVirtuel(db, p);
         const emp = emplacements(p);
         zoneArt.innerHTML = `<div class="inv-article">
-          <div class="inv-article-t">${p.image && /^(data:image|https?:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : '<span class="inv-article-i">▣</span>'}
+          <div class="inv-article-t">${photo(p)}
             <div><b>${esc(p.libelle || p.ref)}</b><small>Réf. ${esc(p.ref)}${p.code_barres ? ` · ${esc(p.code_barres)}` : ''}</small>${emp.length ? `<small>${esc(emp.join(' — '))}</small>` : ''}</div></div>
           <div class="inv-chiffres">
             <div class="inv-chiffre fort"><span>En rayon (physique)</span><b>${nb(p.stock)}</b></div>
@@ -332,6 +345,8 @@
             <div class="inv-chiffre"><span>Arrive des fournisseurs</span><b class="plus">${att ? '+' + nb(att) : '0'}</b><small>commandes fournisseurs pas reçues</small></div>
             <div class="inv-chiffre"><span>Stock virtuel</span><b>${nb(vir)}</b></div>
           </div>
+          ${!p.code_barres && S.codeBarres ? `<form class="inv-cb" data-cb autocomplete="off"><label for="inv-cb-${esc(p.id)}">Cet article n’a pas de code-barres : scannez-le pour l’enregistrer sur sa fiche</label>
+            <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button></div></form>` : ''}
           ${l ? `<p class="inv-deja">Déjà compté dans le rayon ${esc(rayon)} : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
           ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
           <form class="inv-compte" data-compte>
@@ -342,7 +357,15 @@
             ${l ? `<button type="button" class="inv-lien danger" data-retirer>Retirer cet article du rayon ${esc(rayon)}</button>` : ''}
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
-        setTimeout(() => { q.focus(); q.select(); }, 0);
+        const fcb = zoneArt.querySelector('[data-cb]');
+        setTimeout(() => { if (fcb) fcb.cb.focus(); else { q.focus(); q.select(); } }, 0);
+        // Code-barres scanné (douchette : chiffres puis Entrée) → enregistré sur la fiche, puis la quantité reprend la main.
+        if (fcb) fcb.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation();
+          const code = String(fcb.cb.value || '').replace(/\s/g, '');
+          if (!/^\d{8,14}$/.test(code)) { ctx.notifier('Code-barres attendu : 8 à 14 chiffres (EAN).'); fcb.cb.select(); return; }
+          const btn = fcb.querySelector('button'); btn.disabled = true;
+          try { const neuf = await S.codeBarres(p, code); const p2 = { ...p, ...(neuf || {}), code_barres: code }; fiches.set(p.id, p2); ctx.notifier(`Code-barres ${code} enregistré sur ${p.ref}.`); montrer(p2); }
+          catch (err) { btn.disabled = false; ctx.notifier('Code-barres non enregistré : ' + err.message); fcb.cb.select(); } });
         f.querySelectorAll('[data-pm]').forEach((b) => b.addEventListener('click', () => { q.value = Math.max(0, (+q.value || 0) + +b.dataset.pm); q.focus(); }));
         const occupe = (oui) => f.querySelectorAll('button').forEach((b) => { b.disabled = oui; });
         const enregistrer = async (ajout) => {
