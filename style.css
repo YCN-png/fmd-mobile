@@ -691,3 +691,7 @@ a { color: var(--rg-clair); }
 /* Liste de tout le stock (15/12/2026) */
 .widget-produit .stk-qte { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #EAF5EE; color: #2E7D4F; white-space: nowrap; }
 .widget-produit .stk-qte.rupture { background: #F8E6E1; color: #A2452E; }
+/* Pages de 20 articles (15/12/2026) */
+.stk-pages { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 4px 0 18px; color: var(--champagne); font-size: 14px; }
+.stk-pages button:disabled { opacity: .35; }
+.produits-widgets.charge { opacity: .55; transition: opacity .2s; }
