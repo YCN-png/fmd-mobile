@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.227"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.228"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1379,8 +1379,23 @@
     el.className = retrait ? 'retrait' : 'ajout'; el.innerHTML = `<b>${retrait ? '−' : '✓'}</b><span>${esc(texte)}</span>`;
     el.classList.add('vu'); clearTimeout(confirmer.m); confirmer.m = setTimeout(() => el.classList.remove('vu'), 2200);
     try { if (navigator.vibrate) navigator.vibrate(retrait ? [30, 40, 30] : 40); } catch { /* */ }
-    toast(`${retrait ? '−' : '✓'} ${texte}`);
   }
+  // Fenêtre au milieu de l'écran (15/12/2026, demande : « le message de confirmation je le veux en plein milieu : voulez-vous
+  // valider l'ajout de ce produit au panier, avec un bouton Valider ou Refuser ») → Promise<boolean>. Aucun bouton n'a le
+  // focus : un scan de douchette pendant la question ne valide rien par erreur (Échap = Refuser).
+  function demanderPanier(titre, p, detail, retrait) {
+    return new Promise((ok) => {
+      const f = document.createElement('div'); f.className = 'modale-panier';
+      f.innerHTML = `<div class="modale-panier-boite ${retrait ? 'retrait' : 'ajout'}" role="dialog" aria-modal="true" aria-label="${esc(titre)}">
+        <h3>${esc(titre)}</h3><div class="modale-panier-art">${p ? imageProduit(p, 64) : ''}<div><b>${esc(p ? p.libelle || p.ref : '')}</b><small>${esc(detail || '')}</small></div></div>
+        <div class="modale-panier-boutons"><button type="button" class="btn-verre" data-non>Refuser</button><button type="button" class="btn-metal" data-oui>Valider</button></div></div>`;
+      const fin = (v) => { document.removeEventListener('keydown', esc2, true); f.remove(); ok(v); };
+      const esc2 = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(false); } };
+      f.addEventListener('click', (e) => { if (e.target.closest('[data-oui]')) fin(true); else if (e.target.closest('[data-non]') || e.target === f) fin(false); });
+      document.addEventListener('keydown', esc2, true); document.body.appendChild(f);
+    });
+  }
+  const detailPrix = (d, p, qte) => { const px = prixPour(d.tiers, p); const pu = rond2(px.pu * (1 - (+px.remise || 0) / 100)); return `${p.ref || ''} · ${euros(pu)} HT${qte ? ` · quantité ${qte}` : ''}`; };
   // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
   function ajouterAuDevis(d, p) {
     const l = d.lignes.find((x) => x.produit === p.id);
@@ -1397,7 +1412,10 @@
     let l = []; try { l = await chercherProduits(q, 8, 'tout'); } catch { return false; }
     const ex = l.filter((p) => String(p.code_barres || '').replace(/\s/g, '') === cb || String(p.ref || '').trim().toLowerCase() === qn);
     if (ex.length !== 1 || S.devis !== d) return false;
-    const p = ex[0]; S.produitsCache[p.id] = p; const n = ajouterAuDevis(d, p);
+    const p = ex[0]; S.produitsCache[p.id] = p; S.rechStock = ''; const c0 = app.querySelector('[data-recherche="stock"]'); if (c0) c0.value = '';
+    const deja = d.lignes.find((x) => x.produit === p.id);
+    if (!(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', p, detailPrix(d, p, deja ? deja.qte + 1 : 1)))) { lancerRechercheStock(); rendre(true); toast('Ajout refusé.'); return true; }
+    const n = ajouterAuDevis(d, p);
     S.rechStock = ''; lancerRechercheStock(); rendre(true);
     const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
     confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true;
@@ -1489,15 +1507,21 @@
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
+      if (!a.l && !(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', a.p, `${a.p.ref || ''} · ${euros(a.pu)} HT · quantité ${a.x.qte}`))) return true;
       const val = { produit: a.p.id, desc: a.p.libelle || [a.p.modele, a.p.couleur, a.p.taille].filter(Boolean).join(' ') || a.p.ref, tva: 20, qte: a.x.qte, pu: a.x.pu, remise: Math.round(a.r * 100) / 100, auto: a.x.auto };
       if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
-    if (t.closest('[data-art-retirer]') && d.saisie) { const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
+    if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
+      const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
     if (t.closest('[data-devis-retour]')) { if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'accueil'; } rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
-    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; const n = ajouterAuDevis(d, p); rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
-    const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true; l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
+    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; const deja = d.lignes.find((x) => x.produit === p.id);
+      if (!(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', p, detailPrix(d, p, deja ? deja.qte + 1 : 1)))) return true;
+      const n = ajouterAuDevis(d, p); rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
+    const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
+      if (l.qte + +q.dataset.pas <= 0 && !(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[l.produit] || { libelle: l.desc }, '', true))) return true;
+      l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
       else confirmer(`${+q.dataset.pas > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, +q.dataset.pas < 0);
       if (l.qte > 0) { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }

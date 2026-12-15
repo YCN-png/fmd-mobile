@@ -656,3 +656,13 @@ a { color: var(--rg-clair); }
 .article-desc .texte-p h3 { margin: 0 0 4px; font: 700 12px var(--titre); letter-spacing: .1em; text-transform: uppercase; color: var(--rg); }
 .article-desc .texte-p p { max-height: 200px; }
 .article-desc .carac { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--texte-2); } .article-desc .carac th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; width: 45%; color: var(--texte); } .article-desc .carac td { padding: 4px 0; } .article-desc .carac tr + tr { border-top: 1px solid var(--ligne); }
+/* Fenêtre de confirmation au milieu de l'écran (ajout / retrait du panier) */
+.modale-panier { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.6); backdrop-filter: blur(4px); }
+.modale-panier-boite { width: min(460px, 100%); display: grid; gap: 16px; padding: 24px; border-radius: 28px; background: #16110E; border: 1px solid var(--ligne-forte); box-shadow: 0 30px 60px -20px rgba(0,0,0,.9); text-align: center; }
+.modale-panier-boite.retrait { border-color: rgba(243,168,143,.45); }
+.modale-panier-boite h3 { margin: 0; font: 700 20px var(--titre); }
+.modale-panier-art { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px; border-radius: 18px; background: rgba(255,255,255,.05); }
+.modale-panier-art b { display: block; font-size: 15px; } .modale-panier-art small { color: var(--texte-3); font-size: 13px; }
+.modale-panier-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.modale-panier-boutons button { min-height: 56px; font-size: 17px; }
+.modale-panier-boutons button { display: flex; align-items: center; justify-content: center; text-align: center; }
