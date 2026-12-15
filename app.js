@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.224"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.225"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1083,16 +1083,28 @@
   // Vignette proposée qui ne s'affiche pas : on passe à la suivante sans rien demander
   app.addEventListener('error', (e) => { const im = e.target; if (!im || !im.matches || !im.matches('img[data-photo-cand]')) return; const id = im.dataset.photoCand; const st = PH[id]; if (!st || st.etat !== 'choix') return; st.l.splice(st.i, 1); if (st.i >= st.l.length) st.etat = 'fin'; majPhoto(id); }, true);
   // Familles du devis (puces de la maquette) → catégories de l'arborescence du PC (app/js/erp-arbo.js)
-  const FAMILLES_DEVIS = [['tout', 'Tout'], ['fixation', 'Fixation', ['visserie']], ['outillage', 'Outillage', ['outillage', 'electroportatif']], ['chimie', 'Chimie', ['collage', 'masquage']], ['genie', 'Génie climatique', ['genie_climatique']], ['vendus', 'Les + vendus']];
+  const FAMILLES_DEVIS = [['tout', 'Tout'], ['fixation', 'Fixation', ['visserie']], ['outillage', 'Outillage', ['outillage', 'electroportatif']], ['chimie', 'Chimie', ['collage', 'masquage']], ['genie', 'Génie climatique', ['genie_climatique']], ['vendus', 'Les + vendus'], ['historique', 'Historique']];
   const plusVendus = () => { const n = {}; ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + (+l.qte || 0); }));
     return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 60); };
+  // Historique du client (15/12/2026, demande : « un filtre Historique propre à chaque client : tous les articles qu'il a déjà
+  // pris et à quel prix ») : commandes validées + factures (dont l'historique importé), avoirs exclus. Par article : quantité
+  // totale, dernier prix unitaire HT payé (remise déduite) et sa date. Les factures issues d'une commande ne recomptent pas la quantité.
+  function historiqueClient(tiersId) {
+    const h = {}; if (!tiersId) return h; const db = S.crm || {};
+    const docs = [...(db.commandes || []).filter((c) => c.tiers === tiersId && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => ({ d: c, compte: true })),
+      ...(db.factures || []).filter((f) => f.tiers === tiersId && !f.avoir && f.etat !== 'brouillon').map((f) => ({ d: f, compte: !(f.liens || []).length && !f.origine }))];
+    docs.forEach(({ d, compte }) => (d.lignes || []).forEach((l) => { if (!l.produit) return; const x = h[l.produit] || (h[l.produit] = { qte: 0, pu: 0, date: '' });
+      if (compte) x.qte += +l.qte || 0; const dt = String(d.date || ''); if (dt >= x.date) { x.date = dt; x.pu = rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100)); } }));
+    return h;
+  }
   async function chercherProduits(q, limite = 60, famille = 'tout') {
     const propre = String(q || '').replace(/[,()*%\\]/g, ' ').trim();
     let r = sb.from('crm_produits').select('id,data').eq('supprime', false).limit(limite);
     const fam = FAMILLES_DEVIS.find((x) => x[0] === famille); let ordre = null;
     if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
     if (famille === 'vendus') { ordre = plusVendus(); if (!ordre.length) return []; r = r.in('id', ordre); }
-    if (propre && famille !== 'vendus') {
+    if (famille === 'historique') { const h = historiqueClient(S.devis && S.devis.tiers); ordre = Object.keys(h).sort((a, b) => h[b].date.localeCompare(h[a].date)).slice(0, 150); if (!ordre.length) return []; r = r.in('id', ordre).limit(150); }
+    if (propre && famille !== 'vendus' && famille !== 'historique') {
       const rapide = await rechercheServeur(propre, limite, fam && fam[2]);
       if (rapide) { const l = rapide.filter((p) => p.en_vente !== false); l.forEach((p) => { S.produitsCache[p.id] = p; }); return l; }
     }
@@ -1343,16 +1355,30 @@
       if (!S.produitsCharges) lancerRechercheStock();
       const dans = new Map(d.lignes.map((l) => [l.produit, l.qte]));
       // Articles en widgets (25/11/2026) : toucher l'article = page article (prix net, remise) ; « + » = ajout direct
-      const prods = S.produitsCharges === true ? S.produits.slice(0, 40).map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small><div class="bas"><b class="prix">${euros(px.pu)}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
+      const histo = S.devisCat === 'historique' ? historiqueClient(d.tiers) : null;
+      const filtre = histo && S.rechStock.trim() ? normaliser(S.rechStock.trim()) : '';
+      const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : 40);
+      // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
+      // sinon prix de vente de base en noir.
+      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const aff = cond ? rond2(px.pu * (1 - (+px.remise || 0) / 100)) : px.pu; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
-        <div class="produits-widgets">${prods || '<p class="vide">Aucun produit dans cette famille.</p>'}</div></div>
+        <div class="produits-widgets">${prods || `<p class="vide">${S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : 'Aucun produit dans cette famille.'}</p>`}</div></div>
         <div class="colonne-panier">${recap}</div></div>`;
     }
     return `${tete}${recap}
       <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'le devis'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
       <button type="button" class="btn-metal plein" data-devis-valider>${controleur ? `Valider et envoyer à ${esc(nomDe(controleur))}` : cmd ? 'Valider la commande' : 'Valider le devis'}</button>
       <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
+  }
+  // Confirmation d'ajout / de retrait (15/12/2026, demande : « quand j'ajoute un produit je veux une confirmation d'ajout, et
+  // pareil quand j'en enlève un ») : bandeau en haut de l'écran (vert = ajouté, rouge = retiré) + petite vibration.
+  function confirmer(texte, retrait) {
+    let el = document.getElementById('confirm-panier');
+    if (!el) { el = document.createElement('div'); el.id = 'confirm-panier'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
+    el.className = retrait ? 'retrait' : 'ajout'; el.innerHTML = `<b>${retrait ? '−' : '✓'}</b><span>${esc(texte)}</span>`;
+    el.classList.add('vu'); clearTimeout(confirmer.m); confirmer.m = setTimeout(() => el.classList.remove('vu'), 2200);
+    try { if (navigator.vibrate) navigator.vibrate(retrait ? [30, 40, 30] : 40); } catch { /* */ }
   }
   // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
   function ajouterAuDevis(d, p) {
@@ -1373,7 +1399,7 @@
     const p = ex[0]; S.produitsCache[p.id] = p; const n = ajouterAuDevis(d, p);
     S.rechStock = ''; lancerRechercheStock(); rendre(true);
     const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
-    toast(n > 1 ? `${p.ref} : quantité ${n}` : `${p.ref} ajouté`); return true;
+    confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true;
   }
   // Page article (25/11/2026) : prix net, prix de la ligne, quantité, remise (bloquée au maximum autorisé)
   function saisieArticle(d) {
@@ -1385,13 +1411,22 @@
     const pu = rond2(x.pu * (1 - (invalide || trop ? 0 : r) / 100));
     return { p, l, x, max, r, invalide, trop, pu, ht: rond2(pu * x.qte), ttc: rond2(pu * x.qte * 1.2) };
   }
+  // Fiche article du devis (15/12/2026, croquis de l'utilisateur) : à gauche un pavé de remises qui se suivent (−10 % sur
+  // 10 € = 9 €, encore −10 % = 8,10 €) ; au centre le tarif (comme avant, sans « Prix minimum accepté » ni « Remise maximale
+  // autorisée ») + les remises selon la quantité (p.remises_qte, réglées sur la fiche produit du PC) ; à droite la photo puis
+  // la description. La remise reste bloquée au maximum autorisé (message seulement quand on le dépasse).
   function pageArticle(d) {
     const a = saisieArticle(d); const { p, l, x } = a; const net = prixNet(p); const cmd = d.type === 'cmd';
-    const paliers = (p.remises_qte || []).filter((q) => +q.qte > 0 && +q.remise > remiseMaxUnite(p)).sort((m, n) => m.qte - n.qte);
+    const paliers = (p.remises_qte || []).filter((q) => +q.qte > 0 && +q.remise > 0).sort((m, n) => m.qte - n.qte);
     const st = +p.stock || 0; const emp = emplacements(p);
-    return `<div class="fil-tete" style="border:0;padding:0 0 8px"><button type="button" class="retour" data-article-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><b style="font:700 20px var(--titre)">Article</b></div>
-      <div class="article-grille"><section class="widget article-fiche"><div class="visuel">${imageProduit(p, 180)}</div><h2>${esc(p.libelle || p.ref)}</h2>
-        <small>${esc([p.ref, p.marque].filter(Boolean).join(' · '))}</small><small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small>${blocPhoto(p)}</section>
+    const touches = (signe) => [1, 5, 10, 20].map((k) => `<button type="button" class="${signe < 0 ? 'moins' : 'plus'}" data-art-pave="${signe * k}" aria-label="${signe < 0 ? 'Remise de' : 'Augmenter de'} ${k} %">${signe < 0 ? '−' : '+'}${k}<small>%</small></button>`).join('');
+    const desc = String(p.description || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    return `<div class="fil-tete" style="border:0;padding:0 0 8px"><button type="button" class="retour" data-article-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><b style="font:700 20px var(--titre)">${esc(p.libelle || p.ref)}</b></div>
+      <div class="article-3col">
+      <section class="widget article-pave"><h3>Remise rapide</h3><p class="aide-remise">Chaque appui s’applique sur le prix déjà remisé.</p>
+        <div class="pave">${touches(-1)}${touches(1)}</div>
+        <div class="pave-etat"><span>Remise totale</span><b data-art-rtot>${pc(a.invalide || a.trop ? 0 : a.r)}</b></div>
+        <button type="button" class="btn-verre plein" data-art-pave="0">Annuler la remise</button></section>
       <section class="widget chaud article-prix">
         <div class="ligne-prix"><span>Prix net HT</span><b>${euros(net)}</b></div>
         ${promoActive(p) ? `<div class="ligne-prix"><span>Prix promo HT</span><b>${euros(+p.prix_promo)}</b></div>` : ''}
@@ -1399,12 +1434,22 @@
         <div class="ligne-prix"><span>Quantité</span><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-art-qte="-1" aria-label="Retirer un">−</button><span data-art-q>${x.qte}</span><button type="button" data-art-qte="1" aria-label="Ajouter un">+</button></div></div>
         <label class="champ">Remise (%)<input type="number" inputmode="decimal" min="0" max="${a.max}" step="0.5" data-art-remise value="${esc(x.remise)}" placeholder="0"></label>
         <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${a.r > 0 && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
-        <p class="aide-remise" data-art-min>Prix minimum accepté HT : <b>${euros(plancherPrix(p, x.qte))}</b></p>
-        <p class="aide-remise" data-art-max>Remise maximale autorisée : <b>${pc(a.max)}</b>${paliers.length ? ` · ${paliers.map((q) => `${pc(q.remise)} dès ${q.qte} unités`).join(', ')}` : ''}</p>
         <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`}</p>
         <div class="totaux"><span>Prix unitaire HT <b data-art-pu>${euros(a.pu)}</b></span><span>Total HT <b data-art-ht>${euros(a.ht)}</b></span><span class="ttc">TTC <b data-art-ttc>${euros(a.ttc)}</b></span></div>
         <button type="button" class="btn-metal plein" data-art-ok ${a.trop || a.invalide ? 'disabled' : ''}>${l ? 'Mettre à jour la ligne' : cmd ? 'Ajouter à la commande' : 'Ajouter au devis'}</button>
-        ${l ? '<button type="button" class="btn-verre plein danger" data-art-retirer>Retirer cet article</button>' : ''}</section></div>`;
+        ${l ? '<button type="button" class="btn-verre plein danger" data-art-retirer>Retirer cet article</button>' : ''}
+        <div class="remises-qte" data-art-paliers>${blocPaliers(paliers, x.qte)}</div></section>
+      <div class="article-droite">
+        <section class="widget article-fiche"><div class="visuel">${imageProduit(p, 220)}</div><small>${esc([p.ref, p.marque].filter(Boolean).join(' · '))}</small>
+          <small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small>${blocPhoto(p)}</section>
+        <section class="widget article-desc"><h3>Description</h3>${desc ? `<p>${esc(desc)}</p>` : '<p class="vide" style="padding:0">Pas de description pour cet article.</p>'}</section>
+      </div></div>`;
+  }
+  // Remises selon la quantité commandée (p.remises_qte = [{ qte, remise }]) : palier atteint mis en avant.
+  function blocPaliers(paliers, qte) {
+    if (!paliers.length) return '<h4>Remise selon la quantité</h4><p class="vide" style="padding:0">Pas de remise selon la quantité pour cet article.</p>';
+    const atteint = paliers.filter((q) => +qte >= +q.qte).pop();
+    return `<h4>Remise selon la quantité</h4><ul>${paliers.map((q) => `<li class="${q === atteint ? 'atteint' : ''}"><span>Dès ${(+q.qte).toLocaleString('fr-FR')} unités</span><b>jusqu’à ${pc(q.remise)}</b></li>`).join('')}</ul>`;
   }
   // Mise à jour en direct pendant la saisie de la remise (sans redessiner l'écran : le clavier reste ouvert)
   function majArticle() {
@@ -1414,6 +1459,8 @@
     const ch = q('[data-art-remise]'); if (ch) { ch.max = a.max; ch.classList.toggle('trop', a.trop || a.invalide); ch.setAttribute('aria-invalid', String(a.trop || a.invalide)); }
     const b = q('[data-art-ok]'); if (b) b.disabled = a.trop || a.invalide;
     const m = q('[data-art-max] b'); if (m) m.textContent = pc(a.max);
+    const rt = q('[data-art-rtot]'); if (rt) rt.textContent = pc(a.trop || a.invalide ? 0 : a.r);
+    const pl = q('[data-art-paliers]'); if (pl) pl.innerHTML = blocPaliers((a.p.remises_qte || []).filter((x2) => +x2.qte > 0 && +x2.remise > 0).sort((m2, n2) => m2.qte - n2.qte), a.x.qte);
     const mn = q('[data-art-min] b'); if (mn) mn.textContent = euros(plancherPrix(a.p, a.x.qte));
     const px = q('[data-art-prix]'); if (px && document.activeElement !== px) px.value = a.r > 0 && !a.trop && !a.invalide ? a.pu : '';
     [['[data-art-pu]', a.pu], ['[data-art-ht]', a.ht], ['[data-art-ttc]', a.ttc]].forEach(([k, v]) => { const el = q(k); if (el) el.textContent = euros(v); });
@@ -1424,18 +1471,25 @@
     const fa = t.closest('[data-famille]'); if (fa) { S.devisCat = fa.dataset.famille; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
     if (t.closest('[data-scanner-devis]')) { ouvrirScanner(); return true; }
     if (t.closest('[data-article-retour]')) { d.article = null; d.saisie = null; rendre(); return true; }
+    // Pavé de remises en cascade : −k % sur le prix déjà remisé ; +k % le remonte (jamais au-dessus du prix de la ligne) ; 0 = sans remise.
+    const pv = t.closest('[data-art-pave]'); if (pv && d.saisie) { const a = saisieArticle(d); const k = +pv.dataset.artPave; const base = a.x.pu;
+      if (!(base > 0)) return true; const eff = base * (1 - (a.trop || a.invalide ? 0 : a.r) / 100);
+      let nv = k === 0 ? base : k < 0 ? eff * (1 + k / 100) : Math.min(base, eff * (1 + k / 100)); let r = Math.max(0, Math.round((1 - nv / base) * 10000) / 100);
+      if (r > a.max + 1e-9) { r = a.max; toast(`Remise limitée au maximum autorisé pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''} (${pc(a.max)}).`); }
+      d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
-      const val = { produit: a.p.id, desc: a.p.libelle || [a.p.modele, a.p.couleur, a.p.taille].filter(Boolean).join(' ') || a.p.ref, tva: 20, qte: a.x.qte, pu: a.x.pu, remise: Math.round(a.r * 10) / 10, auto: a.x.auto };
-      if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); toast(a.l ? 'Ligne mise à jour.' : 'Article ajouté.'); return true; }
-    if (t.closest('[data-art-retirer]') && d.saisie) { const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); toast('Article retiré.'); return true; }
+      const val = { produit: a.p.id, desc: a.p.libelle || [a.p.modele, a.p.couleur, a.p.taille].filter(Boolean).join(' ') || a.p.ref, tva: 20, qte: a.x.qte, pu: a.x.pu, remise: Math.round(a.r * 100) / 100, auto: a.x.auto };
+      if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
+    if (t.closest('[data-art-retirer]') && d.saisie) { const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
     if (t.closest('[data-devis-retour]')) { if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'accueil'; } rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
-    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; ajouterAuDevis(d, p); rendre(true); return true; }
-    const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true; l.qte += +q.dataset.pas; if (l.qte <= 0) d.lignes.splice(+q.dataset.qte, 1);
-      else { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
+    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; const n = ajouterAuDevis(d, p); rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
+    const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true; l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
+      else confirmer(`${+q.dataset.pas > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, +q.dataset.pas < 0);
+      if (l.qte > 0) { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }
     if (t.closest('[data-devis-valider]') || t.closest('[data-devis-brouillon]')) { const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
       const n = app.querySelector('[data-devis-note]'); if (n) d.note = n.value;

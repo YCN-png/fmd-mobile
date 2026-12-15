@@ -626,3 +626,29 @@ a { color: var(--rg-clair); }
 .photo-prop-src { color: var(--texte-3); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-prop-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .photo-prop-btns .btn-metal { min-height: 44px; font-size: 15px; }
+
+/* 15/12/2026 — devis : prix client en bronze lumineux, historique du client, confirmation d'ajout / retrait, fiche article en 3 colonnes */
+.widget-produit .prix.cond { color: #8A5A44; text-shadow: 0 0 9px rgba(214,160,128,.6); } .widget-produit .prix.cond small { display: block; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: #A3735C; text-shadow: none; }
+.widget-produit .histo-ligne { color: var(--cuivre); font-weight: 600; }
+#confirm-panier { position: fixed; z-index: 70; left: 50%; top: calc(14px + var(--haut, 0px)); transform: translate(-50%, -140%); display: flex; align-items: center; gap: 10px; max-width: min(92vw, 560px); padding: 12px 18px; border-radius: 999px; font-weight: 600; font-size: 15px; box-shadow: 0 18px 40px -16px rgba(0,0,0,.9); transition: transform .25s ease; pointer-events: none; }
+#confirm-panier.vu { transform: translate(-50%, 0); }
+#confirm-panier.ajout { background: #1F3A2A; border: 1px solid #8FD3A8; color: #DFF5E7; }
+#confirm-panier.retrait { background: #3A1F1A; border: 1px solid #F3A88F; color: #FBE3DA; }
+#confirm-panier b { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+#confirm-panier span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.article-3col { display: grid; gap: 14px; }
+.article-pave h3, .article-desc h3 { margin: 0 0 4px; font: 700 16px var(--titre); }
+.pave { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.pave button { height: 58px; border-radius: 16px; border: 1px solid var(--ligne); font: 700 18px var(--titre); color: var(--texte); background: rgba(255,255,255,.06); }
+.pave button small { font-size: 11px; margin-left: 1px; opacity: .7; }
+.pave button.moins { background: rgba(247,218,197,.14); color: var(--rg-clair); border-color: rgba(247,218,197,.3); }
+.pave button:active { transform: scale(.96); }
+.pave-etat { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 10px; color: var(--texte-2); } .pave-etat b { font: 700 20px var(--titre); color: var(--rg-clair); }
+.remises-qte { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--ligne); }
+.remises-qte h4 { margin: 0 0 8px; font: 700 13px var(--titre); letter-spacing: .04em; text-transform: uppercase; color: var(--rg); }
+.remises-qte ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.remises-qte li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.05); font-size: 14px; }
+.remises-qte li.atteint { background: rgba(247,218,197,.16); outline: 1px solid rgba(247,218,197,.4); } .remises-qte li b { color: var(--rg-clair); }
+.article-droite { display: grid; gap: 14px; align-content: start; }
+.article-desc p { margin: 0; white-space: pre-wrap; font-size: 14px; line-height: 1.5; color: var(--texte-2); max-height: 320px; overflow: auto; }
+@media (min-width: 900px) { .article-3col { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; } }

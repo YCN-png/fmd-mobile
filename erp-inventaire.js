@@ -102,6 +102,17 @@
       qte_pertes: -s(pertes, 'ecart'), qte_surplus: s(surplus, 'ecart'), val_pertes: -s(pertes, 'valeur'), val_surplus: s(surplus, 'valeur'), val_net: s(ls, 'valeur') };
   }
 
+  // ---------- rayons (15/12/2026) ----------
+  // Demande : « dans ce projet on va procéder rayon par rayon : d'abord les rayons muraux (A01 à A24), puis les centraux
+  // (B01 à B10), le rayon sol (S01), puis le comptoir (C01 à C04) ». Chaque comptage est rangé dans le rayon choisi :
+  // ligne.rayons = { A01: 4, B03: 2 } et ligne.compte = la somme (un article présent dans 2 rayons est compté 2 fois, une
+  // seule ligne). x.rayons_finis = rayons marqués « terminé » (partagé entre PC et tablettes). Rayon en cours : par appareil.
+  const serie = (l, n) => Array.from({ length: n }, (_, i) => l + String(i + 1).padStart(2, '0'));
+  D.RAYONS_INVENTAIRE = [['Muraux', serie('A', 24)], ['Centraux', serie('B', 10)], ['Sol', ['S01']], ['Comptoir', serie('C', 4)]];
+  const tousRayons = () => D.RAYONS_INVENTAIRE.flatMap((g) => g[1]);
+  const groupeDe = (r) => (D.RAYONS_INVENTAIRE.find((g) => g[1].includes(r)) || ['Autre'])[0];
+  const somme = (o) => D.arrondi(Object.values(o || {}).reduce((t, n) => t + (+n || 0), 0));
+
   // ---------- modifications (rejouables sur la dernière version du CRM) ----------
   function nouveau(db, o = {}) {
     const base = new Date().toLocaleDateString('fr-FR');
@@ -114,16 +125,28 @@
   }
   // Comptage d'un article : « Remplacer » note le stock du logiciel et les compteurs d'achats / ventes À CET INSTANT ;
   // « Ajouter » (même article à un 2e endroit) garde ceux du premier comptage.
-  function appliquerComptage(db, invId, p, n, ajout, quand) {
+  function appliquerComptage(db, invId, p, n, ajout, quand, rayon) {
     const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
     let l = x.lignes.find((y) => y.produit === p.id);
     if (!l) { l = { id: 'l' + p.id, produit: p.id, ref: p.ref, libelle: p.libelle || '' }; x.lignes.push(l); }
-    if (!ajout || l.theo == null) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
-    l.compte = ajout ? D.arrondi((+l.compte || 0) + n) : D.arrondi(n);
+    // Avec un rayon : « Remplacer » ne change que ce rayon ; le stock du logiciel est noté au 1er comptage de l'article.
+    const autres = rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0) : false;
+    if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
+    if (rayon) {
+      if (!l.rayons) l.rayons = l.compte != null ? { '—': +l.compte || 0 } : {};
+      l.rayons[rayon] = ajout ? D.arrondi((+l.rayons[rayon] || 0) + n) : D.arrondi(n);
+      l.compte = somme(l.rayons);
+    } else l.compte = ajout ? D.arrondi((+l.compte || 0) + n) : D.arrondi(n);
     l.d = quand; l.par = D.MOI; D.toucher(x);
     return l;
   }
-  function appliquerRetrait(db, invId, produitId) { const x = inv(db, invId); if (!x) return; x.lignes = x.lignes.filter((y) => y.produit !== produitId); D.toucher(x); }
+  function appliquerRetrait(db, invId, produitId, rayon) { const x = inv(db, invId); if (!x) return;
+    const l = x.lignes.find((y) => y.produit === produitId);
+    if (rayon && l && l.rayons && Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0)) { delete l.rayons[rayon]; l.compte = somme(l.rayons); }
+    else x.lignes = x.lignes.filter((y) => y.produit !== produitId);
+    D.toucher(x); }
+  function appliquerRayonFini(db, invId, rayon, fini) { const x = inv(db, invId); if (!x) return;
+    const l = new Set(x.rayons_finis || []); if (fini) l.add(rayon); else l.delete(rayon); x.rayons_finis = [...l]; D.toucher(x); }
   function appliquerSuppression(db, invId) { const x = inv(db, invId); if (!x) return; db.inventaires = invs(db).filter((y) => y.id !== invId); D.evt(db, `Inventaire du ${x.nom} supprimé`); }
   // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
   function finir(db, x) {
@@ -196,6 +219,7 @@
       <div class="inv-entete">${retour()}
         <div><small>Inventaire en cours</small><h1>${esc(x.nom)}</h1></div>
         <div class="inv-compteur"><b data-nb>${nb(x.lignes.length)}</b><span>compté(s)</span></div></div>
+      <div class="inv-rayon" data-rayon-zone></div>
       <form class="inv-scan" data-scan autocomplete="off">
         <div class="inv-scan-champ"><input name="q" placeholder="Scannez le code-barres ou tapez la référence" aria-label="Code-barres ou référence" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inv-sugg">
           <div class="inv-sugg" id="inv-sugg" role="listbox" data-sugg hidden></div></div>
@@ -205,7 +229,7 @@
       <video class="inv-video" data-video hidden playsinline muted></video>
       <div data-choix></div>
       <div data-article></div>
-      <h2 class="inv-h2">Articles comptés</h2>
+      <div class="inv-h2 inv-h2-ligne"><span data-titre-comptes>Articles comptés</span><button type="button" class="inv-lien" data-filtre-rayon></button></div>
       <div class="inv-liste" data-comptes></div>
       <div class="inv-pied">
         <button type="button" class="inv-btn-verre danger" data-supprimer>Supprimer cet inventaire</button>
@@ -217,21 +241,55 @@
       const zoneArt = el.querySelector('[data-article]'); const zoneChoix = el.querySelector('[data-choix]');
       const focus = () => setTimeout(() => { if (el.isConnected) { champ.focus(); champ.select(); } }, 0);
       const relire = () => { x = inv(S.db(), id) || x; };
+      // Rayon en cours (gardé sur cet appareil) : par défaut le premier rayon pas encore terminé.
+      const cleR = `fmd-inv-rayon-${id}`; let tout = false; let grille = false;
+      const finis = () => new Set(x.rayons_finis || []);
+      let rayon = (() => { try { const r = localStorage.getItem(cleR); if (r && tousRayons().includes(r)) return r; } catch { /* */ } return tousRayons().find((r) => !finis().has(r)) || tousRayons()[0]; })();
+      const choisirRayon = (r) => { rayon = r; try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
+      const nbDans = (r) => x.lignes.filter((l) => l.rayons && +l.rayons[r] > 0).length;
+      const dessinerRayons = () => {
+        relire(); const f = finis(); const liste = tousRayons(); const i = liste.indexOf(rayon); const fait = f.has(rayon);
+        el.querySelector('[data-rayon-zone]').innerHTML = `
+          <div class="inv-rayon-tete">
+            <button type="button" class="inv-rayon-fl" data-rayon-pas="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Rayon précédent">‹</button>
+            <button type="button" class="inv-rayon-nom" data-rayon-grille aria-expanded="${grille}"><small>${esc(groupeDe(rayon))} · rayon ${i + 1} sur ${liste.length}</small><b>${esc(rayon)}</b><span>${nb(nbDans(rayon))} article(s) compté(s) ici${fait ? ' · terminé' : ''} ▾</span></button>
+            <button type="button" class="inv-rayon-fl" data-rayon-pas="1" ${i >= liste.length - 1 ? 'disabled' : ''} aria-label="Rayon suivant">›</button>
+            <button type="button" class="${fait ? 'inv-btn-verre' : 'inv-btn-metal'}" data-rayon-fini>${fait ? 'Rouvrir ce rayon' : `Rayon ${esc(rayon)} terminé ✓`}</button>
+          </div>
+          <div class="inv-rayon-prog"><span style="width:${Math.round((f.size / liste.length) * 100)}%"></span></div>
+          <small class="inv-aide">${nb(f.size)} rayon(s) terminé(s) sur ${liste.length}</small>
+          ${grille ? `<div class="inv-rayon-grille">${D.RAYONS_INVENTAIRE.map(([g, rs]) => `<div><h3>${esc(g)}</h3><div>${rs.map((r) => `<button type="button" data-rayon="${r}" class="${r === rayon ? 'actif' : ''} ${f.has(r) ? 'fini' : nbDans(r) ? 'cours' : ''}">${r}${f.has(r) ? ' ✓' : nbDans(r) ? `<small>${nbDans(r)}</small>` : ''}</button>`).join('')}</div></div>`).join('')}</div>` : ''}`;
+      };
+      el.querySelector('[data-rayon-zone]').addEventListener('click', async (e) => {
+        const r = e.target.closest('[data-rayon]'); if (r) return choisirRayon(r.dataset.rayon);
+        if (e.target.closest('[data-rayon-grille]')) { grille = !grille; dessinerRayons(); return; }
+        const pas = e.target.closest('[data-rayon-pas]'); if (pas) { const l = tousRayons(); const j = l.indexOf(rayon) + +pas.dataset.rayonPas; if (l[j]) choisirRayon(l[j]); return; }
+        const fb = e.target.closest('[data-rayon-fini]'); if (fb) { const fini = !finis().has(rayon); fb.disabled = true;
+          try { await S.modifier((d) => appliquerRayonFini(d, id, rayon, fini)); relire();
+            if (fini) { ctx.notifier(`Rayon ${rayon} terminé.`); const suite = tousRayons().find((y) => !finis().has(y) && tousRayons().indexOf(y) > tousRayons().indexOf(rayon)) || tousRayons().find((y) => !finis().has(y)); if (suite) return choisirRayon(suite); }
+            dessinerRayons(); } catch (err) { fb.disabled = false; ctx.notifier(err.message); } }
+      });
+      el.querySelector('[data-filtre-rayon]').addEventListener('click', () => { tout = !tout; dessinerComptes(); });
 
       const dessinerComptes = () => {
         relire();
         el.querySelector('[data-nb]').textContent = nb(x.lignes.length);
-        const ls = [...x.lignes].sort((a, b) => String(b.d).localeCompare(String(a.d)));
+        dessinerRayons();
+        el.querySelector('[data-titre-comptes]').textContent = tout ? 'Tous les articles comptés' : `Articles comptés dans le rayon ${rayon}`;
+        el.querySelector('[data-filtre-rayon]').textContent = tout ? `Voir le rayon ${rayon}` : `Voir tout (${nb(x.lignes.length)})`;
+        const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(b.d).localeCompare(String(a.d)));
         el.querySelector('[data-comptes]').innerHTML = ls.length ? ls.map((l) => { const e = D.arrondi((+l.compte || 0) - (+l.theo || 0));
-          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}"><span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}</small></span>
-            <span class="inv-ligne-q"><b>${nb(l.compte)}</b><small>logiciel ${nb(l.theo)}</small></span>
+          const ou = l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
+          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}"><span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small></span>
+            <span class="inv-ligne-q"><b>${nb(tout || !l.rayons ? l.compte : l.rayons[rayon])}</b><small>${!tout && l.rayons && Object.keys(l.rayons).length > 1 ? `total ${nb(l.compte)} · ` : ''}logiciel ${nb(l.theo)}</small></span>
             <span class="inv-ecart ${e < 0 ? 'moins' : e > 0 ? 'plus' : 'juste'}">${e ? signe(e) : '='}</span></button>`; }).join('')
-          : '<p class="inv-vide">Scannez un premier article pour commencer.</p>';
+          : `<p class="inv-vide">${tout ? 'Scannez un premier article pour commencer.' : `Rien de compté dans le rayon ${esc(rayon)} pour l’instant : scannez le premier article.`}</p>`;
       };
 
       const montrer = (p) => {
         zoneChoix.innerHTML = ''; relire();
-        const db = S.db(); const l = x.lignes.find((y) => y.produit === p.id);
+        const db = S.db(); const lg = x.lignes.find((y) => y.produit === p.id);
+        const ici = lg ? (lg.rayons ? lg.rayons[rayon] : null) : null; const l = ici != null && +ici >= 0 && lg.rayons && rayon in lg.rayons ? lg : null;
         const res = D.stockReserve(db, p.id); const att = D.stockAttendu(db, p.id); const vir = D.stockVirtuel(db, p);
         const emp = emplacements(p);
         zoneArt.innerHTML = `<div class="inv-article">
@@ -243,13 +301,14 @@
             <div class="inv-chiffre"><span>Arrive des fournisseurs</span><b class="plus">${att ? '+' + nb(att) : '0'}</b><small>commandes fournisseurs pas reçues</small></div>
             <div class="inv-chiffre"><span>Stock virtuel</span><b>${nb(vir)}</b></div>
           </div>
-          ${l ? `<p class="inv-deja">Déjà compté : <b>${nb(l.compte)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
+          ${l ? `<p class="inv-deja">Déjà compté dans le rayon ${esc(rayon)} : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
+          ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
           <form class="inv-compte" data-compte>
-            <label>Quantité comptée en rayon</label>
-            <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(l.compte) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
+            <label>Quantité comptée dans le rayon ${esc(rayon)}</label>
+            <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(ici) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
             <div class="inv-actions">${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
               <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
-            ${l ? '<button type="button" class="inv-lien danger" data-retirer>Retirer cet article de l’inventaire</button>' : ''}
+            ${l ? `<button type="button" class="inv-lien danger" data-retirer>Retirer cet article du rayon ${esc(rayon)}</button>` : ''}
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         setTimeout(() => { q.focus(); q.select(); }, 0);
@@ -259,16 +318,16 @@
           if (q.value === '' || !(+q.value >= 0)) { q.focus(); return; }
           const n = D.arrondi(+q.value); const quand = D.maintenant(); occupe(true);
           try {
-            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand));
+            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand, rayon));
             const e = D.arrondi(ligne.compte - ligne.theo);
-            ctx.notifier(`${p.ref} : ${nb(ligne.compte)} compté(s)${e ? ` (écart ${signe(e)})` : ''}.`);
+            ctx.notifier(`${p.ref} : ${nb(ligne.rayons ? ligne.rayons[rayon] : ligne.compte)} dans ${rayon}${ligne.rayons && Object.keys(ligne.rayons).length > 1 ? `, ${nb(ligne.compte)} en tout` : ''}${e ? ` (écart ${signe(e)})` : ''}.`);
             zoneArt.innerHTML = ''; champ.value = ''; dessinerComptes(); focus();
           } catch (err) { occupe(false); ctx.notifier('Comptage non enregistré : ' + err.message); }
         };
         f.addEventListener('submit', (e) => { e.preventDefault(); enregistrer(false); });
         const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
         const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
-          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
+          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
       };
 
       const chercher = async (q) => {
