@@ -155,3 +155,10 @@
 .inv-rayon-grille button.actif { background: var(--metal); color: var(--noir) !important; }
 .inv-h2-ligne { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .inv-h2-ligne .inv-lien { text-transform: none; letter-spacing: 0; }
+.inv-rayon-puce { display: inline-flex; align-items: center; gap: 2px; }
+.inv-rayon-x { width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgba(243,168,143,.4); background: rgba(243,168,143,.12); color: var(--rouge) !important; font-size: 16px; cursor: pointer; }
+.inv-rayon-ajout { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.inv-rayon-ajout input { flex: 1; min-width: 140px; min-height: 44px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--ligne-forte); background: rgba(255,255,255,.05); color: var(--texte); font: inherit; }
+.inv-rayon-ajout .inv-btn-verre { min-height: 44px; }
+.inv-rayon-grille > .inv-lien { margin-top: 4px; }
+.inv-rayon-grille .inv-rayon-x { min-width: 30px; width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%; border-color: rgba(243,168,143,.4); background: rgba(243,168,143,.12); color: var(--rouge) !important; }
