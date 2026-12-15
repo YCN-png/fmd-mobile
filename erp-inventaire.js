@@ -108,13 +108,29 @@
   // ligne.rayons = { A01: 4, B03: 2 } et ligne.compte = la somme (un article présent dans 2 rayons est compté 2 fois, une
   // seule ligne). x.rayons_finis = rayons marqués « terminé » (partagé entre PC et tablettes). Rayon en cours : par appareil.
   const serie = (l, n) => Array.from({ length: n }, (_, i) => l + String(i + 1).padStart(2, '0'));
-  D.RAYONS_INVENTAIRE = [['Muraux', serie('A', 24)], ['Centraux', serie('B', 10)], ['Sol', ['S01']], ['Comptoir', serie('C', 4)]];
+  D.RAYONS_INVENTAIRE = [['Muraux', serie('A', 25)], ['Centraux', serie('B', 10)], ['Sol', ['S01']], ['Comptoir', serie('C', 4)]];
   // Liste des rayons modifiable (15/12/2026, « ajoute l'option de pouvoir rajouter et enlever un rayon ») : gardée sur
   // l'inventaire (x.rayons_liste) ; un nouvel inventaire reprend la liste du dernier inventaire, sinon celle par défaut.
   const groupesDe = (x) => (x && Array.isArray(x.rayons_liste) && x.rayons_liste.length ? x.rayons_liste : D.RAYONS_INVENTAIRE);
   const tousDe = (x) => groupesDe(x).flatMap((g) => g[1]);
   const groupeDansX = (x, r) => (groupesDe(x).find((g) => g[1].includes(r)) || ['Autre'])[0];
   const somme = (o) => D.arrondi(Object.values(o || {}).reduce((t, n) => t + (+n || 0), 0));
+  // ---------- étages (15/12/2026) ----------
+  // Demande : « on va faire les rayons dans l'ordre, et les articles pareil : du haut vers le bas et de gauche à droite ;
+  // combien d'étages par rayon (A01 : 3 … A25 : 4) ; pouvoir rajouter ou enlever un étage sur chaque rayon, et visualiser les
+  // articles par étage avec leur photo ». Étage 1 = le plus haut. x.etages = { A01: 3, … } (repris du dernier inventaire),
+  // sinon D.ETAGES_DEFAUT, sinon 1. Comptage par étage : ligne.places = { A01: { 1: 4, 2: 1 } } et ligne.rayons[A01] = somme ;
+  // ligne.pos = { 'A01|1': date du 1er comptage } = ordre de gauche à droite (ordre de comptage). Fin : stock 3D
+  // { rayon, niveau: étage, case: position dans l'étage, qte }.
+  // A13 non donné et A20 donné deux fois (1 puis 6) dans le message : A13 = 1, A20 = 6 (modifiables sur la tablette).
+  D.ETAGES_DEFAUT = { A01: 3, A02: 3, A03: 5, A04: 4, A05: 5, A06: 4, A07: 4, A08: 4, A09: 8, A10: 7, A11: 8, A12: 8, A14: 3, A15: 4, A16: 5, A17: 5, A18: 2, A19: 5, A20: 6, A21: 4, A22: 4, A23: 6, A24: 2, A25: 4 };
+  const etagesDe = (x, r) => Math.max(1, +((x && x.etages && x.etages[r]) || D.ETAGES_DEFAUT[r] || 1));
+  function appliquerEtages(db, invId, rayon, delta) {
+    const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    const n = etagesDe(x, rayon); const m = n + delta; if (m < 1) throw new Error('Un rayon a au moins un étage.'); if (m > 30) throw new Error('30 étages au maximum.');
+    if (delta < 0 && x.lignes.some((l) => l.places && l.places[rayon] && +l.places[rayon][n] > 0)) throw new Error(`Des articles sont comptés à l’étage ${n} du rayon ${rayon} : retirez-les d’abord.`);
+    x.etages = { ...(x.etages || {}), [rayon]: m }; D.toucher(x); return m;
+  }
 
   // ---------- modifications (rejouables sur la dernière version du CRM) ----------
   function nouveau(db, o = {}) {
@@ -123,6 +139,8 @@
     const x = { id: o.id || D.id('inv'), nom: memeJour ? `${base} (${memeJour + 1})` : base, date: D.auj(), cree: D.maintenant(), par: D.MOI, etat: 'en_cours', lignes: [] };
     const dernier = [...invs(db)].sort((a, b) => String(b.cree).localeCompare(String(a.cree))).find((y) => Array.isArray(y.rayons_liste) && y.rayons_liste.length);
     x.rayons_liste = JSON.parse(JSON.stringify(groupesDe(dernier)));
+    const dernierE = [...invs(db)].sort((a, b) => String(b.cree).localeCompare(String(a.cree))).find((y) => y.etages && Object.keys(y.etages).length);
+    if (dernierE) x.etages = { ...dernierE.etages };
     if (inv(db, x.id)) return inv(db, x.id);
     D.toucher(x); invs(db).unshift(x);
     D.evt(db, `Inventaire du ${x.nom} créé`, { objet: { type: 'inventaire', id: x.id } });
@@ -130,23 +148,32 @@
   }
   // Comptage d'un article : « Remplacer » note le stock du logiciel et les compteurs d'achats / ventes À CET INSTANT ;
   // « Ajouter » (même article à un 2e endroit) garde ceux du premier comptage.
-  function appliquerComptage(db, invId, p, n, ajout, quand, rayon) {
+  function appliquerComptage(db, invId, p, n, ajout, quand, rayon, etage) {
     const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
     let l = x.lignes.find((y) => y.produit === p.id);
     if (!l) { l = { id: 'l' + p.id, produit: p.id, ref: p.ref, libelle: p.libelle || '' }; x.lignes.push(l); }
     // Avec un rayon : « Remplacer » ne change que ce rayon ; le stock du logiciel est noté au 1er comptage de l'article.
-    const autres = rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0) : false;
+    const autres = (rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0) : false)
+      || !!(etage && l.places && l.places[rayon] && Object.keys(l.places[rayon]).some((k) => k !== String(etage) && +l.places[rayon][k] > 0));
     if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
     if (rayon) {
       if (!l.rayons) l.rayons = l.compte != null ? { '—': +l.compte || 0 } : {};
-      l.rayons[rayon] = ajout ? D.arrondi((+l.rayons[rayon] || 0) + n) : D.arrondi(n);
+      if (etage) { // par étage : le total du rayon = somme de ses étages
+        if (!l.places) l.places = {}; if (!l.places[rayon]) l.places[rayon] = l.rayons[rayon] != null && +l.rayons[rayon] > 0 ? { 1: +l.rayons[rayon] } : {};
+        const e = String(etage); l.places[rayon][e] = ajout ? D.arrondi((+l.places[rayon][e] || 0) + n) : D.arrondi(n);
+        if (!l.pos) l.pos = {}; if (!l.pos[rayon + '|' + e]) l.pos[rayon + '|' + e] = quand;
+        l.rayons[rayon] = somme(l.places[rayon]);
+      } else l.rayons[rayon] = ajout ? D.arrondi((+l.rayons[rayon] || 0) + n) : D.arrondi(n);
       l.compte = somme(l.rayons);
     } else l.compte = ajout ? D.arrondi((+l.compte || 0) + n) : D.arrondi(n);
     l.d = quand; l.par = D.MOI; D.toucher(x);
     return l;
   }
-  function appliquerRetrait(db, invId, produitId, rayon) { const x = inv(db, invId); if (!x) return;
+  function appliquerRetrait(db, invId, produitId, rayon, etage) { const x = inv(db, invId); if (!x) return;
     const l = x.lignes.find((y) => y.produit === produitId);
+    if (etage && l && l.places && l.places[rayon]) { const e = String(etage); // retrait d'un seul étage
+      const reste = Object.keys(l.places[rayon]).some((k) => k !== e && +l.places[rayon][k] > 0) || Object.keys(l.rayons || {}).some((r) => r !== rayon && +l.rayons[r] > 0);
+      if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; l.rayons[rayon] = somme(l.places[rayon]); if (!(+l.rayons[rayon] > 0)) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
     if (rayon && l && l.rayons && Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0)) { delete l.rayons[rayon]; l.compte = somme(l.rayons); }
     else x.lignes = x.lignes.filter((y) => y.produit !== produitId);
     D.toucher(x); }
@@ -163,6 +190,10 @@
   function appliquerRayonFini(db, invId, rayon, fini) { const x = inv(db, invId); if (!x) return;
     const l = new Set(x.rayons_finis || []); if (fini) l.add(rayon); else l.delete(rayon); x.rayons_finis = [...l]; D.toucher(x); }
   function appliquerSuppression(db, invId) { const x = inv(db, invId); if (!x) return; db.inventaires = invs(db).filter((y) => y.id !== invId); D.evt(db, `Inventaire du ${x.nom} supprimé`); }
+  // Articles d'un étage, de gauche à droite (ordre du premier comptage à cet étage).
+  const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0)
+    .sort((a, b) => String((a.pos || {})[r + '|' + e] || a.d).localeCompare(String((b.pos || {})[r + '|' + e] || b.d)));
+  const casePos = (x, r, e, pid) => Math.max(1, articlesEtage(x, r, String(e)).findIndex((l) => l.produit === pid) + 1);
   // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
   function finir(db, x) {
     if (!Array.isArray(db.mouvements)) db.mouvements = []; if (!Array.isArray(db.evenements)) db.evenements = [];
@@ -174,7 +205,9 @@
       l.ajuste = l.ecart;
       // Stock 3D (15/12/2026, « à la fin, toutes les données de l'inventaire iront se synchroniser sur le stock en 3D avec les
       // noms des rayons ») : emplacements de l'article remplacés par les rayons où il a été compté (quantité par rayon).
-      if (l.rayons) { const em = Object.entries(l.rayons).filter(([r, n]) => r !== '—' && +n > 0).map(([r, n]) => ({ rayon: r, niveau: 1, case: 1, qte: D.arrondi(+n) }));
+      if (l.rayons) { const em = Object.entries(l.rayons).filter(([r, n]) => r !== '—' && +n > 0).flatMap(([r, n]) => {
+          const pl = l.places && l.places[r]; const et = pl ? Object.entries(pl).filter(([, q]) => +q > 0) : [];
+          return et.length ? et.map(([e, q]) => ({ rayon: r, niveau: +e, case: casePos(x, r, e, l.produit), qte: D.arrondi(+q) })) : [{ rayon: r, niveau: 1, case: 1, qte: D.arrondi(+n) }]; });
         if (em.length) p.emplacements3d = em; }
       p.inv = { date: quand, compte: D.arrondi(+p.stock || 0), flux: { ...(p.flux || {}) }, inventaire: x.id }; D.toucher(p);
     });
@@ -277,7 +310,13 @@
       const proposer = (g, rs) => { const m = String(rs[rs.length - 1] || '').match(/^([A-Z]+)(\d+)$/); return m ? m[1] + String(+m[2] + 1).padStart(m[2].length, '0') : 'Nom du rayon'; };
       const finis = () => new Set(x.rayons_finis || []);
       let rayon = (() => { try { const r = localStorage.getItem(cleR); if (r && tousDe(x).includes(r)) return r; } catch { /* */ } return tousDe(x).find((r) => !finis().has(r)) || tousDe(x)[0]; })();
-      const choisirRayon = (r) => { rayon = r; try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
+      // Étage en cours (par rayon, sur cet appareil) : 1 = le plus haut.
+      const cleE = (r) => `fmd-inv-etage-${id}-${r}`;
+      const lireEtage = (r) => { let e = 1; try { e = +localStorage.getItem(cleE(r)) || 1; } catch { /* */ } return Math.min(Math.max(1, e), etagesDe(x, r)); };
+      let etage = lireEtage(rayon);
+      const choisirEtage = (e) => { etage = Math.min(Math.max(1, +e || 1), etagesDe(x, rayon)); try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
+      const nbEtage = (r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0).length;
+      const choisirRayon = (r) => { rayon = r; etage = lireEtage(r); try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
       const nbDans = (r) => x.lignes.filter((l) => l.rayons && +l.rayons[r] > 0).length;
       const dessinerRayons = () => {
         relire(); const f = finis(); const liste = tousDe(x); const i = liste.indexOf(rayon); const fait = f.has(rayon);
@@ -290,6 +329,9 @@
           </div>
           <div class="inv-rayon-prog"><span style="width:${Math.round((f.size / liste.length) * 100)}%"></span></div>
           <small class="inv-aide">${nb(f.size)} rayon(s) terminé(s) sur ${liste.length}</small>
+          ${(() => { const N = etagesDe(x, rayon); return `<div class="inv-etages"><div class="inv-etages-t"><b>Étage ${etage}</b> sur ${N} <small>du haut vers le bas, puis de gauche à droite</small></div>
+            <div class="inv-etages-l" role="group" aria-label="Étages du rayon ${esc(rayon)}">${Array.from({ length: N }, (_, k) => k + 1).map((e) => `<button type="button" data-etage="${e}" class="${e === etage ? 'actif' : ''}${nbEtage(rayon, e) ? ' cours' : ''}" aria-label="Étage ${e}${e === 1 ? ' (haut)' : e === N ? ' (bas)' : ''}">${e}${e === 1 && N > 1 ? '<small>haut</small>' : e === N && N > 1 ? '<small>bas</small>' : ''}${nbEtage(rayon, e) ? `<i>${nbEtage(rayon, e)}</i>` : ''}</button>`).join('')}</div>
+            <div class="inv-etages-a"><button type="button" class="inv-btn-verre" data-etage-moins title="Enlever le dernier étage">− étage</button><button type="button" class="inv-btn-verre" data-etage-plus title="Ajouter un étage en bas">＋ étage</button>${etage < N ? `<button type="button" class="inv-btn-metal" data-etage-suivant>Étage ${etage} fini ↓</button>` : ''}</div></div>`; })()}
           ${grille ? `<div class="inv-rayon-grille">${groupesDe(x).map(([g, rs]) => `<div><h3>${esc(g)}</h3><div>${rs.map((r) => `<span class="inv-rayon-puce"><button type="button" data-rayon="${esc(r)}" class="${r === rayon ? 'actif' : ''} ${f.has(r) ? 'fini' : nbDans(r) ? 'cours' : ''}">${esc(r)}${f.has(r) ? ' ✓' : nbDans(r) ? `<small>${nbDans(r)}</small>` : ''}</button>${edition ? `<button type="button" class="inv-rayon-x" data-rayon-retirer="${esc(r)}" aria-label="Enlever le rayon ${esc(r)}">×</button>` : ''}</span>`).join('')}
             ${edition ? `<form class="inv-rayon-ajout" data-rayon-ajout="${esc(g)}"><input name="r" placeholder="${esc(proposer(g, rs))}" aria-label="Nouveau rayon (${esc(g)})" maxlength="12"><button type="submit" class="inv-btn-verre">＋ Ajouter</button></form>` : ''}</div></div>`).join('')}
             ${edition ? `<form class="inv-rayon-ajout" data-rayon-ajout=""><input name="g" placeholder="Nouveau groupe (ex. Réserve)" aria-label="Nouveau groupe" maxlength="30"><input name="r" placeholder="Premier rayon (ex. R01)" aria-label="Premier rayon" maxlength="12"><button type="submit" class="inv-btn-verre">＋ Ajouter le groupe</button></form>` : ''}
@@ -299,6 +341,10 @@
         const rx = e.target.closest('[data-rayon-retirer]'); if (rx) { const nom = rx.dataset.rayonRetirer;
           try { await S.modifier((d) => appliquerRayonListe(d, id, '', nom, false)); relire(); ctx.notifier(`Rayon ${nom} enlevé.`); if (rayon === nom) rayon = tousDe(x)[0]; dessinerRayons(); dessinerComptes(); } catch (err) { ctx.notifier(err.message); } return; }
         if (e.target.closest('[data-rayon-edition]')) { edition = !edition; dessinerRayons(); return; }
+        const eb = e.target.closest('[data-etage]'); if (eb) return choisirEtage(eb.dataset.etage);
+        if (e.target.closest('[data-etage-suivant]')) { ctx.notifier(`Étage ${etage} du rayon ${rayon} fini : étage ${etage + 1}.`); return choisirEtage(etage + 1); }
+        const em = e.target.closest('[data-etage-plus], [data-etage-moins]'); if (em) { const d = em.hasAttribute('data-etage-plus') ? 1 : -1; em.disabled = true;
+          try { const n = await S.modifier((db2) => appliquerEtages(db2, id, rayon, d)); relire(); ctx.notifier(`Rayon ${rayon} : ${n} étage${n > 1 ? 's' : ''}.`); if (etage > n) etage = n; dessinerRayons(); dessinerComptes(); } catch (err) { em.disabled = false; ctx.notifier(err.message); } return; }
         const r = e.target.closest('[data-rayon]'); if (r) return choisirRayon(r.dataset.rayon);
         if (e.target.closest('[data-rayon-grille]')) { grille = !grille; dessinerRayons(); return; }
         const pas = e.target.closest('[data-rayon-pas]'); if (pas) { const l = tousDe(x); const j = l.indexOf(rayon) + +pas.dataset.rayonPas; if (l[j]) choisirRayon(l[j]); return; }
@@ -322,6 +368,15 @@
         const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(b.d).localeCompare(String(a.d)));
         const manque = ls.map((l) => l.produit).filter((pid) => pid && !fiches.has(pid) && !demandees.has(pid)).slice(0, 150);
         if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
+        if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
+          const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && l.places[rayon] && Object.values(l.places[rayon]).some((q) => +q > 0)));
+          const tuile = (l, q, e) => `<button type="button" class="inv-tuile" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || '')}">${photo(fiches.get(l.produit), 'inv-tuile-ph')}<b>${nb(q)}</b><small>${esc(l.ref)}</small></button>`;
+          el.querySelector('[data-comptes]').innerHTML = `<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
+            return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small></h4>
+              <div class="inv-etage-l">${a.map((l) => tuile(l, l.places[rayon][e], e)).join('') || '<span class="inv-etage-vide">—</span>'}</div></section>`; }).join('')}
+            ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small></h4><div class="inv-etage-l">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
+          return;
+        }
         el.querySelector('[data-comptes]').innerHTML = ls.length ? ls.map((l) => { const e = D.arrondi((+l.compte || 0) - (+l.theo || 0));
           const ou = l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
           return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}">${photo(fiches.get(l.produit), 'inv-ligne-ph')}<span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small></span>
@@ -333,7 +388,9 @@
       const montrer = (p) => {
         zoneChoix.innerHTML = ''; relire(); fiches.set(p.id, p);
         const db = S.db(); const lg = x.lignes.find((y) => y.produit === p.id);
-        const ici = lg ? (lg.rayons ? lg.rayons[rayon] : null) : null; const l = ici != null && +ici >= 0 && lg.rayons && rayon in lg.rayons ? lg : null;
+        const parEt = !!(lg && lg.places && lg.places[rayon]);
+        const ici = lg ? (parEt ? (lg.places[rayon][etage] != null ? lg.places[rayon][etage] : null) : lg.rayons ? lg.rayons[rayon] : null) : null;
+        const l = ici != null && +ici >= 0 && lg.rayons && rayon in lg.rayons ? lg : null; const ou = `rayon ${rayon}${parEt || !l ? ` · étage ${etage}` : ''}`;
         const res = D.stockReserve(db, p.id); const att = D.stockAttendu(db, p.id); const vir = D.stockVirtuel(db, p);
         const emp = emplacements(p);
         zoneArt.innerHTML = `<div class="inv-article">
@@ -347,14 +404,14 @@
           </div>
           ${!p.code_barres && S.codeBarres ? `<form class="inv-cb" data-cb autocomplete="off"><label for="inv-cb-${esc(p.id)}">Cet article n’a pas de code-barres : scannez-le pour l’enregistrer sur sa fiche</label>
             <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button></div></form>` : ''}
-          ${l ? `<p class="inv-deja">Déjà compté dans le rayon ${esc(rayon)} : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
+          ${l ? `<p class="inv-deja">Déjà compté (${esc(ou)}) : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
           ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
           <form class="inv-compte" data-compte>
-            <label>Quantité comptée dans le rayon ${esc(rayon)}</label>
+            <label>Quantité comptée · ${esc(ou)}</label>
             <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(ici) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
             <div class="inv-actions">${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
               <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
-            ${l ? `<button type="button" class="inv-lien danger" data-retirer>Retirer cet article du rayon ${esc(rayon)}</button>` : ''}
+            ${l ? `<button type="button" class="inv-lien danger" data-retirer>Retirer cet article (${esc(ou)})</button>` : ''}
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         const fcb = zoneArt.querySelector('[data-cb]');
@@ -372,16 +429,16 @@
           if (q.value === '' || !(+q.value >= 0)) { q.focus(); return; }
           const n = D.arrondi(+q.value); const quand = D.maintenant(); occupe(true);
           try {
-            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand, rayon));
+            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand, rayon, parEt || !l ? etage : null));
             const e = D.arrondi(ligne.compte - ligne.theo);
-            ctx.notifier(`${p.ref} : ${nb(ligne.rayons ? ligne.rayons[rayon] : ligne.compte)} dans ${rayon}${ligne.rayons && Object.keys(ligne.rayons).length > 1 ? `, ${nb(ligne.compte)} en tout` : ''}${e ? ` (écart ${signe(e)})` : ''}.`);
+            ctx.notifier(`${p.ref} : ${nb(ligne.places && ligne.places[rayon] ? ligne.places[rayon][etage] : ligne.rayons ? ligne.rayons[rayon] : ligne.compte)} dans ${rayon}${ligne.places && ligne.places[rayon] ? ` étage ${etage}` : ''}${ligne.rayons && Object.keys(ligne.rayons).length > 1 ? `, ${nb(ligne.compte)} en tout` : ''}${e ? ` (écart ${signe(e)})` : ''}.`);
             zoneArt.innerHTML = ''; champ.value = ''; dessinerComptes(); focus();
           } catch (err) { occupe(false); ctx.notifier('Comptage non enregistré : ' + err.message); }
         };
         f.addEventListener('submit', (e) => { e.preventDefault(); enregistrer(false); });
         const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
         const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
-          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
+          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon, parEt ? etage : null)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
       };
 
       const chercher = async (q) => {
@@ -425,7 +482,8 @@
       champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
       form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
       zoneChoix.addEventListener('click', (e) => { const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
-      el.querySelector('[data-comptes]').addEventListener('click', async (e) => { const b = e.target.closest('[data-voir]'); if (!b) return;
+      el.querySelector('[data-comptes]').addEventListener('click', async (e) => { const ev = e.target.closest('[data-etage-vue]'); if (ev) return choisirEtage(ev.dataset.etageVue);
+        const b = e.target.closest('[data-voir]'); if (!b) return; if (b.dataset.voirEtage && +b.dataset.voirEtage !== etage) { etage = +b.dataset.voirEtage; try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } dessinerRayons(); dessinerComptes(); }
         const [p] = await S.produits([b.dataset.voir]); if (p) { montrer(p); zoneArt.scrollIntoView({ block: 'nearest' }); } });
 
       // Caméra (si l'appareil sait lire les codes-barres ; sinon la douchette tape le code + Entrée dans le champ).

@@ -169,3 +169,23 @@
 .inv-cb label { display: block; font-size: 13px; font-weight: 600; color: var(--champagne); margin-bottom: 8px; }
 .inv-cb-l { display: flex; gap: 8px; }
 .inv-cb-l input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--ligne); background: rgba(0,0,0,.25); color: var(--texte); font: inherit; font-size: 16px; letter-spacing: .04em; }
+/* Étages (15/12/2026) : barre des étages du rayon + vue de l'étagère, du haut vers le bas */
+.inv-etages { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 18px; background: var(--verre); border: 1px solid var(--ligne); }
+.inv-etages-t { flex: 1 1 200px; font-size: 15px; } .inv-etages-t small { display: block; color: var(--texte-3); font-size: 12px; }
+.inv-etages-l { display: flex; flex-wrap: wrap; gap: 6px; }
+.inv-etages-l button { position: relative; min-width: 46px; height: 46px; padding: 0 8px; border-radius: 14px; border: 1px solid var(--ligne); background: rgba(255,255,255,.05); color: var(--champagne); font-weight: 700; font-size: 16px; display: grid; place-items: center; line-height: 1; cursor: pointer; }
+.inv-etages-l button small { font-size: 9px; font-weight: 600; opacity: .75; }
+.inv-etages-l button.cours { border-color: rgba(247,218,197,.5); }
+.inv-etages-l button.actif { background: var(--metal); color: var(--noir); border-color: transparent; }
+.inv-etages-l button i { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--rg-clair, #F7DAC5); color: #080808; font-style: normal; font-size: 10px; display: grid; place-items: center; }
+.inv-etages-a { display: flex; gap: 8px; flex-wrap: wrap; }
+.inv-etages-a .inv-btn-verre, .inv-etages-a .inv-btn-metal { min-height: 44px; }
+.inv-etagere { display: grid; gap: 10px; }
+.inv-etage { padding: 10px 12px; border-radius: 18px; background: var(--verre); border: 1px solid var(--ligne); }
+.inv-etage.actif { border-color: rgba(247,218,197,.55); box-shadow: 0 0 22px -10px rgba(247,218,197,.6); }
+.inv-etage h4 { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 8px; font-size: 14px; } .inv-etage h4 small { color: var(--texte-3); font-weight: 500; font-size: 12px; }
+.inv-etage-l { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.inv-etage-vide { color: var(--texte-3); padding: 6px 0; }
+.inv-tuile { flex: none; width: 92px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 6px; border-radius: 14px; border: 1px solid var(--ligne); background: rgba(255,255,255,.04); color: var(--texte); cursor: pointer; }
+.inv-tuile-ph { width: 64px !important; height: 64px !important; border-radius: 12px; object-fit: contain; background: #fff; font-size: 22px !important; }
+.inv-tuile b { font-size: 16px; } .inv-tuile small { font-size: 10.5px; color: var(--texte-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
