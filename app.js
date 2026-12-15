@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.225"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.226"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1379,6 +1379,7 @@
     el.className = retrait ? 'retrait' : 'ajout'; el.innerHTML = `<b>${retrait ? '−' : '✓'}</b><span>${esc(texte)}</span>`;
     el.classList.add('vu'); clearTimeout(confirmer.m); confirmer.m = setTimeout(() => el.classList.remove('vu'), 2200);
     try { if (navigator.vibrate) navigator.vibrate(retrait ? [30, 40, 30] : 40); } catch { /* */ }
+    toast(`${retrait ? '−' : '✓'} ${texte}`);
   }
   // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
   function ajouterAuDevis(d, p) {
@@ -1423,7 +1424,7 @@
     const desc = String(p.description || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
     return `<div class="fil-tete" style="border:0;padding:0 0 8px"><button type="button" class="retour" data-article-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><b style="font:700 20px var(--titre)">${esc(p.libelle || p.ref)}</b></div>
       <div class="article-3col">
-      <section class="widget article-pave"><h3>Remise rapide</h3><p class="aide-remise">Chaque appui s’applique sur le prix déjà remisé.</p>
+      <section class="widget article-pave"><h3>Remise rapide</h3><p class="aide-remise">Les pourcentages s’additionnent : −20 puis −20 = 40 % de remise.</p>
         <div class="pave">${touches(-1)}${touches(1)}</div>
         <div class="pave-etat"><span>Remise totale</span><b data-art-rtot>${pc(a.invalide || a.trop ? 0 : a.r)}</b></div>
         <button type="button" class="btn-verre plein" data-art-pave="0">Annuler la remise</button></section>
@@ -1442,8 +1443,16 @@
       <div class="article-droite">
         <section class="widget article-fiche"><div class="visuel">${imageProduit(p, 220)}</div><small>${esc([p.ref, p.marque].filter(Boolean).join(' · '))}</small>
           <small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small>${blocPhoto(p)}</section>
-        <section class="widget article-desc"><h3>Description</h3>${desc ? `<p>${esc(desc)}</p>` : '<p class="vide" style="padding:0">Pas de description pour cet article.</p>'}</section>
+        <section class="widget article-desc">${textesArticle(p, desc)}</section>
       </div></div>`;
+  }
+  // Fiche produit en 4 parties (15/12/2026, comme sur le PC) : description, utilisation, caractéristiques (p.donnees_techniques,
+  // « Nom : valeur » par ligne), avantages.
+  function textesArticle(p, desc) {
+    const part = (t, x) => `<div class="texte-p"><h3>${t}</h3>${String(x || '').trim() ? `<p>${esc(String(x).trim())}</p>` : '<p class="vide" style="padding:0">Non renseigné.</p>'}</div>`;
+    const dt = String(p.donnees_techniques || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const carac = dt.length ? `<div class="texte-p"><h3>Caractéristiques</h3><table class="carac">${dt.map((l) => { const i = l.indexOf(':'); return i > 0 ? `<tr><th>${esc(l.slice(0, i).trim())}</th><td>${esc(l.slice(i + 1).trim())}</td></tr>` : `<tr><td colspan="2">${esc(l)}</td></tr>`; }).join('')}</table></div>` : part('Caractéristiques', '');
+    return part('Description', desc) + part('Utilisation', p.utilisation) + carac + part('Avantages', p.avantages);
   }
   // Remises selon la quantité commandée (p.remises_qte = [{ qte, remise }]) : palier atteint mis en avant.
   function blocPaliers(paliers, qte) {
@@ -1471,10 +1480,11 @@
     const fa = t.closest('[data-famille]'); if (fa) { S.devisCat = fa.dataset.famille; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
     if (t.closest('[data-scanner-devis]')) { ouvrirScanner(); return true; }
     if (t.closest('[data-article-retour]')) { d.article = null; d.saisie = null; rendre(); return true; }
-    // Pavé de remises en cascade : −k % sur le prix déjà remisé ; +k % le remonte (jamais au-dessus du prix de la ligne) ; 0 = sans remise.
+    // Pavé de remises (15/12/2026, rectifié par l'utilisateur : « −20 puis −20 = 40 %, pas 36 % ») : les pourcentages
+    // s'ADDITIONNENT sur le prix de départ de la ligne (−k ajoute k points de remise, +k en retire, jamais sous 0) ; 0 = sans remise.
     const pv = t.closest('[data-art-pave]'); if (pv && d.saisie) { const a = saisieArticle(d); const k = +pv.dataset.artPave; const base = a.x.pu;
-      if (!(base > 0)) return true; const eff = base * (1 - (a.trop || a.invalide ? 0 : a.r) / 100);
-      let nv = k === 0 ? base : k < 0 ? eff * (1 + k / 100) : Math.min(base, eff * (1 + k / 100)); let r = Math.max(0, Math.round((1 - nv / base) * 10000) / 100);
+      if (!(base > 0)) return true; const avant = a.trop || a.invalide ? 0 : a.r;
+      let r = k === 0 ? 0 : Math.max(0, Math.round((avant - k) * 100) / 100);
       if (r > a.max + 1e-9) { r = a.max; toast(`Remise limitée au maximum autorisé pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''} (${pc(a.max)}).`); }
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
