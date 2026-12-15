@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.233"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.234"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1177,7 +1177,7 @@
   let minuteurStock = null;
   function lancerRechercheStock() {
     clearTimeout(minuteurStock);
-    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : 'tout'; S.produits = await chercherProduits(S.rechStock, S.rechStock ? 60 : 400, fam); S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
+    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : S.route === 'stock' ? (S.stkCat || 'tout') : 'tout'; S.produits = await chercherProduits(S.rechStock, S.rechStock ? 60 : 400, fam); S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
   }
   // ---------- page Stock (25/11/2026) : même écran que la maquette tablette — chiffres, magasin 3D / plan, à réapprovisionner,
   // derniers mouvements, puis tout le catalogue. Données : crm_produits (stock, pmp, alerte, emplacements3d) + crm.json
@@ -1291,7 +1291,7 @@
       return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(nom)}${quoi ? ' · ' + esc(quoi) : ''}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('')}</div>`;
   }
   function pageStock() {
-    if (!S.produitsCharges || (S.produitsFam && S.produitsFam !== 'tout')) { if (S.produitsFam !== 'tout') { S.produitsFam = 'tout'; S.produitsCharges = false; } lancerRechercheStock(); }
+    const cat = S.stkCat || 'tout'; if (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat)) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
     chargerStatsStock();
     const l = S.produits; const st = STK.stats || {};
     const carte = (p) => `<button type="button" class="ligne-produit${STK.sel === p.id ? ' choisie' : ''}" data-produit="${esc(p.id)}">${imageProduit(p)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b class="${enAlerte(p) ? 'bas' : ''}">${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`;
@@ -1300,14 +1300,20 @@
         <section class="widget chaud kpi valeur"><small class="etq">Valeur du stock</small><b class="gros">${STK.stats && !st.erreur ? euros(st.valeur) : '…'}</b><small>au prix de revient · ${nb((st.refs || 0).toLocaleString('fr-FR'))} références</small></section>
         <section class="widget kpi"><span class="ic alerte">${ico('alerte', 20)}</span><div><b class="gros">${nb((st.bas || []).length)}</b><small>produits sous le seuil d’alerte</small></div></section>
         <section class="widget kpi"><span class="ic route">${ico('camion', 20)}</span><div><b class="gros">${S.crm ? commandesEnRoute() : '—'}</b><small>commandes fournisseurs en route</small></div></section></div>`;
-    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Produits'} ${S.produitsCharges === true ? l.length : ''}</div>
-      <section class="widget">${S.produitsCharges === true ? (l.length ? l.slice(0, 60).map(carte).join('') : '<p class="vide">Aucun produit trouvé.</p>') : S.produitsCharges === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : '<p class="vide">Chargement du catalogue…</p>'}</section>`;
+    // Liste de tout le stock (15/12/2026, demande : « quand je vais dans Stock j'aimerais avoir toute la liste du stock comme quand
+    // je recherche un article dans devis ou commande ») : mêmes familles et mêmes cartes que le devis, sous les chiffres du stock.
+    // Toucher une carte = fiche du produit (stock, emplacement, Commander) ; « Voir plus » affiche 60 articles de plus.
+    const max = S.stkMax || 60; void carte;
+    const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
+    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${S.produitsCharges === true ? l.length : ''}</div>
+      <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
+      ${S.produitsCharges === true ? (l.length ? `<div class="produits-widgets">${l.slice(0, max).map(carteStk).join('')}</div>${l.length > max ? '<button type="button" class="btn-verre plein" data-stk-plus>Voir plus d’articles</button>' : ''}` : '<p class="vide">Aucun produit trouvé.</p>') : S.produitsCharges === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
     return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Stock</h1></div>
         <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Où est ce produit ? (réf., nom, code-barres)" aria-label="Chercher un produit"></label>
         <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
       ${S.rechStock ? '' : kpis}
-      <div class="stk-grille">${blocMagasin()}${S.rechStock ? '' : `<section class="widget stk-reappro">${blocReappro()}${blocMouvements()}</section>`}</div>
-      ${S.rechStock ? liste : ''}`;
+      ${liste}
+      <div class="stk-grille">${blocMagasin()}${S.rechStock ? '' : `<section class="widget stk-reappro">${blocReappro()}${blocMouvements()}</section>`}</div>`;
   }
   function feuilleProduit(id) {
     const p = S.produitsCache[id]; if (!p) return;
@@ -1356,6 +1362,9 @@
     const vm = t.closest('[data-vue-magasin]'); if (vm) { STK.vue = vm.dataset.vueMagasin; try { localStorage.setItem('fmd-stock-vue', STK.vue); } catch { /* */ } rendre(true); return true; }
     const ry = t.closest('[data-rayon]'); if (ry) { STK.rayon = STK.rayon === ry.dataset.rayon ? null : ry.dataset.rayon; rendre(true); return true; }
     const vr = t.closest('[data-voir-rayon]'); if (vr) { const id = vr.dataset.voirRayon; feuilleListe('Rayon ' + id, S.produits.filter((p) => (p.emplacements3d || []).some((e) => e && e.rayon === id)).map((p) => p.id)); return true; }
+    const sf = t.closest('[data-stk-fiche]'); if (sf) { feuilleProduit(sf.dataset.stkFiche); return true; }
+    const sfa = t.closest('[data-stk-famille]'); if (sfa) { S.stkCat = sfa.dataset.stkFamille; S.stkMax = 60; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
+    if (t.closest('[data-stk-plus]')) { S.stkMax = (S.stkMax || 60) + 60; rendre(true); return true; }
     const fp = t.closest('[data-produit]'); if (fp) { STK.sel = fp.dataset.produit; STK.rayon = null; rendre(true); const m = app.querySelector('.stk-magasin'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
     if (t.closest('[data-tout-reappro]')) { feuilleListe('À réapprovisionner', (STK.stats && STK.stats.bas) || []); return true; }
     if (t.closest('[data-scanner]')) { ouvrirScanner(); return true; }

@@ -688,3 +688,6 @@ a { color: var(--rg-clair); }
 .ligne-devis > img, .ligne-devis > .vignette-vide { flex: none; width: 40px; height: 40px; border-radius: 12px; }
 .qte-gauche { flex: none; min-width: 34px; height: 28px; padding: 0 8px; border-radius: 999px; background: var(--metal); color: var(--noir); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
 .vignette-vide { display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 15%, #fff, #f3ece7 45%, #d9cbc2); color: #6F4A3C; }
+/* Liste de tout le stock (15/12/2026) */
+.widget-produit .stk-qte { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #EAF5EE; color: #2E7D4F; white-space: nowrap; }
+.widget-produit .stk-qte.rupture { background: #F8E6E1; color: #A2452E; }
