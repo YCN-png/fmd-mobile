@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.235"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.236"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1187,11 +1187,20 @@
     try {
       let items; let total;
       if (q || cat === 'vendus') { const tous = await chercherProduits(q, 200, cat); total = tous.length; items = tous.slice(page * PAGE_STK, page * PAGE_STK + PAGE_STK); }
-      else { const fam = FAMILLES_DEVIS.find((x) => x[0] === cat);
-        let r = sb.from('crm_produits').select('id,data', { count: 'exact' }).eq('supprime', false).not('data->>en_vente', 'eq', 'false');
+      else { // 15/12/2026 (0.4.236) : « count exact » + tri par référence + range() sur les 84 000 fiches = « statement timeout » (bug
+        // vu sur la tablette). Pages lues « après le dernier id » (index, comme chargerStatsStock) ; total = nombre de références
+        // des statistiques du stock (famille « Tout »), sinon « page suivante » tant qu'une page est pleine.
+        const fam = FAMILLES_DEVIS.find((x) => x[0] === cat); const cur = (S.stkCurseurs && S.stkCurseurs[cat]) || (S.stkCurseurs = { ...(S.stkCurseurs || {}), [cat]: [null] })[cat];
+        if (page > 0 && cur[page] === undefined) { S.stkPage = 0; S.stkListe = null; return chargerListeStock(); }
+        let r = sb.from('crm_produits').select('id,data').eq('supprime', false);
         if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
-        const { data, error, count } = await r.order('ref', { ascending: true }).range(page * PAGE_STK, page * PAGE_STK + PAGE_STK - 1); if (error) throw new Error(error.message);
-        items = (data || []).map((x) => x.data).filter((p) => p && p.id); items.forEach((p) => { S.produitsCache[p.id] = p; }); total = +count || items.length; }
+        if (cur[page]) r = r.gt('id', cur[page]);
+        const { data, error } = await r.order('id').limit(PAGE_STK); if (error) throw new Error(error.message);
+        const brut = (data || []).map((x) => x.data).filter((p) => p && p.id); if (brut.length) cur[page + 1] = (data[data.length - 1] || {}).id;
+        items = brut.filter((p) => p.en_vente !== false); items.forEach((p) => { S.produitsCache[p.id] = p; });
+        const plein = (data || []).length === PAGE_STK;
+        total = cat === 'tout' && STK.stats && !STK.stats.erreur && STK.stats.refs ? Math.max(STK.stats.refs, page * PAGE_STK + items.length) : page * PAGE_STK + items.length + (plein ? 1 : 0);
+        S.stkSuite = plein; }
       if (j !== jetonListe) return; S.stkListe = { cle, etat: 'ok', items, total };
     } catch (e) { if (j !== jetonListe) return; S.stkListe = { cle, etat: 'erreur', items: [], total: 0 }; toast('Catalogue : ' + e.message); }
     if (S.route === 'stock') rendre(true);
@@ -1326,10 +1335,10 @@
     // Liste de tout le stock (15/12/2026, demande : « quand je vais dans Stock j'aimerais avoir toute la liste du stock comme quand
     // je recherche un article dans devis ou commande ») : mêmes familles et mêmes cartes que le devis, sous les chiffres du stock.
     // Toucher une carte = fiche du produit (stock, emplacement, Commander) ; « Voir plus » affiche 60 articles de plus.
-    void carte; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const nbPages = Math.max(1, Math.ceil(LS.total / PAGE_STK));
-    const pager = LS.total > PAGE_STK ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b> / ${nbPages}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${page + 1 >= nbPages ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
+    void carte; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
+    const pager = tot > PAGE_STK || page > 0 || S.stkSuite ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b>${connu ? ` / ${nbPages}` : ''}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${(connu ? page + 1 >= nbPages : !S.stkSuite) ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
     const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
-    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${LS.etat === 'ok' ? `· ${LS.total.toLocaleString('fr-FR')} article${LS.total > 1 ? 's' : ''}` : ''}</div>
+    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
       <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
       ${LS.etat === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? '<p class="vide">Aucun produit trouvé.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
     return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Stock</h1></div>
