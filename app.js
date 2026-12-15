@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.234"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.235"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1174,6 +1174,28 @@
     const l = (data || []).map((x) => x.data).filter((p) => p && p.id && p.en_vente !== false);
     l.forEach((p) => { S.produitsCache[p.id] = p; }); if (ordre) l.sort((a, b) => ordre.indexOf(a.id) - ordre.indexOf(b.id)); return l;
   }
+  // Liste du stock par pages de 20 (15/12/2026, demande : « fais par page de 20 articles ») : sans recherche, la page est lue
+  // sur le serveur (count exact + range, triée par référence) pour parcourir TOUT le catalogue ; avec une recherche ou
+  // « Les + vendus », les résultats sont découpés par 20 ici.
+  const PAGE_STK = 20;
+  let jetonListe = 0;
+  async function chargerListeStock() {
+    const cat = S.stkCat || 'tout'; const q = String(S.rechStock || '').trim(); const page = S.stkPage || 0; const cle = [cat, q, page].join('|');
+    if (S.stkListe && S.stkListe.cle === cle && S.stkListe.etat !== 'erreur') return;
+    const j = ++jetonListe; S.stkListe = { cle, etat: 'charge', items: (S.stkListe && S.stkListe.items) || [], total: (S.stkListe && S.stkListe.total) || 0 };
+    if (q) { await new Promise((ok) => setTimeout(ok, 300)); if (j !== jetonListe) return; }
+    try {
+      let items; let total;
+      if (q || cat === 'vendus') { const tous = await chercherProduits(q, 200, cat); total = tous.length; items = tous.slice(page * PAGE_STK, page * PAGE_STK + PAGE_STK); }
+      else { const fam = FAMILLES_DEVIS.find((x) => x[0] === cat);
+        let r = sb.from('crm_produits').select('id,data', { count: 'exact' }).eq('supprime', false).not('data->>en_vente', 'eq', 'false');
+        if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
+        const { data, error, count } = await r.order('ref', { ascending: true }).range(page * PAGE_STK, page * PAGE_STK + PAGE_STK - 1); if (error) throw new Error(error.message);
+        items = (data || []).map((x) => x.data).filter((p) => p && p.id); items.forEach((p) => { S.produitsCache[p.id] = p; }); total = +count || items.length; }
+      if (j !== jetonListe) return; S.stkListe = { cle, etat: 'ok', items, total };
+    } catch (e) { if (j !== jetonListe) return; S.stkListe = { cle, etat: 'erreur', items: [], total: 0 }; toast('Catalogue : ' + e.message); }
+    if (S.route === 'stock') rendre(true);
+  }
   let minuteurStock = null;
   function lancerRechercheStock() {
     clearTimeout(minuteurStock);
@@ -1291,7 +1313,8 @@
       return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(nom)}${quoi ? ' · ' + esc(quoi) : ''}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('')}</div>`;
   }
   function pageStock() {
-    const cat = S.stkCat || 'tout'; if (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat)) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
+    const cat = S.stkCat || 'tout'; if (S.rechStock && (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat))) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
+    chargerListeStock();
     chargerStatsStock();
     const l = S.produits; const st = STK.stats || {};
     const carte = (p) => `<button type="button" class="ligne-produit${STK.sel === p.id ? ' choisie' : ''}" data-produit="${esc(p.id)}">${imageProduit(p)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b class="${enAlerte(p) ? 'bas' : ''}">${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`;
@@ -1303,11 +1326,12 @@
     // Liste de tout le stock (15/12/2026, demande : « quand je vais dans Stock j'aimerais avoir toute la liste du stock comme quand
     // je recherche un article dans devis ou commande ») : mêmes familles et mêmes cartes que le devis, sous les chiffres du stock.
     // Toucher une carte = fiche du produit (stock, emplacement, Commander) ; « Voir plus » affiche 60 articles de plus.
-    const max = S.stkMax || 60; void carte;
+    void carte; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const nbPages = Math.max(1, Math.ceil(LS.total / PAGE_STK));
+    const pager = LS.total > PAGE_STK ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b> / ${nbPages}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${page + 1 >= nbPages ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
     const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
-    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${S.produitsCharges === true ? l.length : ''}</div>
+    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${LS.etat === 'ok' ? `· ${LS.total.toLocaleString('fr-FR')} article${LS.total > 1 ? 's' : ''}` : ''}</div>
       <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
-      ${S.produitsCharges === true ? (l.length ? `<div class="produits-widgets">${l.slice(0, max).map(carteStk).join('')}</div>${l.length > max ? '<button type="button" class="btn-verre plein" data-stk-plus>Voir plus d’articles</button>' : ''}` : '<p class="vide">Aucun produit trouvé.</p>') : S.produitsCharges === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
+      ${LS.etat === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? '<p class="vide">Aucun produit trouvé.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
     return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Stock</h1></div>
         <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Où est ce produit ? (réf., nom, code-barres)" aria-label="Chercher un produit"></label>
         <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
@@ -1363,8 +1387,8 @@
     const ry = t.closest('[data-rayon]'); if (ry) { STK.rayon = STK.rayon === ry.dataset.rayon ? null : ry.dataset.rayon; rendre(true); return true; }
     const vr = t.closest('[data-voir-rayon]'); if (vr) { const id = vr.dataset.voirRayon; feuilleListe('Rayon ' + id, S.produits.filter((p) => (p.emplacements3d || []).some((e) => e && e.rayon === id)).map((p) => p.id)); return true; }
     const sf = t.closest('[data-stk-fiche]'); if (sf) { feuilleProduit(sf.dataset.stkFiche); return true; }
-    const sfa = t.closest('[data-stk-famille]'); if (sfa) { S.stkCat = sfa.dataset.stkFamille; S.stkMax = 60; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
-    if (t.closest('[data-stk-plus]')) { S.stkMax = (S.stkMax || 60) + 60; rendre(true); return true; }
+    const sfa = t.closest('[data-stk-famille]'); if (sfa) { S.stkCat = sfa.dataset.stkFamille; S.stkPage = 0; S.produitsCharges = false; S.produits = []; rendre(true); return true; }
+    const sp = t.closest('[data-stk-page]'); if (sp && !sp.disabled) { S.stkPage = Math.max(0, +sp.dataset.stkPage || 0); rendre(true); const g = app.querySelector('.stk-kpis') || app.querySelector('.groupe'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
     const fp = t.closest('[data-produit]'); if (fp) { STK.sel = fp.dataset.produit; STK.rayon = null; rendre(true); const m = app.querySelector('.stk-magasin'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
     if (t.closest('[data-tout-reappro]')) { feuilleListe('À réapprovisionner', (STK.stats && STK.stats.bas) || []); return true; }
     if (t.closest('[data-scanner]')) { ouvrirScanner(); return true; }
@@ -1898,7 +1922,7 @@
     if (r.dataset.recherche === 'accueil') rechercheAccueil(r.value);
     if (r.dataset.recherche === 'collegues') { S.rechCollegues = r.value; rendre(true); }
     if (r.dataset.recherche === 'notes') { S.notesRech = r.value; rendre(true); }
-    if (r.dataset.recherche === 'stock') { S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
+    if (r.dataset.recherche === 'stock') { S.stkPage = 0; S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
   });
   app.addEventListener('change', (e) => {
     const aq = e.target.closest('[data-ag-qui]'); if (aq) { const id = aq.dataset.agQui; AG.qui = aq.checked ? [...new Set([...AG.qui, id])] : AG.qui.filter((x) => x !== id); if (!AG.qui.length) AG.qui = [moi()]; try { localStorage.setItem('fmd-agenda-qui', JSON.stringify(AG.qui)); } catch { /* */ } AG.cle = ''; rendre(true); return; }
