@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.231"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.232"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -918,10 +918,24 @@
   function ouvrirDoc(cle, depuisDoc) {
     const [k, id] = cle.split(':'); if (!docPar(k, id)) { toast('Document introuvable.'); return; }
     if (depuisDoc && S.route === 'doc' && S.doc) S.docPile = [...(S.docPile || []), S.doc];
-    else { S.docPile = []; S.docRetour = S.route === 'doc' ? (S.docRetour || 'commerce') : S.route; }
+    else { S.docPile = []; S.docRetour = S.route === 'doc' ? (S.docRetour || 'commerce') : S.route === 'devis' ? 'commerce' : S.route; }
     S.doc = cle; S.route = 'doc'; S.feuille = null; rendre(); window.scrollTo(0, 0);
   }
   const feuilleDoc = (cle) => ouvrirDoc(cle);
+  // Modifier un devis / une commande déjà validé(e) (15/12/2026, demande : « quand je valide un devis je veux pouvoir quand même
+  // le modifier, sur la même page »). Possible tant que rien n'en découle : devis brouillon ou ouvert, commande brouillon ou validée,
+  // sans commande ni facture liée, pas importé. Le document garde son numéro ; il est rouvert dans le panier (étape Produits).
+  const modifiable = (k, d) => !!d && !d.importe && !(d.liens || []).some((x) => x.type === 'cmd' || x.type === 'fact')
+    && ((k === 'propositions' && ['brouillon', 'ouvert'].includes(d.etat)) || (k === 'commandes' && ['brouillon', 'validee'].includes(d.etat) && !d.facturee));
+  async function modifierDoc(cle) {
+    const [k, id] = cle.split(':'); const d = docPar(k, id); if (!modifiable(k, d)) { toast('Ce document ne peut plus être modifié ici (commande ou facture déjà faite) : voir le PC.'); return; }
+    const manque = [...new Set((d.lignes || []).map((l) => l.produit).filter((x) => x && !S.produitsCache[x]))];
+    try { for (let i = 0; i < manque.length; i += 150) { const { data } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } } catch { /* prix relus plus tard */ }
+    if (S.devisCat !== 'tout') { S.devisCat = 'tout'; S.produitsCharges = false; }
+    S.devis = { type: k === 'commandes' ? 'cmd' : 'prop', etape: 2, tiers: d.tiers, lignes: (d.lignes || []).map((l) => ({ produit: l.produit, desc: l.desc, tva: l.tva || 20, qte: +l.qte || 1, pu: +l.pu || 0, remise: +l.remise || 0, auto: l.auto })),
+      note: d.note_pub || '', article: null, saisie: null, edite: { k, id, ref: d.ref, etat: d.etat } };
+    if (!S.produitsCharges) lancerRechercheStock(); S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0);
+  }
   function pageDoc() {
     const [k, id] = String(S.doc || '').split(':'); const d = docPar(k, id); if (!d) return pageCommerce();
     const t = tiersDe(d.tiers); const e = etatDoc(k, d); const type = nomType(k, d);
@@ -932,7 +946,7 @@
       d.mode ? ['Règlement', esc(d.mode)] : null, k === 'factures' && d.payee && d.paiement ? ['Payée', esc(d.paiement)] : null, d.auteur ? ['Par', esc(d.auteur)] : null].filter(Boolean);
     const lies = docsLies(k, id);
     const ligneDoc = (x) => { const ex = etatDoc(x.k, x.d); return `<button type="button" class="conv" data-doc-lie="${esc(x.k)}:${esc(x.d.id)}"><span class="ico-doc">${ico(x.k === 'factures' ? 'notes' : 'devis', 20)}</span><span class="txt"><b>${esc(nomType(x.k, x.d))} ${esc(x.d.ref || '')}</b><small>${esc(jour(x.d.date))} · ${euros(htD(x.d))} HT</small></span><span class="etat ${ex[1]}">${esc(ex[0])}</span><span class="droite">›</span></button>`; };
-    return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span class="etat ${e[1]}" style="align-self:center">${esc(e[0])}</span></header>
+    return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span style="display:flex;gap:10px;align-items:center">${modifiable(k, d) ? `<button type="button" class="btn-metal" data-modifier-doc>${ico('crayon', 16)} Modifier</button>` : ''}<span class="etat ${e[1]}">${esc(e[0])}</span></span></header>
       <div class="doc-page">
         <div class="doc-col">
           <section class="widget"><div class="tete"><h2>Informations</h2></div><dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
@@ -1399,7 +1413,7 @@
     if (d.article && S.produitsCache[d.article]) return pageArticle(d);
     const t = tiersDe(d.tiers); const cmd = d.type === 'cmd';
     const etapes = `<ol class="etapes" aria-label="Étapes">${['Client', 'Produits', 'Envoyer'].map((n, i) => `<li class="${d.etape === i + 1 ? 'actif' : d.etape > i + 1 ? 'fait' : ''}"><i>${d.etape > i + 1 ? '✓' : i + 1}</i><span>${n}</span></li>`).join('')}</ol>`;
-    const tete = `<header class="entete devis-entete"><div class="gauche"><button type="button" class="retour" data-devis-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>${cmd ? 'Nouvelle commande' : 'Nouveau devis'}</h1></div>${etapes}</header>`;
+    const tete = `<header class="entete devis-entete"><div class="gauche"><button type="button" class="retour" data-devis-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>${d.edite ? `Modifier ${cmd ? 'la commande' : 'le devis'} ${esc(d.edite.ref || '')}` : cmd ? 'Nouvelle commande' : 'Nouveau devis'}</h1></div>${etapes}</header>`;
     const total = { ht: htD(d), ttc: ttcD(d), marge: rond2(htD(d) - d.lignes.reduce((s, l) => s + prixRevient(S.produitsCache[l.produit]) * l.qte, 0)) };
     if (d.etape === 1) {
       const q = normaliser(S.rechClients);
@@ -1408,7 +1422,7 @@
         <section class="widget"><div class="convs">${l.map((x) => `<button type="button" class="conv" data-devis-client="${esc(x.id)}">${avatarTiers(x)}<span class="txt"><b>${esc(x.nom)}</b><small>${esc([x.ville, x.remise ? `remise ${x.remise} %` : 'prix net'].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('') || '<p class="vide">Aucun client.</p>'}</div></section>`;
     }
     const controleur = S.profil && S.profil.controle_par && profil(S.profil.controle_par);
-    const libValider = controleur ? `Valider et envoyer à ${esc(nomDe(controleur).split(' ')[0])}` : cmd ? 'Valider la commande' : 'Valider le devis';
+    const libValider = d.edite && d.edite.etat !== 'brouillon' ? 'Enregistrer les modifications' : controleur ? `Valider et envoyer à ${esc(nomDe(controleur).split(' ')[0])}` : cmd ? 'Valider la commande' : 'Valider le devis';
     const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 46)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
       ${d.lignes.map((l, i) => `<div class="ligne-devis"><button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small>${euros(l.pu)}${l.remise ? ` −${pc(l.remise)}` : ''} · ${esc(l.auto)}${l.remise ? '' : ' · remise ›'}</small></button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
@@ -1430,7 +1444,7 @@
     }
     return `${tete}${recap}
       <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'le devis'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
-      <button type="button" class="btn-metal plein" data-devis-valider>${controleur ? `Valider et envoyer à ${esc(nomDe(controleur))}` : cmd ? 'Valider la commande' : 'Valider le devis'}</button>
+      <button type="button" class="btn-metal plein" data-devis-valider>${d.edite && d.edite.etat !== 'brouillon' ? 'Enregistrer les modifications' : controleur ? `Valider et envoyer à ${esc(nomDe(controleur))}` : cmd ? 'Valider la commande' : 'Valider le devis'}</button>
       <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
   }
   // Confirmation d'ajout / de retrait (15/12/2026, demande : « quand j'ajoute un produit je veux une confirmation d'ajout, et
@@ -1575,7 +1589,7 @@
       if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
     if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
       const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
-    if (t.closest('[data-devis-retour]')) { if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
+    if (t.closest('[data-devis-retour]')) { if (d.edite && d.etape <= 2) { if (window.confirm('Abandonner les modifications ?')) { const c0 = d.edite.k + ':' + d.edite.id; S.devis = null; ouvrirDoc(c0); } return true; } if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
@@ -1590,7 +1604,7 @@
       rendre(true); return true; }
     if (t.closest('[data-devis-valider]') || t.closest('[data-devis-brouillon]')) { const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
       const n = app.querySelector('[data-devis-note]'); if (n) d.note = n.value;
-      try { const r = await enregistrerDevis(d, valider); S.devis = null; S.route = 'client'; S.client = r.tiers; rendre(); toast(valider ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} validé${r.cmd ? 'e' : ''}${r.envoye ? ' et envoyé' + (r.cmd ? 'e' : '') + ' pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
+      try { const r = await enregistrerDevis(d, valider); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id); toast(r.modif ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} modifié${r.cmd ? 'e' : ''} : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} validé${r.cmd ? 'e' : ''}${r.envoye ? ' et envoyé' + (r.cmd ? 'e' : '') + ' pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
       catch (er) { b.disabled = false; toast((d.type === 'cmd' ? 'Commande' : 'Devis') + ' non enregistré' + (d.type === 'cmd' ? 'e' : '') + ' : ' + er.message); } return true; }
     return false;
   }
@@ -1609,12 +1623,15 @@
       const date = aujISO(); const maintenant = new Date().toISOString(); const id = (cmd ? 'cmd' : 'prop') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const prov = (db.compteurs.prov || 0) + 1; let ref;
       const cle = cmd ? 'co' : 'pr'; const pre = cmd ? 'CO' : 'PR';
-      if (valider) { db.compteurs[cle] = (db.compteurs[cle] || 0) + 1; ref = pre + '-' + pad(db.compteurs[cle], 8); } else { db.compteurs.prov = prov; ref = `(PROV-${pre}${prov})`; }
+      const ancien = d.edite ? (cmd ? db.commandes : db.propositions).find((x) => x.id === d.edite.id) : null;
+      if (d.edite && !modifiable(cmd ? 'commandes' : 'propositions', ancien)) throw new Error('le document a changé sur le PC (commande ou facture faite, ou supprimé) : modification impossible');
+      if (ancien && (ancien.etat !== 'brouillon' || !valider)) ref = ancien.ref; // modification : le document garde son numéro
+      else if (valider) { db.compteurs[cle] = (db.compteurs[cle] || 0) + 1; ref = pre + '-' + pad(db.compteurs[cle], 8); } else { db.compteurs.prov = prov; ref = `(PROV-${pre}${prov})`; }
       const t = db.tiers.find((x) => x.id === d.tiers) || {};
       // Encours client (commande validée, comme le PC js/erp-encours.js) : > +5 % du maximum = accord de Farid sur le PC
       if (cmd && valider && +t.encours_max > 0) {
         const nonFact = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((x) => x.type === 'fact');
-        const avant = db.factures.filter((x) => x.tiers === t.id && !x.payee).reduce((s2, x) => s2 + ttcD(x), 0) + db.commandes.filter((x) => x.tiers === t.id && nonFact(x)).reduce((s2, x) => s2 + ttcD(x), 0);
+        const avant = db.factures.filter((x) => x.tiers === t.id && !x.payee).reduce((s2, x) => s2 + ttcD(x), 0) + db.commandes.filter((x) => x.tiers === t.id && nonFact(x) && !(ancien && x.id === ancien.id)).reduce((s2, x) => s2 + ttcD(x), 0);
         const apres = rond2(avant + ttcD(d)); const dep = (apres - t.encours_max) / t.encours_max;
         if (dep > 0.05) throw new Error(`encours du client dépassé (${euros(apres)} pour ${euros(t.encours_max)} autorisés) : enregistrez en brouillon, l’accord de Farid se fait sur le PC`);
         if (dep > 0 && essai === 0 && !window.confirm(`Encours après cette commande : ${euros(apres)} pour ${euros(t.encours_max)} autorisés. Valider quand même ?`)) throw new Error('validation annulée');
@@ -1627,9 +1644,14 @@
           lignes, note_pub: d.note || '', note_priv: '', auteur, liens: [], cree: maintenant, modifie: maintenant }
         : { id, ref, tiers: d.tiers, ref_client: '', ref_fourn: '', date, cond: t.cond || '', mode: t.mode || '', expedition: '', origine: 'Mobile', delai: '', livraison: '',
           note_pub: d.note || '', note_priv: '', etat: valider ? 'ouvert' : 'brouillon', lignes, liens: [], auteur, cree: maintenant, validite: 15, fin: jourISO(fin), modifie: maintenant };
-      (cmd ? db.commandes : db.propositions).push(o);
+      const dejaValide = !!(ancien && ancien.etat !== 'brouillon');
+      if (ancien) { // modification : même document, même numéro (un brouillon validé ici reçoit son numéro)
+        Object.assign(ancien, { tiers: o.tiers, lignes: o.lignes, note_pub: o.note_pub, etat: valider ? (cmd ? 'validee' : 'ouvert') : 'brouillon', ref, modifie: maintenant, modifie_par: auteur });
+        if (!cmd && valider && !dejaValide) Object.assign(ancien, { date, fin: o.fin, validite: 15 });
+      } else (cmd ? db.commandes : db.propositions).push(o);
+      const oid = ancien ? ancien.id : id;
       if (cmd && valider && t.id && t.prospect) { t.prospect = false; t.client = true; t.statut_prospect = 'fait'; } // première commande d'un prospect → client
-      db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.tiers, objet: { type: cmd ? 'cmd' : 'prop', id }, titre: valider ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} validée (téléphone)` : `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} créée (brouillon, téléphone)`, texte: '', type: 'auto' });
+      db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.tiers, objet: { type: cmd ? 'cmd' : 'prop', id: oid }, titre: ancien ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} modifiée${valider ? '' : ' (brouillon)'} (téléphone)` : valider ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} validée (téléphone)` : `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} créée (brouillon, téléphone)`, texte: '', type: 'auto' });
       if (db.evenements.length > 600) db.evenements.length = 600;
       db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       // Personne n'a enregistré entre-temps ? (sinon on recommence sur la nouvelle version)
@@ -1640,13 +1662,13 @@
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       let envoye = false;
-      if (valider && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
+      if (valider && !dejaValide && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
         const lignes = o.lignes.map((l) => { const p = S.produitsCache[l.produit]; return { ref: p ? p.ref : '', desc: l.desc, qte: l.qte, pu: l.pu, remise: l.remise, ht: htL(l) }; });
         const apercu = { type: cmd ? 'cmd' : 'prop', titre: cmd ? 'Commande client' : 'Proposition commerciale', ref, role: 'Client', tiers: t.nom || '', ville: [t.cp, t.ville].filter(Boolean).join(' '), date, lignes: lignes.slice(0, 25), nb: lignes.length, ht: htD(o), ttc: ttcD(o), marge: rond2(htD(o) - o.lignes.reduce((s, l) => s + prixRevient(S.produitsCache[l.produit]) * l.qte, 0)) };
         const libelle = cmd ? `La commande client ${ref}` : `La proposition commerciale ${ref}`;
-        try { await sb.from('messages').insert({ de: moi(), a: S.profil.controle_par, texte: `🔎 À contrôler : ${auteur} vient de valider ${libelle.toLowerCase()} (${t.nom || ''}) — ${lignes.length} ligne${lignes.length > 1 ? 's' : ''}, ${euros(apercu.ht)} HT.`, lien: { module: 'crm', route: `${cmd ? 'cmd' : 'prop'}/fiche/${id}`, libelle, controle: true, apercu } }); envoye = true; } catch { /* devis enregistré quand même */ }
+        try { await sb.from('messages').insert({ de: moi(), a: S.profil.controle_par, texte: `🔎 À contrôler : ${auteur} vient de valider ${libelle.toLowerCase()} (${t.nom || ''}) — ${lignes.length} ligne${lignes.length > 1 ? 's' : ''}, ${euros(apercu.ht)} HT.`, lien: { module: 'crm', route: `${cmd ? 'cmd' : 'prop'}/fiche/${oid}`, libelle, controle: true, apercu } }); envoye = true; } catch { /* devis enregistré quand même */ }
       }
-      return { ref, tiers: o.tiers, envoye, cmd };
+      return { ref, id: oid, tiers: o.tiers, envoye, cmd, modif: dejaValide };
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
@@ -1797,6 +1819,7 @@
     if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; rendre(); ouvrirScanner(); return; }
     const vd = t.closest('[data-voir-doc]'); if (vd) { ouvrirDoc(vd.dataset.voirDoc); return; }
     const dl = t.closest('[data-doc-lie]'); if (dl) { ouvrirDoc(dl.dataset.docLie, true); return; }
+    if (t.closest('[data-modifier-doc]')) { if (S.doc) modifierDoc(S.doc); return; }
     if (t.closest('[data-doc-retour]')) { if ((S.docPile || []).length) { S.doc = S.docPile.pop(); rendre(); window.scrollTo(0, 0); } else aller(S.docRetour || 'commerce'); return; }
     if (t.closest('[data-tous-docs]')) { feuilleDocsClient(); return; }
     const od = t.closest('[data-ouvrir-doc]'); if (od) { const doc = docDeLien({ route: od.dataset.ouvrirDoc }); if (doc) { ouvrirDoc((od.dataset.ouvrirDoc.startsWith('cmd') ? 'commandes:' : 'propositions:') + doc.id); } return; }
