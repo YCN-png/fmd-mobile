@@ -676,3 +676,11 @@ a { color: var(--rg-clair); }
 .modale-panier-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .modale-panier-boutons button { min-height: 56px; font-size: 17px; }
 .modale-panier-boutons button { display: flex; align-items: center; justify-content: center; text-align: center; }
+/* Page d'un document (15/12/2026) : infos + documents liés à gauche, articles à droite (une colonne sur téléphone) */
+.doc-page { display: grid; gap: 14px; }
+@media (min-width: 900px) { .doc-page { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; } }
+.doc-col { display: grid; gap: 14px; }
+.doc-infos { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 4px 0 0; font-size: 14px; }
+.doc-infos dt { color: var(--texte-3); } .doc-infos dd { margin: 0; color: var(--texte); font-weight: 600; }
+.doc-note { margin: 12px 0 0; font-size: 13px; color: var(--texte-2); white-space: pre-line; }
+.ico-doc { width: 40px; height: 40px; flex: none; border-radius: 14px; display: grid; place-items: center; background: rgba(247,218,197,0.1); color: var(--champagne); }
