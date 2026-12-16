@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.238"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.240"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -952,25 +952,80 @@
       note: d.note_pub || '', article: null, saisie: null, edite: { k, id, ref: d.ref, etat: d.etat } };
     if (!S.produitsCharges) lancerRechercheStock(); S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0);
   }
+  // 16/12/2026 : page refaite comme la fiche du PC (demande de Yacine : « sur la partie mobile des commandes et propositions
+  // commerciales je veux à peu près la même mise en page que sur PC, on garde le style mobile, mais les mêmes infos avec la
+  // réf. etc. ») : informations (remises, dates, conditions, origine, encours, auteur), montants + marges, lignes avec la
+  // référence, prix de base, type de prix, stock, P. achat, P.U., qté, réduc., total, marge, puis documents liés et les
+  // 10 derniers événements. Bouton « Supprimer » (devis et commandes) : corbeille « Récemment supprimés » du PC (30 jours).
+  const supprimable = (k, d) => !!d && !d.importe && (k === 'propositions' || k === 'commandes');
+  async function supprimerDoc(cle) {
+    const [k, id] = cle.split(':'); const auteur = nomDe(S.profil);
+    return modifierCRM((db) => {
+      const d = (db[k] || []).find((x) => x.id === id); if (!d) throw new Error('document introuvable (déjà supprimé sur un PC ?)');
+      if (!supprimable(k, d)) throw new Error('ce document ne se supprime pas depuis le téléphone');
+      // Comme D.jeter du PC (app/js/erp-corbeille.js) : retiré de la liste et des liens des autres documents, rangé dans la corbeille
+      db[k] = db[k].filter((x) => x.id !== id); const liens = []; const maint = new Date().toISOString();
+      ['propositions', 'commandes', 'factures', 'achats'].forEach((k2) => (db[k2] || []).forEach((x) => { if (!Array.isArray(x.liens) || !x.liens.some((l) => l.id === id)) return;
+        x.liens.filter((l) => l.id === id).forEach((l) => liens.push({ cle: k2, id: x.id, lien: l })); x.liens = x.liens.filter((l) => l.id !== id); x.modifie = maint; }));
+      db.corbeille = (db.corbeille || []).filter((x) => Date.now() - new Date(x.le) < 30 * 864e5);
+      db.corbeille.push({ id: 'cb-' + id, cle: k, doc: d, liens, le: maint, par: auteur });
+      db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maint, par: auteur, tiers: d.tiers, objet: { type: TYPE_CLE[k], id }, titre: `${k === 'commandes' ? 'Commande client' : 'Proposition commerciale'} ${d.ref || ''} supprimée (téléphone, dans « Récemment supprimés »)`, texte: '', type: 'auto' });
+      return d.ref || '';
+    });
+  }
+  const TYPE_PRIX_TXT = { net: ['Prix net', 'vert'], promo: ['Prix promo', 'bleu'], reduction: ['Réduction', ''], hors: ['Hors limite', 'rouge'] };
   function pageDoc() {
     const [k, id] = String(S.doc || '').split(':'); const d = docPar(k, id); if (!d) return pageCommerce();
-    const t = tiersDe(d.tiers); const e = etatDoc(k, d); const type = nomType(k, d);
+    const db = S.crm || {}; const t = tiersDe(d.tiers); const e = etatDoc(k, d); const type = nomType(k, d);
     const jour = (x) => (x ? new Date(String(x).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR') : '');
-    const infos = [['Client', t ? `<button type="button" class="lien-tout" data-fiche-client="${esc(t.id)}">${esc(t.nom)}</button>` : '—'], ['Date', esc(jour(d.date))],
-      k === 'propositions' && d.validite ? ['Validité', `${esc(d.validite)} jours`] : null, k === 'factures' && d.echeance ? ['Échéance', esc(jour(d.echeance))] : null,
-      d.livraison ? ['Livraison', esc(jour(d.livraison))] : null, d.ref_client ? ['Réf. client', esc(d.ref_client)] : null, d.cond ? ['Conditions', esc(d.cond)] : null,
-      d.mode ? ['Règlement', esc(d.mode)] : null, k === 'factures' && d.payee && d.paiement ? ['Payée', esc(d.paiement)] : null, d.auteur ? ['Par', esc(d.auteur)] : null].filter(Boolean);
+    const lib = k === 'propositions' ? 'proposition' : k === 'commandes' ? 'commande' : 'facture';
+    // Encours du client (comme le PC js/erp-encours.js) : factures non payées + commandes validées non facturées, TTC
+    const nonFact = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((x) => x.type === 'fact');
+    const encours = t ? rond2((db.factures || []).filter((f) => f.tiers === t.id && !f.payee).reduce((s, f) => s + ttcD(f), 0) + (db.commandes || []).filter((c) => c.tiers === t.id && nonFact(c)).reduce((s, c) => s + ttcD(c), 0)) : 0;
+    const plafond = t ? +t.encours_max || 0 : 0;
+    const infos = [['Client', t ? `<button type="button" class="lien-tout" data-fiche-client="${esc(t.id)}">${esc(t.nom)}</button>` : '—'],
+      ['Réf. client', esc(d.ref_client || '—')],
+      t && k !== 'factures' ? ['Remises', +t.remise ? `${esc(String(t.remise))} % sur le prix de base` : 'Ce client n’a pas de remise relative par défaut'] : null,
+      [`Date de ${lib}`, esc(jour(d.date))],
+      k === 'propositions' ? ['Date de fin de validité', esc(jour(d.fin)) || (d.validite ? `${esc(d.validite)} jours` : '—')] : null,
+      k === 'factures' && d.echeance ? ['Échéance', esc(jour(d.echeance))] : null,
+      d.livraison ? ['Livraison', esc(jour(d.livraison))] : null,
+      ['Conditions de règlement', esc(d.cond || '—')], ['Mode de règlement', esc(d.mode || '—')],
+      k !== 'factures' ? ['Origine', esc(d.origine || '—')] : null,
+      k === 'factures' && d.payee && d.paiement ? ['Payée le', esc(jour(d.paiement))] : null,
+      t && k !== 'factures' ? ['Encours du client', `${euros(encours)} <span class="pastille neutre petite">${plafond ? `plafond ${euros(plafond)}` : 'Sans plafond'}</span>`] : null,
+      ['Auteur', esc(d.auteur || '—')]].filter(Boolean);
+    const lignes = d.lignes || [];
+    const paL = (l) => (l.pa != null && l.pa !== '' ? +l.pa : prixRevient(S.produitsCache[l.produit]));
+    const ht = htD(d); const cout = rond2(lignes.reduce((s, l) => s + (l.produit || l.pa != null ? paL(l) * (+l.qte || 0) : 0), 0)); const marge = rond2(ht - cout);
+    const coef = (a, b) => (b > 0 ? (a / b).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) : '—');
+    const montants = `<dl class="doc-infos doc-montants"><dt>Montant HT</dt><dd>${euros(ht)}</dd><dt>Montant TVA</dt><dd>${euros(rond2(ttcD(d) - ht))}</dd><dt>Montant TTC</dt><dd class="ttc">${euros(ttcD(d))}</dd></dl>
+      ${margeCachee || k === 'factures' && d.avoir ? '' : `<div class="doc-marges"><span><small>Prix de vente</small><b>${euros(ht)}</b></span><span><small>Prix de revient</small><b>${euros(cout)}</b></span><span><small>Marge</small><b class="${marge < 0 ? 'moins' : ''}">${euros(marge)}${ht ? ` <i>(${Math.round((marge / ht) * 100)} %)</i>` : ''}</b></span><span><small>Coef.</small><b>${coef(ht, cout)}</b></span></div>`}`;
+    const ligneArt = (l) => { const p = S.produitsCache[l.produit]; const pa = paL(l); const htl = htL(l); const ml = rond2(htl - pa * (+l.qte || 0));
+      const tp = l.type_prix ? { type: l.type_prix, remise: +l.remise_eff || 0 } : typePrix(l); const tpt = tp && TYPE_PRIX_TXT[tp.type];
+      const base = l.prix_net != null ? +l.prix_net : p ? prixNet(p) : 0;
+      const pills = [base ? `<span class="pastille neutre petite">Prix de base ${euros(base)}</span>` : '', tpt ? `<span class="etat ${tpt[1]}">${tpt[0]}${tp.type === 'reduction' || tp.type === 'hors' ? ` −${pc(tp.remise)}` : ''}</span>` : '', l.auto && !p ? `<span class="pastille neutre petite">${esc(l.auto)}</span>` : ''].join('');
+      const cases = [['TVA', pc(l.tva ?? 20)], margeCachee ? null : ['P. achat', l.produit || l.pa != null ? euros(pa) : '—'], ['P.U. HT', euros(l.pu)], ['Qté', (+l.qte || 0).toLocaleString('fr-FR')], ['Réduc.', +l.remise ? pc(l.remise) : '—'], ['Total HT', `<b>${euros(htl)}</b>`],
+        margeCachee || !(l.produit || l.pa != null) ? null : ['Marge', `<span class="${ml < 0 ? 'moins' : ''}">${euros(ml)}</span>${pa > 0 ? `<i>coef. ${coef(htl, pa * (+l.qte || 0))}</i>` : ''}`]].filter(Boolean);
+      return `<div class="ligne-doc"><div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${p && p.ref ? `<span class="ref-doc">${esc(p.ref)}</span> ` : ''}${esc(l.desc || (p || {}).libelle || '')}</b>${pills ? `<span class="pills-doc">${pills}</span>` : ''}${p && k !== 'factures' ? `<small>Stock physique ${(+p.stock || 0).toLocaleString('fr-FR')}${p.emplacement ? ' · ' + esc(p.emplacement) : ''}</small>` : ''}</span></div>
+        <dl class="cases-doc">${cases.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></div>`; };
     const lies = docsLies(k, id);
     const ligneDoc = (x) => { const ex = etatDoc(x.k, x.d); return `<button type="button" class="conv" data-doc-lie="${esc(x.k)}:${esc(x.d.id)}"><span class="ico-doc">${ico(x.k === 'factures' ? 'notes' : 'devis', 20)}</span><span class="txt"><b>${esc(nomType(x.k, x.d))} ${esc(x.d.ref || '')}</b><small>${esc(jour(x.d.date))} · ${euros(htD(x.d))} HT</small></span><span class="etat ${ex[1]}">${esc(ex[0])}</span><span class="droite">›</span></button>`; };
-    return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span style="display:flex;gap:10px;align-items:center">${modifiable(k, d) ? `<button type="button" class="btn-metal" data-modifier-doc>${ico('crayon', 16)} Modifier</button>` : ''}<span class="etat ${e[1]}">${esc(e[0])}</span></span></header>
+    const evts = (db.evenements || []).filter((x) => x.objet && x.objet.id === id).slice(0, 10);
+    const btnSuppr = supprimable(k, d) ? `<button type="button" class="btn-verre danger" data-supprimer-doc>Supprimer</button>` : '';
+    return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${modifiable(k, d) ? `<button type="button" class="btn-metal" data-modifier-doc>${ico('crayon', 16)} Modifier</button>` : ''}${btnSuppr}<span class="etat ${e[1]}">${esc(e[0])}</span></span></header>
       <div class="doc-page">
         <div class="doc-col">
           <section class="widget"><div class="tete"><h2>Informations</h2></div><dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
+          <section class="widget"><div class="tete"><h2>Montants</h2></div>${montants}</section>
           <section class="widget"><div class="tete"><h2>Documents liés</h2><small>${lies.length}</small></div>${lies.length ? `<div class="convs">${lies.map(ligneDoc).join('')}</div>` : '<p class="vide">Aucun document lié (pas encore de commande ni de facture).</p>'}</section>
         </div>
-        <section class="widget doc-lignes"><div class="tete"><h2>Articles</h2><small>${(d.lignes || []).length}</small></div><div class="liste-feuille">${(d.lignes || []).map((l) => `<div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${esc(l.desc || (S.produitsCache[l.produit] || {}).libelle || '')}</b><small>${l.qte} × ${euros(l.pu)}${+l.remise ? ` −${pc(l.remise)}` : ''}</small></span><b>${euros(htL(l))}</b></div>`).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
-          <div class="totaux"><span>Total HT <b>${euros(htD(d))}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - htD(d)))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
-          <p class="vide" style="padding:8px 0 0">Le PDF se fabrique sur le PC.</p></section>
+        <div class="doc-col">
+          <section class="widget doc-lignes"><div class="tete"><h2>Lignes</h2><small>${lignes.length}</small></div><div class="liste-feuille">${lignes.map(ligneArt).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
+            <div class="totaux"><span>Total HT <b>${euros(ht)}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - ht))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
+            <p class="vide" style="padding:8px 0 0">Le PDF se fabrique sur le PC.</p></section>
+          <section class="widget"><div class="tete"><h2>Les 10 derniers événements</h2></div>${evts.length ? `<div class="evts-doc">${evts.map((x) => `<div><small>${x.d ? new Date(x.d).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}${x.par ? ' · ' + esc(String(x.par)) : ''}</small><span>${esc(x.titre || '')}</span></div>`).join('')}</div>` : '<p class="vide">Aucun événement.</p>'}</section>
+        </div>
       </div>`;
   }
   // ---------- produits du client + prix clients (25/11/2026, demande : « sur la fiche client, toutes les commandes et devis
@@ -1878,6 +1933,9 @@
     const vd = t.closest('[data-voir-doc]'); if (vd) { ouvrirDoc(vd.dataset.voirDoc); return; }
     const dl = t.closest('[data-doc-lie]'); if (dl) { ouvrirDoc(dl.dataset.docLie, true); return; }
     if (t.closest('[data-modifier-doc]')) { if (S.doc) modifierDoc(S.doc); return; }
+    if (t.closest('[data-supprimer-doc]')) { const cle = S.doc; const [k, id] = String(cle || '').split(':'); const d = docPar(k, id); if (!d) return;
+      if (!window.confirm(`Supprimer ${d.ref || 'ce document'} ? Il ira dans « Récemment supprimés » (sur le PC, CRM › Outils) : il pourra être restauré pendant 30 jours.`)) return;
+      try { const ref = await supprimerDoc(cle); if (S.devis && S.devis.edite && S.devis.edite.id === id) S.devis = null; S.docPile = []; aller(S.docRetour && S.docRetour !== 'doc' ? S.docRetour : 'commerce'); toast(`${ref || 'Document'} supprimé (restaurable 30 jours sur le PC).`); } catch (er) { toast('Non supprimé : ' + er.message); } return; }
     if (t.closest('[data-doc-retour]')) { if ((S.docPile || []).length) { S.doc = S.docPile.pop(); rendre(); window.scrollTo(0, 0); } else aller(S.docRetour || 'commerce'); return; }
     if (t.closest('[data-tous-docs]')) { feuilleDocsClient(); return; }
     const od = t.closest('[data-ouvrir-doc]'); if (od) { const doc = docDeLien({ route: od.dataset.ouvrirDoc }); if (doc) { ouvrirDoc((od.dataset.ouvrirDoc.startsWith('cmd') ? 'commandes:' : 'propositions:') + doc.id); } return; }

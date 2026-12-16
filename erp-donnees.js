@@ -328,13 +328,18 @@
     return `<span class="pastille st-${x[2]}"><i class="erp-point"></i>${x[1]}</span>`; };
   D.mouvement = (db, produitId, qte, motif, o = {}) => {
     const p = D.produit(db, produitId); if (!p) return;
+    const avant = +p.stock || 0;
     p.stock = D.arrondi((p.stock || 0) + qte); D.toucher(p);
     const nature = o.nature || D.natureMouvement({ motif });
+    const mvId = D.id('mv');
+    // Ruptures (15 déc. 2026, CRM › Statistiques › Ruptures fréquentes, js/erp-statistiques.js) : chaque passage du stock
+    // de « plus de 0 » à « 0 ou moins » est noté sur la fiche (p.ruptures, 50 dernières), car db.mouvements ne garde que 500 lignes.
+    if (avant > 0 && p.stock <= 0) { if (!Array.isArray(p.ruptures)) p.ruptures = []; p.ruptures.push({ d: o.d || D.maintenant(), mv: mvId, nature }); if (p.ruptures.length > 50) p.ruptures.splice(0, p.ruptures.length - 50); }
     // Compteurs cumulés par nature, sur la fiche produit (30 nov. 2026, module Inventaire, js/erp-inventaire.js) : la liste
     // db.mouvements est limitée à 500 lignes, ces totaux ne le sont pas → achats / ventes exacts entre deux inventaires.
     if (!p.flux || typeof p.flux !== 'object') p.flux = {};
     p.flux[nature] = D.arrondi((+p.flux[nature] || 0) + qte);
-    db.mouvements.unshift({ id: D.id('mv'), d: o.d || D.maintenant(), produit: produitId, entrepot: 'Magasin', qte, motif, nature, par: o.par || D.MOI, ...(o.doc ? { doc: o.doc } : {}) });
+    db.mouvements.unshift({ id: mvId, d: o.d || D.maintenant(), produit: produitId, entrepot: 'Magasin', qte, motif, nature, par: o.par || D.MOI, ...(o.doc ? { doc: o.doc } : {}) });
     if (db.mouvements.length > 500) db.mouvements.length = 500;
   };
 
