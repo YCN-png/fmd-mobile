@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.240"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.241"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1139,7 +1139,8 @@
   const PH = {}; // id → { etat: 'cherche' | 'choix' | 'fin' | 'erreur' | 'enreg', l: [propositions], i, err }
   let photoSansCle = false; // clé « brave » absente (Paramètres › Clés API) : on ne cherche plus pendant cette session
   const aPhoto = (p) => !!(p && p.image && /^(data:image|https:)/.test(p.image));
-  const photoAProposer = (p) => !!p && !aPhoto(p) && !p.photo_verifiee && !photoSansCle && !!(p.ref || p.libelle);
+  const propPC = (p) => !!(p && p.photo_proposee && p.photo_proposee.url); // photo trouvée d'avance (outils/catalogue/photos.py), aussi à valider sur PC
+  const photoAProposer = (p) => !!p && !aPhoto(p) && !p.photo_verifiee && (propPC(p) || (!photoSansCle && !!(p.ref || p.libelle)));
   const domaine = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
   function blocPhoto(p) { return p && (photoAProposer(p) || PH[p.id]) ? `<div class="photo-prop" data-photo-prop="${esc(p.id)}">${contenuPhoto(p)}</div>` : ''; }
   function contenuPhoto(p) {
@@ -1161,6 +1162,7 @@
   }
   async function lancerPhoto(id) {
     const p = S.produitsCache[id]; if (!photoAProposer(p) || (PH[id] && PH[id].etat !== 'erreur')) return;
+    if (propPC(p)) { const x = p.photo_proposee; PH[id] = { etat: 'choix', l: [{ image: x.url, vignette: x.url, page: x.page || '', titre: x.source || '' }], i: 0 }; majPhoto(id); return; }
     try { const c = JSON.parse(localStorage.getItem('fmd-photo-' + id) || 'null'); if (c && Array.isArray(c.l) && Date.now() - c.t < 30 * 864e5) { PH[id] = { etat: c.l.length ? 'choix' : 'fin', l: c.l, i: 0 }; majPhoto(id); return; } } catch { /* pas de mémoire */ }
     PH[id] = { etat: 'cherche', l: [], i: 0 }; majPhoto(id);
     try {
@@ -1185,7 +1187,7 @@
       if (error) throw error; if (!data || !data.data) throw new Error('article introuvable');
       const frais = data.data; let neuf = frais;
       if (!aPhoto(frais) && !frais.photo_verifiee) { // un collègue a pu répondre entre-temps : on ne réécrit pas
-        neuf = { ...frais, ...(choix ? { image: url } : {}), photo_verifiee: { etat: choix ? 'oui' : 'non', le: new Date().toISOString(), par: nomDe(S.profil), source: choix ? (choix.page || choix.image) : '' }, modifie: new Date().toISOString() };
+        neuf = { ...frais, ...(choix ? { image: url } : {}), photo_proposee: undefined, photo_verifiee: { etat: choix ? 'oui' : 'non', le: new Date().toISOString(), par: nomDe(S.profil), source: choix ? (choix.page || choix.image) : '' }, modifie: new Date().toISOString() };
         const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', id);
         if (e2) throw e2;
         try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
