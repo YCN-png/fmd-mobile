@@ -756,3 +756,31 @@ body.clavier .dock, body.clavier .flottant { display: none !important; }
 .inv-hote-mobile .inv-cb { order: 4; margin-top: 14px; }
 .inv-hote-mobile .inv-chiffres { order: 5; margin-top: 14px; }
 @media (max-width: 700px) { .inv-hote-mobile .inv-scan-champ { flex: 1 1 100%; } .inv-hote-mobile .inv-scan input { font-size: 16px; } }
+/* Toutes les tailles d'écran (16/12/2026) : petits téléphones (320–380 px) sans rien de coupé. */
+@media (max-width: 400px) {
+  .dock { left: 6px; right: 6px; transform: none; gap: 0; padding: 5px; justify-content: space-between; }
+  .dock button { flex: 1 1 0; width: auto; min-width: 0; height: 50px; font-size: 7.5px; border-radius: 14px; }
+  .dock button span:not(.badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dock .badge { right: 2px; }
+  .ventes { gap: 12px; }
+  .ventes svg { width: 112px; height: 112px; }
+  .ventes .gros { font-size: 24px; }
+  .ag-entete .droite { flex-wrap: wrap; }
+  .ag-entete .btn-metal { flex: 1 1 auto; }
+}
+@media (max-width: 340px) {
+  .ventes { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 400px) {
+  .convs .conv { flex-wrap: wrap; row-gap: 4px; }
+  .convs .conv > .etat { margin-left: 56px; }
+  .convs .conv .txt { flex: 1 1 calc(100% - 60px); }
+  .actions-tiers { flex-wrap: wrap; }
+  .actions-tiers > .btn-verre { flex: 1 1 140px; }
+}
+@media (max-width: 600px) {
+  .entete-doc { flex-wrap: wrap; align-items: flex-start; }
+  .entete-doc > div:first-child { flex: 1 1 100%; min-width: 0; }
+  .entete-doc h1 { font-size: 26px; overflow-wrap: anywhere; }
+  .entete-doc > span { width: 100%; justify-content: flex-start !important; }
+}
