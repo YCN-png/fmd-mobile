@@ -695,3 +695,22 @@ a { color: var(--rg-clair); }
 .stk-pages { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 4px 0 18px; color: var(--champagne); font-size: 14px; }
 .stk-pages button:disabled { opacity: .35; }
 .produits-widgets.charge { opacity: .55; transition: opacity .2s; }
+/* Page d'un devis / d'une commande comme le PC (16/12/2026) : montants + marges, lignes avec réf., cases, événements */
+.pastille.petite { padding: 2px 8px; font-size: 11px; }
+.etat.rouge { background: #F8E6E1; color: #A2452E; }
+.doc-montants dd { text-align: right; } .doc-montants dd.ttc { font: 700 22px var(--titre); color: var(--rg-clair); }
+.doc-marges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ligne); }
+@media (min-width: 600px) { .doc-marges { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.doc-marges span { display: flex; flex-direction: column; gap: 2px; } .doc-marges small { font-size: 11px; color: var(--texte-3); text-transform: uppercase; letter-spacing: .04em; }
+.doc-marges b { font-size: 15px; color: var(--texte); } .doc-marges i { font-style: normal; font-weight: 500; color: var(--texte-3); font-size: 12px; }
+.doc-page .moins { color: #F3A88F; }
+.ligne-doc { padding: 6px 0 12px; border-bottom: 1px solid rgba(247,218,197,0.08); }
+.ligne-doc .ligne-devis { border-bottom: 0; padding-bottom: 4px; align-items: flex-start; }
+.ref-doc { color: var(--rg); font-weight: 700; }
+.pills-doc { display: flex; flex-wrap: wrap; gap: 6px; margin: 3px 0 1px; }
+.cases-doc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 10px; margin: 4px 0 0; padding: 8px 10px; border-radius: 14px; background: rgba(255,255,255,0.04); }
+@media (min-width: 600px) { .cases-doc { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+.cases-doc div { min-width: 0; } .cases-doc dt { font-size: 10px; color: var(--texte-3); text-transform: uppercase; letter-spacing: .04em; }
+.cases-doc dd { margin: 1px 0 0; font-size: 13px; color: var(--texte); display: flex; flex-direction: column; } .cases-doc dd i { font-style: normal; font-size: 11px; color: var(--texte-3); }
+.evts-doc { display: flex; flex-direction: column; } .evts-doc div { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid rgba(247,218,197,0.08); font-size: 13px; }
+.evts-doc small { color: var(--texte-3); font-size: 11px; }
