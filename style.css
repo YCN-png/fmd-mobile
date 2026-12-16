@@ -714,3 +714,24 @@ a { color: var(--rg-clair); }
 .cases-doc dd { margin: 1px 0 0; font-size: 13px; color: var(--texte); display: flex; flex-direction: column; } .cases-doc dd i { font-style: normal; font-size: 11px; color: var(--texte-3); }
 .evts-doc { display: flex; flex-direction: column; } .evts-doc div { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid rgba(247,218,197,0.08); font-size: 13px; }
 .evts-doc small { color: var(--texte-3); font-size: 11px; }
+/* 16/12/2026 : photo produit en grand, bloc client avec logo, condition client, envoi du PDF par e-mail */
+[data-zoom] { cursor: zoom-in; }
+.photo-grand { position: fixed; inset: 0; z-index: 400; background: rgba(8,8,8,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: max(18px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom)); cursor: zoom-out; animation: apparait .15s ease-out; }
+.photo-grand img { max-width: 100%; max-height: calc(100% - 60px); object-fit: contain; background: #fff; border-radius: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.photo-grand p { margin: 0; color: var(--champagne, #F7DAC5); font-size: 14px; font-weight: 600; text-align: center; }
+.photo-grand-x { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(247,218,197,.35); background: rgba(8,8,8,.6); color: #F7DAC5; font-size: 26px; line-height: 1; }
+@keyframes apparait { from { opacity: 0; } to { opacity: 1; } }
+.client-doc { display: flex; align-items: center; gap: 14px; padding: 10px 12px; margin: 0 0 10px; border-radius: 18px; background: rgba(247,218,197,.06); border: 1px solid rgba(247,218,197,.14); }
+.client-doc .txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .client-doc .txt b { font-size: 16px; } .client-doc .txt small { color: var(--texte-3, #a89a90); font-size: 12px; }
+.logo-tiers { flex: none; box-shadow: 0 0 0 1px rgba(247,218,197,.25); }
+.coche-cond { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; background: rgba(247,218,197,.07); font-size: 14px; font-weight: 600; cursor: pointer; }
+.coche-cond input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: #C9987D; }
+.coche-cond span { display: flex; flex-direction: column; gap: 2px; } .coche-cond small { font-weight: 400; font-size: 12px; color: var(--texte-3, #a89a90); }
+.btn-metal.danger { background: linear-gradient(135deg, #F3A88F, #B4472E); color: #fff; }
+.envoi-etape p { margin: 0; font-size: 14px; line-height: 1.45; }
+.env-pj { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 14px; background: rgba(247,218,197,.07); font-size: 13px; }
+.env-pj span { display: inline-flex; align-items: center; gap: 6px; }
+.env-boite { margin: 4px 0; font-size: 13px; } .env-boite .lien { padding: 0; }
+.env-boite-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; border: 1px dashed rgba(247,218,197,.3); } .env-boite-form p { margin: 0; font-size: 13px; line-height: 1.4; }
+.env-info { margin: 0; padding: 10px 12px; border-radius: 14px; background: rgba(76,160,110,.16); color: #9FE0B6; font-size: 13px; font-weight: 600; } .env-info.erreur { background: rgba(180,71,46,.18); color: #F3A88F; } .env-info[hidden] { display: none; }
+.env-autres { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .env-autres small { flex-basis: 100%; color: var(--texte-3, #a89a90); font-size: 12px; } .env-autres .btn-verre { flex: 1 1 140px; }
