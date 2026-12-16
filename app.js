@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.241"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.244"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -851,7 +851,15 @@
   const htL = (l) => rond2((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100));
   const htD = (d) => rond2((d.lignes || []).reduce((s, l) => s + htL(l), 0));
   const ttcD = (d) => rond2(htD(d) + (d.lignes || []).reduce((s, l) => s + htL(l) * ((l.tva ?? 20) / 100), 0));
-  const avatarTiers = (t, taille = 48) => (t && t.logo && /^(data:image|https:)/.test(t.logo) ? `<span class="rond" style="width:${taille}px;height:${taille}px;background:#fff;overflow:hidden"><img src="${esc(t.logo)}" alt="" style="width:100%;height:100%;object-fit:contain"></span>` : `<span class="rond" style="width:${taille}px;height:${taille}px;background:linear-gradient(135deg,#9CC3E8,#4A78D0)">${esc(String((t && t.nom) || '?').charAt(0).toUpperCase())}</span>`);
+  // Logo du client (16/12/2026, demande : « dans l'information du client de devis ou commande je veux pouvoir voir le logo
+  // du client ») : logo de la fiche (lien https, lien http passé en https, ou image enregistrée), sinon l'initiale.
+  // Image qui ne charge pas → l'initiale reprend sa place (onerror).
+  const logoUrl = (t) => { const l = String((t && t.logo) || '').trim(); return /^(data:image|https:)/.test(l) ? l : /^http:\/\//i.test(l) ? 'https://' + l.slice(7) : /^\/\//.test(l) ? 'https:' + l : ''; };
+  const initialeTiers = (t, taille) => `<span class="rond" style="width:${taille}px;height:${taille}px;background:linear-gradient(135deg,#9CC3E8,#4A78D0)">${esc(String((t && t.nom) || '?').charAt(0).toUpperCase())}</span>`;
+  const avatarTiers = (t, taille = 48) => { const u = logoUrl(t); if (!u) return initialeTiers(t, taille);
+    return `<span class="rond logo-tiers" data-ini="${esc(initialeTiers(t, taille))}" style="width:${taille}px;height:${taille}px;background:#fff;overflow:hidden"><img src="${esc(u)}" alt="Logo ${esc((t && t.nom) || '')}" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:contain" onerror="this.parentNode.outerHTML=this.parentNode.dataset.ini"></span>`; };
+  // Bloc « client » d'un devis / d'une commande : grand logo, nom, adresse, code client.
+  const blocClientDoc = (t, extra = '') => (t ? `<div class="client-doc">${avatarTiers(t, 64)}<div class="txt"><b>${esc(t.nom)}</b><small>${esc([t.adresse, [t.cp, t.ville].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</small>${t.code_client ? `<small>Code client ${esc(t.code_client)}</small>` : ''}${extra}</div></div>` : '');
   const normaliser = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const ETATS_DOC = { brouillon: ['Brouillon', ''], ouvert: ['Ouvert', 'bleu'], signee: ['Signée', 'vert'], non_signee: ['Non signée', ''], facturee: ['Facturée', 'vert'], validee: ['Validée', ''], en_cours: ['En cours', 'bleu'], livree: ['Livrée', 'vert'], annulee: ['Annulée', ''], payee: ['Payée', 'vert'], impayee: ['À payer', ''] };
 
@@ -1016,14 +1024,14 @@
     return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${modifiable(k, d) ? `<button type="button" class="btn-metal" data-modifier-doc>${ico('crayon', 16)} Modifier</button>` : ''}${btnSuppr}<span class="etat ${e[1]}">${esc(e[0])}</span></span></header>
       <div class="doc-page">
         <div class="doc-col">
-          <section class="widget"><div class="tete"><h2>Informations</h2></div><dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
+          <section class="widget"><div class="tete"><h2>Informations</h2></div>${blocClientDoc(t)}<dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
           <section class="widget"><div class="tete"><h2>Montants</h2></div>${montants}</section>
           <section class="widget"><div class="tete"><h2>Documents liés</h2><small>${lies.length}</small></div>${lies.length ? `<div class="convs">${lies.map(ligneDoc).join('')}</div>` : '<p class="vide">Aucun document lié (pas encore de commande ni de facture).</p>'}</section>
         </div>
         <div class="doc-col">
           <section class="widget doc-lignes"><div class="tete"><h2>Lignes</h2><small>${lignes.length}</small></div><div class="liste-feuille">${lignes.map(ligneArt).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
             <div class="totaux"><span>Total HT <b>${euros(ht)}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - ht))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
-            <p class="vide" style="padding:8px 0 0">Le PDF se fabrique sur le PC.</p></section>
+            ${k !== 'factures' && d.etat !== 'brouillon' ? `<button type="button" class="btn-metal plein" data-envoyer-doc style="margin-top:10px">${ico('envoyer', 18, 2.2)} Envoyer le PDF par e-mail</button>${d.envoye ? `<p class="vide" style="padding:6px 0 0">Déjà envoyé le ${new Date(d.envoye).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.</p>` : ''}` : k !== 'factures' ? '<p class="vide" style="padding:8px 0 0">Brouillon : validez-le pour l’envoyer au client.</p>' : '<p class="vide" style="padding:8px 0 0">Le PDF des factures se fabrique sur le PC.</p>'}</section>
           <section class="widget"><div class="tete"><h2>Les 10 derniers événements</h2></div>${evts.length ? `<div class="evts-doc">${evts.map((x) => `<div><small>${x.d ? new Date(x.d).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}${x.par ? ' · ' + esc(String(x.par)) : ''}</small><span>${esc(x.titre || '')}</span></div>`).join('')}</div>` : '<p class="vide">Aucun événement.</p>'}</section>
         </div>
       </div>`;
@@ -1129,7 +1137,17 @@
   // ---------- stock (produits : table crm_produits) ----------
   const prixNet = (p) => +((p && p.prix) || [])[0] || 0;
   const emplacements = (p) => (p.emplacements3d || []).filter((e) => e && e.rayon).map((e) => `${e.rayon} · niv. ${e.niveau || 1} · case ${e.case || 1}${e.qte ? ` (${e.qte})` : ''}`);
-  const imageProduit = (p, t = 64) => (p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" style="width:${t}px;height:${t}px;object-fit:contain;border-radius:14px;background:#fff">` : `<span style="width:${t}px;height:${t}px;flex:none;border-radius:14px;background:radial-gradient(120% 90% at 50% 15%,#fff,#f3ece7 45%,#d9cbc2);display:grid;place-items:center;color:#6F4A3C">${ico('stock', Math.round(t / 2.6))}</span>`);
+  const imageProduit = (p, t = 64) => (p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand" style="width:${t}px;height:${t}px;object-fit:contain;border-radius:14px;background:#fff">` : `<span style="width:${t}px;height:${t}px;flex:none;border-radius:14px;background:radial-gradient(120% 90% at 50% 15%,#fff,#f3ece7 45%,#d9cbc2);display:grid;place-items:center;color:#6F4A3C">${ico('stock', Math.round(t / 2.6))}</span>`);
+  // Photo produit en grand (16/12/2026, demande : « je veux pouvoir visualiser la photo produit en grand quand je clique sur
+  // la photo ») : toucher une photo (cartes du devis, panier, page article, page d'un document, stock) = plein écran sur fond
+  // noir ; toucher n'importe où, la croix ou Échap = fermer.
+  function photoEnGrand(src, titre) {
+    if (!src) return; const f = document.createElement('div'); f.className = 'photo-grand'; f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true'); f.setAttribute('aria-label', 'Photo en grand');
+    f.innerHTML = `<button type="button" class="photo-grand-x" aria-label="Fermer">×</button><img src="${esc(src)}" alt="${esc(titre || 'Photo du produit')}">${titre ? `<p>${esc(titre)}</p>` : ''}`;
+    const fin = () => { document.removeEventListener('keydown', ech, true); f.remove(); };
+    const ech = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(); } };
+    f.addEventListener('click', fin); document.addEventListener('keydown', ech, true); document.body.appendChild(f);
+  }
   // ---------- Photo proposée pour les articles sans photo (14/12/2026) ----------
   // Demande : « pour tous les autres articles trouve une photo et lorsque je vais sur l'article pour la 1re fois demande-moi
   // si la photo correspond bien à l'article pour la sauvegarder ou non ». À l'ouverture d'un article sans photo (fiche du
@@ -1405,7 +1423,7 @@
     // Toucher une carte = fiche du produit (stock, emplacement, Commander) ; « Voir plus » affiche 60 articles de plus.
     void carte; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
     const pager = tot > PAGE_STK || page > 0 || S.stkSuite ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b>${connu ? ` / ${nbPages}` : ''}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${(connu ? page + 1 >= nbPages : !S.stkSuite) ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
-    const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
+    const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
     const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
       <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
       ${LS.etat === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? '<p class="vide">Aucun produit trouvé.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
@@ -1536,12 +1554,10 @@
       return `${tete}<label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="clients" value="${esc(S.rechClients)}" placeholder="Choisir le client…" aria-label="Choisir le client"></label>${boutonsNouveauTiers(true)}
         <section class="widget"><div class="convs">${l.map((x) => `<button type="button" class="conv" data-devis-client="${esc(x.id)}">${avatarTiers(x)}<span class="txt"><b>${esc(x.nom)}</b><small>${esc([x.ville, x.remise ? `remise ${x.remise} %` : 'prix net'].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('') || '<p class="vide">Aucun client.</p>'}</div></section>`;
     }
-    const controleur = S.profil && S.profil.controle_par && profil(S.profil.controle_par);
-    const libValider = d.edite && d.edite.etat !== 'brouillon' ? 'Enregistrer les modifications' : controleur ? `Valider et envoyer à ${esc(nomDe(controleur).split(' ')[0])}` : cmd ? 'Valider la commande' : 'Valider le devis';
-    const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 46)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
+    const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 56)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
       ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small>${euros(l.pu)}${l.remise ? ` −${pc(l.remise)}` : ''} · ${esc(l.auto)}${l.remise ? '' : ' · remise ›'}</small></button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
-      ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-valider ${d.lignes.length ? '' : 'disabled'}>${libValider} ${ico('envoyer', 18, 2.2)}</button><button type="button" class="lien plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Ajouter une note ou enregistrer en brouillon ›</button>` : ''}</section>`;
+      ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Suivant : envoyer au client ${ico('envoyer', 18, 2.2)}</button>` : ''}</section>`;
     if (d.etape === 2) {
       if (!S.produitsCharges) lancerRechercheStock();
       const dans = new Map(d.lignes.map((l) => [l.produit, l.qte]));
@@ -1551,15 +1567,19 @@
       const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : 40);
       // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
       // sinon prix de vente de base en noir.
-      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const aff = cond ? rond2(px.pu * (1 - (+px.remise || 0) / 100)) : px.pu; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
+      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const aff = cond ? rond2(px.pu * (1 - (+px.remise || 0) / 100)) : px.pu; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
         <div class="produits-widgets">${prods || `<p class="vide">${S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : 'Aucun produit dans cette famille.'}</p>`}</div></div>
         <div class="colonne-panier">${recap}</div></div>`;
     }
+    const modif = d.edite && d.edite.etat !== 'brouillon';
     return `${tete}${recap}
       <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'le devis'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
-      <button type="button" class="btn-metal plein" data-devis-valider>${d.edite && d.edite.etat !== 'brouillon' ? 'Enregistrer les modifications' : controleur ? `Valider et envoyer à ${esc(nomDe(controleur))}` : cmd ? 'Valider la commande' : 'Valider le devis'}</button>
+      <section class="widget envoi-etape"><div class="tete"><h2>Envoyer au client</h2></div>${blocClientDoc(t)}
+        <p>${cmd ? 'La confirmation de commande' : 'Le devis'} part en PDF par e-mail à <b>${esc(emailsClient(d.tiers)[0] || 'l’adresse que vous indiquerez')}</b>${patron() && patron().email !== (S.user && S.user.email) ? `, avec <b>${esc(nomDe(patron()))}</b> en copie` : ''}. Vous relisez le message et le PDF avant l’envoi.</p></section>
+      <button type="button" class="btn-metal plein" data-devis-valider data-et-envoyer>${modif ? 'Enregistrer et envoyer au client' : cmd ? 'Valider la commande et l’envoyer' : 'Valider le devis et l’envoyer'} ${ico('envoyer', 18, 2.2)}</button>
+      <button type="button" class="btn-verre plein" data-devis-valider>${modif ? 'Enregistrer sans envoyer' : 'Valider sans envoyer'}</button>
       <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
   }
   // Confirmation d'ajout / de retrait (15/12/2026, demande : « quand j'ajoute un produit je veux une confirmation d'ajout, et
@@ -1579,7 +1599,7 @@
       const f = document.createElement('div'); f.className = 'modale-panier';
       f.innerHTML = `<div class="modale-panier-boite ${retrait ? 'retrait' : 'ajout'}" role="dialog" aria-modal="true" aria-label="${esc(titre)}">
         <h3>${esc(titre)}</h3><div class="modale-panier-art">${p ? imageProduit(p, 64) : ''}<div><b>${esc(p ? p.libelle || p.ref : '')}</b><small>${esc(detail || '')}</small></div></div>
-        <div class="modale-panier-boutons"><button type="button" class="btn-verre" data-non>Refuser</button><button type="button" class="btn-metal" data-oui>Valider</button></div></div>`;
+        <div class="modale-panier-boutons"><button type="button" class="btn-verre" data-non>${retrait ? 'Non' : 'Refuser'}</button><button type="button" class="btn-metal${retrait ? ' danger' : ''}" data-oui>${retrait ? 'Oui, supprimer' : 'Valider'}</button></div></div>`;
       const fin = (v) => { document.removeEventListener('keydown', esc2, true); f.remove(); ok(v); };
       const esc2 = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(false); } };
       f.addEventListener('click', (e) => { if (e.target.closest('[data-oui]')) fin(true); else if (e.target.closest('[data-non]') || e.target === f) fin(false); });
@@ -1604,8 +1624,7 @@
     const ex = l.filter((p) => String(p.code_barres || '').replace(/\s/g, '') === cb || String(p.ref || '').trim().toLowerCase() === qn);
     if (ex.length !== 1 || S.devis !== d) return false;
     const p = ex[0]; S.produitsCache[p.id] = p; S.rechStock = ''; const c0 = app.querySelector('[data-recherche="stock"]'); if (c0) c0.value = '';
-    const deja = d.lignes.find((x) => x.produit === p.id);
-    if (!(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', p, detailPrix(d, p, deja ? deja.qte + 1 : 1)))) { lancerRechercheStock(); rendre(true); toast('Ajout refusé.'); return true; }
+    // 16/12/2026 (demande : « on va enlever le message de validation quand j'ajoute un produit ») : ajout direct.
     const n = ajouterAuDevis(d, p);
     S.rechStock = ''; lancerRechercheStock(); rendre(true);
     const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
@@ -1646,6 +1665,7 @@
         <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${a.r > 0 && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
         <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`}</p>
         <div class="totaux"><span>Prix unitaire HT <b data-art-pu>${euros(a.pu)}</b></span><span>Total HT <b data-art-ht>${euros(a.ht)}</b></span><span class="ttc">TTC <b data-art-ttc>${euros(a.ttc)}</b></span></div>
+        ${d.tiers ? `<label class="coche-cond"><input type="checkbox" data-art-cond ${x.cond ? 'checked' : ''}><span>Enregistrer ce prix en condition client<small>${esc((tiersDe(d.tiers) || {}).nom || 'Ce client')} retrouvera ce prix sur ce produit (devis, commandes, PC et mobile)${x.auto === 'prix client' ? ' · remplace le prix client actuel' : ''}.</small></span></label>` : ''}
         <button type="button" class="btn-metal plein" data-art-ok ${a.trop || a.invalide ? 'disabled' : ''}>${l ? 'Mettre à jour la ligne' : cmd ? 'Ajouter à la commande' : 'Ajouter au devis'}</button>
         ${l ? '<button type="button" class="btn-verre plein danger" data-art-retirer>Retirer cet article</button>' : ''}
         <div class="remises-qte" data-art-paliers>${blocPaliers(paliers, x.qte)}</div></section>
@@ -1699,34 +1719,43 @@
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
-      if (!a.l && !(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', a.p, `${a.p.ref || ''} · ${euros(a.pu)} HT · quantité ${a.x.qte}`))) return true;
+      if (a.l && a.x.qte < a.l.qte && !(await demanderPanier('Êtes-vous sûr de supprimer cette quantité ?', a.p, `Quantité ${a.l.qte} → ${a.x.qte}`, true))) return true;
+      if (d.saisie.cond) { const t0 = tiersDe(d.tiers); const rc = (t0 && +t0.remise) || 0; const min = plancherPrix(a.p, 1);
+        if (a.pu < min - 0.005) { toast(`Prix client non enregistré : ${euros(a.pu)} est sous le minimum accepté à l’unité (${euros(min)}).`); return true; }
+        // Prix client = prix avant la remise du client (le devis applique ensuite sa remise, comme le PC D.prixPour) : le client retrouve ce prix.
+        const puCond = rc > 0 && rc < 100 ? rond2(a.pu / (1 - rc / 100)) : a.pu;
+        try { await enregistrerPrixClient(d.tiers, a.p.id, puCond); toast(`Condition client enregistrée : ${a.p.ref || a.p.libelle} à ${euros(a.pu)} HT pour ${(t0 && t0.nom) || 'ce client'}.`); }
+        catch (er) { toast('Prix client non enregistré : ' + er.message); return true; } }
       const val = { produit: a.p.id, desc: a.p.libelle || [a.p.modele, a.p.couleur, a.p.taille].filter(Boolean).join(' ') || a.p.ref, tva: 20, qte: a.x.qte, pu: a.x.pu, remise: Math.round(a.r * 100) / 100, auto: a.x.auto };
       if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
-    if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
+    if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Êtes-vous sûr de supprimer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
       const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
     if (t.closest('[data-devis-retour]')) { if (d.edite && d.etape <= 2) { if (window.confirm('Abandonner les modifications ?')) { const c0 = d.edite.k + ':' + d.edite.id; S.devis = null; ouvrirDoc(c0); } return true; } if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
-    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true; const deja = d.lignes.find((x) => x.produit === p.id);
-      if (!(await demanderPanier('Voulez-vous valider l’ajout de ce produit au panier ?', p, detailPrix(d, p, deja ? deja.qte + 1 : 1)))) return true;
+    if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true;
       const n = ajouterAuDevis(d, p); rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
-      if (l.qte + +q.dataset.pas <= 0 && !(await demanderPanier('Voulez-vous retirer ce produit du panier ?', S.produitsCache[l.produit] || { libelle: l.desc }, '', true))) return true;
+      // 16/12/2026 : seule question gardée = « Êtes-vous sûr de supprimer… » (une référence ou une quantité)
+      if (+q.dataset.pas < 0 && !(await demanderPanier(l.qte + +q.dataset.pas <= 0 ? 'Êtes-vous sûr de supprimer ce produit du panier ?' : 'Êtes-vous sûr de supprimer cette quantité ?', S.produitsCache[l.produit] || { libelle: l.desc }, l.qte + +q.dataset.pas <= 0 ? '' : `Quantité ${l.qte} → ${l.qte + +q.dataset.pas}`, true))) return true;
       l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
       else confirmer(`${+q.dataset.pas > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, +q.dataset.pas < 0);
       if (l.qte > 0) { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }
     if (t.closest('[data-devis-valider]') || t.closest('[data-devis-brouillon]')) { const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
       const n = app.querySelector('[data-devis-note]'); if (n) d.note = n.value;
-      try { const r = await enregistrerDevis(d, valider); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id); toast(r.modif ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} modifié${r.cmd ? 'e' : ''} : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} validé${r.cmd ? 'e' : ''}${r.envoye ? ' et envoyé' + (r.cmd ? 'e' : '') + ' pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
+      const etEnvoyer = valider && !!t.closest('[data-et-envoyer]');
+      try { const r = await enregistrerDevis(d, valider, etEnvoyer); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id);
+        if (etEnvoyer) { feuilleEnvoi((r.cmd ? 'commandes:' : 'propositions:') + r.id); return true; }
+        toast(r.modif ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} modifié${r.cmd ? 'e' : ''} : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} validé${r.cmd ? 'e' : ''}${r.envoye ? ' et envoyé' + (r.cmd ? 'e' : '') + ' pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
       catch (er) { b.disabled = false; toast((d.type === 'cmd' ? 'Commande' : 'Devis') + ' non enregistré' + (d.type === 'cmd' ? 'e' : '') + ' : ' + er.message); } return true; }
     return false;
   }
   // Enregistrement dans le CRM en ligne (donnees-fmd/crm/crm.json), comme un PC : lecture de la dernière version du serveur,
   // ajout du devis, nouvelle révision (_rev / _parent) → les PC la fusionnent. Si un PC enregistre entre la lecture et l'envoi,
   // le téléphone relit et recommence (jamais d'écrasement). Puis signal « crm » aux PC ouverts et carte « À contrôler ».
-  async function enregistrerDevis(d, valider) {
+  async function enregistrerDevis(d, valider, sansControle) {
     const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0'); const cmd = d.type === 'cmd';
     // Contrôle avant validation (comme le PC) : remise au-delà de l'autorisé (ex. prix négocié trop bas) → accord de Farid sur le PC
     if (valider) { const hors = d.lignes.filter((l) => { const x = typePrix(l); return x && x.type === 'hors'; });
@@ -1777,7 +1806,8 @@
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       let envoye = false;
-      if (valider && !dejaValide && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
+      // 16/12/2026 : envoyé directement au client avec Farid en copie → plus de carte « À contrôler » (restriction levée).
+      if (valider && !dejaValide && !sansControle && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
         const lignes = o.lignes.map((l) => { const p = S.produitsCache[l.produit]; return { ref: p ? p.ref : '', desc: l.desc, qte: l.qte, pu: l.pu, remise: l.remise, ht: htL(l) }; });
         const apercu = { type: cmd ? 'cmd' : 'prop', titre: cmd ? 'Commande client' : 'Proposition commerciale', ref, role: 'Client', tiers: t.nom || '', ville: [t.cp, t.ville].filter(Boolean).join(' '), date, lignes: lignes.slice(0, 25), nb: lignes.length, ht: htD(o), ttc: ttcD(o), marge: rond2(htD(o) - o.lignes.reduce((s, l) => s + prixRevient(S.produitsCache[l.produit]) * l.qte, 0)) };
         const libelle = cmd ? `La commande client ${ref}` : `La proposition commerciale ${ref}`;
@@ -1788,9 +1818,200 @@
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
 
+  // ================= Envoi d'un devis / d'une commande par e-mail, PDF joint (16/12/2026) =================
+  // Demande de Yacine : « il y a une 3e étape "envoyer", elle n'est pas fonctionnelle car on avait décidé que c'est le patron
+  // qui contrôle le devis ou la commande ; on enlève cette restriction : le commercial envoie le devis ou la commande en PDF
+  // au client comme sur PC, et en copie par défaut tu mets Farid le patron ».
+  // • PDF : MÊME mise en page que le PC (app/js/erp-documents.js, D.htmlDoc, copié tel quel par construire.js), dessiné sur
+  //   le téléphone (html2canvas) puis mis en pages A4 (jsPDF) : en-tête rose gold sur chaque page, pied de page FMD.
+  // • Message : même texte que le PC (D.mailDoc, signature du compte). À = e-mail du contact / du client ; Copie = Farid.
+  // • Envoi direct : boîte IONOS du commercial (comme « Envoyer depuis FMD » sur le PC), par la fonction serveur
+  //   supabase/functions/envoyer-document. Mot de passe tapé une fois par le commercial, gardé SEULEMENT sur ce téléphone.
+  // • Sans boîte IONOS : « Partager le PDF » (Mail, Gmail… du téléphone) ou « Ouvrir ma messagerie » (À, Copie, Objet et
+  //   message déjà remplis + lien de téléchargement du PDF valable 30 jours).
+  const PATRON_EMAIL = 'farid.medegueb@fmdistrib.fr';
+  const patron = () => (S.profils || []).find((p) => /farid/i.test(nomDe(p)) && p.email) || (S.profil && S.profil.controle_par && profil(S.profil.controle_par)) || { nom: 'Farid Medegueb', email: PATRON_EMAIL };
+  const emailsClient = (tiersId) => { const db = S.crm || {}; const t = tiersDe(tiersId) || {}; const ks = (db.contacts || []).filter((k) => k.tiers === tiersId); const k = ks.find((x) => x.defaut) || ks[0];
+    return [...new Set([k && k.email, t.email, ...ks.map((x) => x.email)].filter(Boolean).map((x) => String(x).trim()))]; };
+  const CLE_BOITE = () => 'fmd-mobile-boite-' + moi();
+  const boite = () => { try { const b = JSON.parse(localStorage.getItem(CLE_BOITE()) || 'null'); return b && b.adresse && b.motdepasse ? b : null; } catch { return null; } };
+  const scripts = {};
+  const chargerScript = (src) => scripts[src] || (scripts[src] = new Promise((ok, ko) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = () => { delete scripts[src]; ko(new Error('fichier ' + src + ' introuvable (connexion ?)')); }; document.head.appendChild(el); }));
+  async function outilsPdf() {
+    const D = (window.FMDERP = window.FMDERP || {}); if (!D.ui) D.ui = { esc };
+    // Compte connecté (comme window.FMDCompte du PC) : nom, fonction, téléphone et signature de l'utilisateur dans le message.
+    if (!window.FMDCompte) window.FMDCompte = { get id() { return moi(); }, get nom() { return nomDe(S.profil); }, get email() { return (S.user && S.user.email) || ''; }, profil: () => S.profil, preference: (k) => (S.profil && S.profil.preferences ? S.profil.preferences[k] : undefined), ecrirePreference: async () => false };
+    await chargerScript('erp-documents.js'); await Promise.all([chargerScript('html2canvas.min.js'), chargerScript('jspdf.umd.min.js')]);
+    if (!D.htmlDoc || !window.html2canvas || !window.jspdf) throw new Error('outils PDF indisponibles');
+    return D;
+  }
+  const enDataUrl = async (url) => { const r = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' }); if (!r.ok) throw new Error('image'); const b = await r.blob(); return new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); };
+  // Base du PC reconstituée pour D.htmlDoc / D.mailDoc : CRM du téléphone + fiches des produits du document.
+  async function baseDoc(d) {
+    const ids = [...new Set((d.lignes || []).map((l) => l.produit).filter(Boolean))]; const manque = ids.filter((x) => !S.produitsCache[x]);
+    if (manque.length) { try { await sourceInventaire.produits(manque); } catch { /* lignes sans fiche : désignation seule */ } }
+    const db0 = S.crm || {}; const t0 = tiersDe(d.tiers); let tiers = db0.tiers || [];
+    if (t0) { let lg = logoUrl(t0); if (lg && !/^data:/.test(lg)) { try { lg = await enDataUrl(lg); } catch { lg = ''; } } // logo d'un autre site sans autorisation : PDF sans logo
+      tiers = tiers.map((x) => (x.id === t0.id ? { ...x, logo: lg } : x)); }
+    const produits = ids.map((x) => S.produitsCache[x]).filter(Boolean).map((p) => ({ ...p, prix: Array.isArray(p.prix) && p.prix.length ? p.prix : [prixNet(p)] }));
+    return { ...db0, tiers, contacts: db0.contacts || [], produits, prixClients: db0.prixClients || [], parebrise: db0.parebrise || {} };
+  }
+  const nomPdf = (d) => `${String(d.ref || 'document').replace(/[()]/g, '')} - ${((tiersDe(d.tiers) || {}).nom || '').replace(/[\\/:*?"<>|]/g, '-')}.pdf`;
+  async function fabriquerPdf(k, d) {
+    const D = await outilsPdf(); const db = await baseDoc(d); const type = k === 'commandes' ? 'cmd' : 'prop';
+    const html = D.htmlDoc(db, type, d, await D.ressourcesDocs());
+    const fr = document.createElement('iframe'); fr.setAttribute('aria-hidden', 'true'); fr.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;height:1123px;border:0;background:#fff';
+    document.body.appendChild(fr);
+    try {
+      const doc = fr.contentDocument; doc.open(); doc.write(html); doc.close();
+      await new Promise((r) => setTimeout(r, 60)); try { await doc.fonts.ready; } catch { /* police du système */ }
+      await Promise.all([...doc.images].map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))));
+      const h2c = (el, o = {}) => window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true, ...o });
+      const PX = 210 / 794; const PAGE = 297 / PX; // 1 px CSS = 0,2645 mm ; page A4 = 1123 px
+      // En-tête (filet rose gold) et pied de page : dessinés à part puis remis sur CHAQUE page (comme l'impression du PC).
+      const pied = doc.querySelector('.pied'); const filet = doc.querySelector('.filet');
+      const piedC = pied ? await h2c(pied) : null; const piedH = pied ? pied.getBoundingClientRect().height : 0;
+      if (pied) pied.style.display = 'none'; if (filet) filet.style.display = 'none';
+      const H = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight); fr.style.height = H + 'px'; await new Promise((r) => setTimeout(r, 60));
+      const coupes = [...doc.querySelectorAll('tr, .bas, .perso, .note, .accord, .legal, .sous, .haut, h1')].map((el) => el.getBoundingClientRect().bottom).sort((a, b) => a - b);
+      // Fin réelle du contenu (la page du PC a une hauteur minimum d'une feuille A4 : pas de page blanche en plus)
+      const finContenu = Math.min(H, Math.ceil(Math.max(0, ...[...doc.querySelectorAll('.page > *')].filter((el) => getComputedStyle(el).position !== 'fixed').map((el) => el.getBoundingClientRect().bottom))) + 16);
+      const zonePied = piedH + 8 / PX + 4 / PX; const haut2 = 12 / PX;
+      const pages = []; let y = 0;
+      while (y < finContenu - 2) { const dispo = (pages.length ? PAGE - haut2 : PAGE) - zonePied; const lim = y + dispo;
+        if (lim >= finContenu) { pages.push([y, finContenu]); break; }
+        const c = coupes.filter((b) => b > y + 60 && b <= lim).pop(); const fin = c || lim; pages.push([y, fin]); y = fin; }
+      const C = await h2c(doc.documentElement, { width: 794, height: H, windowWidth: 794, windowHeight: H });
+      const ech = C.width / 794; const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
+      pages.forEach(([a, b], i) => { if (i) pdf.addPage();
+        const s = document.createElement('canvas'); s.width = C.width; s.height = Math.max(1, Math.round((b - a) * ech)); const g = s.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, s.width, s.height);
+        g.drawImage(C, 0, Math.round(a * ech), C.width, s.height, 0, 0, s.width, s.height);
+        pdf.addImage(s.toDataURL('image/jpeg', 0.9), 'JPEG', 0, i ? 12 : 0, 210, (b - a) * PX);
+        // filet rose gold en haut de chaque page
+        [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].reduce((prev, cur) => { if (prev) { const [c0, x0] = prev; const [, x1] = cur; pdf.setFillColor(c0); pdf.rect(x0 * 210, 0, (x1 - x0) * 210 + 0.2, 2, 'F'); } return cur; }, null);
+        if (piedC) pdf.addImage(piedC.toDataURL('image/jpeg', 0.92), 'JPEG', 14, 297 - 8 - piedH * PX, 182, piedH * PX);
+        if (pages.length > 1) { pdf.setFontSize(7); pdf.setTextColor('#75655b'); pdf.text(`Page ${i + 1} / ${pages.length}`, 196, 293, { align: 'right' }); } });
+      const blob = pdf.output('blob'); const b64 = String(pdf.output('datauristring')).replace(/^data:[^,]*,/, '');
+      return { blob, b64, nom: nomPdf(d), url: URL.createObjectURL(blob), pages: pages.length, mail: D.mailDoc(db, type, d) };
+    } finally { fr.remove(); }
+  }
+  // ---------- feuille « Envoyer par e-mail » ----------
+  function htmlEnvoi() {
+    const E = S.envoi; const [k, id] = E.cle.split(':'); const d = docPar(k, id); const t = d && tiersDe(d.tiers); const b = boite();
+    const typeTxt = k === 'commandes' ? 'la commande' : 'le devis'; const sugg = emailsClient(d && d.tiers);
+    const pj = E.pdfEtat === 'ok' ? `<span>${ico('devis', 16)} <b>${esc(E.pdf.nom)}</b> · ${E.pdf.pages} page${E.pdf.pages > 1 ? 's' : ''} · ${Math.max(1, Math.round(E.pdf.blob.size / 1024))} Ko</span><a class="lien" href="${esc(E.pdf.url)}" target="_blank" rel="noopener" download="${esc(E.pdf.nom)}">Voir le PDF</a>`
+      : E.pdfEtat === 'err' ? `<span class="erreur-remise" style="margin:0">PDF impossible : ${esc(E.pdfErr || '')}</span><button type="button" class="lien" data-env-refaire>Réessayer</button>` : '<span>Préparation du PDF…</span>';
+    const boiteHtml = b ? `<p class="env-boite">✉ Envoyé depuis <b>${esc(b.adresse)}</b> (IONOS) · <button type="button" class="lien" data-env-boite-changer>changer</button></p>
+        <button type="button" class="btn-metal plein" data-env-envoyer ${E.pdfEtat === 'ok' && !E.enCours ? '' : 'disabled'}>${ico('envoyer', 18, 2.2)} ${E.enCours ? 'Envoi en cours…' : 'Envoyer'}</button>`
+      : `<div class="env-boite-form"><p><b>Envoyer directement depuis FMD</b> : connectez une fois votre boîte e-mail IONOS sur ce téléphone (comme sur le PC). Le mot de passe reste sur ce téléphone.</p>
+        <label class="champ">Adresse e-mail IONOS<input type="email" data-env="badr" value="${esc(E.badr || '')}" placeholder="prenom.nom@fmdistrib.fr" autocomplete="username"></label>
+        <label class="champ">Mot de passe de la boîte mail<input type="password" data-env="bmdp" value="${esc(E.bmdp || '')}" autocomplete="current-password"></label>
+        <button type="button" class="btn-metal plein" data-env-boite-ok ${E.pdfEtat === 'ok' && !E.enCours ? '' : 'disabled'}>${E.enCours ? 'Connexion à IONOS…' : 'Connecter ma boîte et envoyer'}</button></div>`;
+    return `<h3>Envoyer ${esc(typeTxt)} ${esc((d && d.ref) || '')} par e-mail</h3>${blocClientDoc(t)}
+      <div class="env-pj">${pj}</div>
+      <div class="form-tiers">
+        <label class="champ">À<input type="email" multiple data-env="a" value="${esc(E.a)}" list="env-mails" placeholder="adresse@client.fr" autocomplete="off"><datalist id="env-mails">${sugg.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+        <label class="champ">Copie (Cc)<input type="email" multiple data-env="cc" value="${esc(E.cc)}" placeholder="vide = pas de copie" autocomplete="off"></label>
+        <label class="champ">Objet<input data-env="sujet" value="${esc(E.sujet)}"></label>
+        <label class="champ">Message<textarea data-env="corps" rows="9">${esc(E.corps)}</textarea></label>
+        <label class="coche-cond"><input type="checkbox" data-env-copie-moi ${E.copieMoi ? 'checked' : ''}><span>M’envoyer une copie</span></label>
+      </div>
+      ${boiteHtml}
+      <p class="env-info ${E.infoErr ? 'erreur' : ''}" data-env-info ${E.info ? '' : 'hidden'}>${esc(E.info || '')}</p>
+      <div class="env-autres"><small>Ou avec l’appli e-mail du téléphone :</small><button type="button" class="btn-verre" data-env-partager ${E.pdfEtat === 'ok' ? '' : 'disabled'}>Partager le PDF</button><button type="button" class="btn-verre" data-env-mailto ${E.pdfEtat === 'ok' ? '' : 'disabled'}>Ouvrir ma messagerie</button>${E.externe ? '<button type="button" class="btn-verre" data-env-fait>✓ J’ai envoyé l’e-mail</button>' : ''}</div>
+      <button class="btn-verre" type="button" data-fermer>Fermer</button>`;
+  }
+  function majEnvoi() { if (!S.envoi) return; const h = htmlEnvoi(); S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${h}</div></div>`;
+    const p = app.querySelector('.panneau[data-envoi]'); if (p) { const sc = p.scrollTop; p.innerHTML = h; p.scrollTop = sc; } else rendre(true); }
+  function infoEnvoi(t, err) { if (!S.envoi) return; S.envoi.info = t; S.envoi.infoErr = !!err; majEnvoi(); }
+  async function feuilleEnvoi(cle) {
+    const [k, id] = cle.split(':'); const d = docPar(k, id); if (!d) { toast('Document introuvable.'); return; }
+    const p = patron(); const moiEmail = (S.user && S.user.email) || ''; const pm = (S.profil && S.profil.preferences && S.profil.preferences.mail_ionos) || {};
+    S.envoi = { cle, a: emailsClient(d.tiers)[0] || '', cc: p.email && p.email !== moiEmail ? p.email : '', sujet: '', corps: '', copieMoi: true, pdf: null, pdfEtat: 'prep',
+      badr: pm.adresse || (/@fmdistrib\.fr$/i.test(moiEmail) ? moiEmail : ''), bmdp: '', info: '', externe: false };
+    S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; rendre(true);
+    preparerPdfEnvoi();
+  }
+  async function preparerPdfEnvoi() {
+    const E = S.envoi; if (!E) return; const [k, id] = E.cle.split(':'); const d = docPar(k, id);
+    E.pdfEtat = 'prep'; majEnvoi();
+    try { const r = await fabriquerPdf(k, d); if (S.envoi !== E) { URL.revokeObjectURL(r.url); return; }
+      E.pdf = r; E.pdfEtat = 'ok'; if (!E.sujet) E.sujet = r.mail.sujet; if (!E.corps) E.corps = r.mail.corps; if (!E.a && r.mail.a) E.a = r.mail.a; }
+    catch (er) { if (S.envoi !== E) return; E.pdfEtat = 'err'; E.pdfErr = er.message; }
+    majEnvoi();
+  }
+  const listeMails = (x) => String(x || '').split(/[;,\s]+/).map((m) => m.trim()).filter(Boolean);
+  const mailOk = (m) => /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(m);
+  function verifierAdresses(E) { const a = listeMails(E.a), cc = listeMails(E.cc); if (!a.length) return 'Indiquez l’adresse e-mail du client.'; const m = [...a, ...cc].find((x) => !mailOk(x)); return m ? `Adresse invalide : ${m}` : ''; }
+  async function appelEnvoi(corps) {
+    const { data, error } = await sb.functions.invoke('envoyer-document', { body: corps });
+    if (!error) return data || { ok: false, erreur: 'réponse vide' };
+    try { const j = await error.context.json(); if (j && j.erreur) return j; } catch { /* message générique */ }
+    return { ok: false, erreur: /Failed to send|fetch/i.test(error.message || '') ? 'pas de connexion au serveur (réseau ?)' : error.message };
+  }
+  async function envoyerDirect(nouvelle) {
+    const E = S.envoi; if (!E || E.enCours || E.pdfEtat !== 'ok') return; const err = verifierAdresses(E); if (err) { infoEnvoi(err, true); return; }
+    let b = boite();
+    if (nouvelle) { const adr = String(E.badr || '').trim(); if (!mailOk(adr) || !E.bmdp) { infoEnvoi('Indiquez l’adresse et le mot de passe de votre boîte IONOS.', true); return; }
+      b = { adresse: adr, motdepasse: E.bmdp, serveur: 'smtp.ionos.fr', nom: nomDe(S.profil) }; }
+    if (!b) return;
+    E.enCours = true; infoEnvoi(nouvelle ? 'Connexion à IONOS…' : 'Envoi en cours…');
+    const [k, id] = E.cle.split(':'); const d = docPar(k, id);
+    const r = await appelEnvoi({ boite: b, a: listeMails(E.a), cc: listeMails(E.cc), sujet: E.sujet, corps: E.corps, pdf: E.pdf.b64, nomPdf: E.pdf.nom, copieMoi: !!E.copieMoi });
+    if (S.envoi !== E) return; E.enCours = false;
+    if (!r.ok) { if (nouvelle && /refuse/i.test(r.erreur || '')) E.bmdp = '';
+      infoEnvoi('Non envoyé : ' + (r.erreur || 'erreur inconnue'), true); return; }
+    if (nouvelle) { try { localStorage.setItem(CLE_BOITE(), JSON.stringify(b)); } catch { /* gardée pour cet envoi seulement */ } E.bmdp = ''; }
+    const dest = listeMails(E.a).join(', '); const copie = listeMails(E.cc);
+    infoEnvoi(`✓ E-mail envoyé à ${dest}${copie.length ? ` (copie : ${copie.join(', ')})` : ''} avec le PDF.`);
+    toast(`${d ? d.ref : 'Document'} envoyé à ${dest}.`);
+    noterEnvoi(E, `depuis ${r.de || b.adresse}`);
+  }
+  async function noterEnvoi(E, via) {
+    const [k, id] = E.cle.split(':'); const auteur = nomDe(S.profil); const dest = listeMails(E.a).join(', '); const copie = listeMails(E.cc);
+    try { await modifierCRM((db) => { const d = (db[k] || []).find((x) => x.id === id); if (!d) return; const m = new Date().toISOString(); d.envoye = m; d.modifie = m;
+      db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: m, par: auteur, tiers: d.tiers, objet: { type: TYPE_CLE[k], id }, type: 'mail',
+        titre: `E-mail envoyé à ${dest || '—'} : ${k === 'commandes' ? 'confirmation de commande' : 'devis'} ${d.ref} (PDF joint)${copie.length ? ` · copie ${copie.join(', ')}` : ''} ${via} (téléphone)`, texte: 'Objet : ' + E.sujet + '\n\n' + E.corps }); });
+      if (S.route === 'doc') { const p = app.querySelector('.panneau[data-envoi]'); if (!p) rendre(true); } }
+    catch (er) { toast('Envoi fait, mais pas noté dans le CRM : ' + er.message); }
+  }
+  async function partagerPdf() {
+    const E = S.envoi; if (!E || !E.pdf) return; const f = new File([E.pdf.blob], E.pdf.nom, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      try { await navigator.share({ files: [f], title: E.sujet, text: E.corps }); E.externe = true; infoEnvoi(`PDF partagé. Pensez à mettre ${listeMails(E.a).join(', ') || 'le client'} en destinataire${listeMails(E.cc).length ? ` et ${listeMails(E.cc).join(', ')} en copie` : ''}, puis touchez « J’ai envoyé l’e-mail ».`); }
+      catch (er) { if (er && er.name !== 'AbortError') infoEnvoi('Partage impossible : ' + er.message, true); }
+      return; }
+    const a = document.createElement('a'); a.href = E.pdf.url; a.download = E.pdf.nom; document.body.appendChild(a); a.click(); a.remove();
+    E.externe = true; infoEnvoi('Ce téléphone ne sait pas partager un fichier : le PDF est téléchargé, joignez-le à votre e-mail.');
+  }
+  async function ouvrirMessagerie() {
+    const E = S.envoi; if (!E || !E.pdf) return; const err = verifierAdresses(E); if (err) { infoEnvoi(err, true); return; }
+    infoEnvoi('Préparation du lien du PDF…'); let lien = '';
+    try { const [, id] = E.cle.split(':'); const chemin = `crm/pdf-envoyes/${id}-${Date.now().toString(36)}.pdf`;
+      const { error } = await sb.storage.from('donnees-fmd').upload(chemin, E.pdf.blob, { contentType: 'application/pdf', upsert: true }); if (error) throw error;
+      const { data, error: e2 } = await sb.storage.from('donnees-fmd').createSignedUrl(chemin, 30 * 86400); if (e2) throw e2; lien = data.signedUrl; }
+    catch (er) { infoEnvoi('Lien du PDF impossible (' + er.message + ') : utilisez « Partager le PDF ».', true); return; }
+    const corps = `${E.corps}\n\nLe document en PDF (lien valable 30 jours) :\n${lien}`;
+    const url = 'mailto:' + listeMails(E.a).map(encodeURIComponent).join(',') + '?' + [listeMails(E.cc).length ? 'cc=' + listeMails(E.cc).map(encodeURIComponent).join(',') : '', 'subject=' + encodeURIComponent(E.sujet), 'body=' + encodeURIComponent(corps)].filter(Boolean).join('&');
+    E.externe = true; infoEnvoi('Votre messagerie s’ouvre avec le message prêt (lien du PDF dedans). Une fois envoyé, touchez « J’ai envoyé l’e-mail ».');
+    window.location.href = url;
+  }
+  async function clicEnvoi(t) {
+    if (t.closest('[data-envoyer-doc]')) { if (S.doc) feuilleEnvoi(S.doc); return true; }
+    if (!S.envoi || !t.closest('.panneau[data-envoi]')) return false;
+    if (t.closest('[data-env-envoyer]')) { envoyerDirect(false); return true; }
+    if (t.closest('[data-env-boite-ok]')) { envoyerDirect(true); return true; }
+    if (t.closest('[data-env-boite-changer]')) { try { localStorage.removeItem(CLE_BOITE()); } catch { /* */ } majEnvoi(); return true; }
+    if (t.closest('[data-env-partager]')) { partagerPdf(); return true; }
+    if (t.closest('[data-env-mailto]')) { ouvrirMessagerie(); return true; }
+    if (t.closest('[data-env-refaire]')) { preparerPdfEnvoi(); return true; }
+    if (t.closest('[data-env-fait]')) { const E = S.envoi; E.externe = false; await noterEnvoi(E, 'depuis la messagerie du téléphone'); infoEnvoi('✓ Envoi noté dans le CRM (visible sur le PC).'); return true; }
+    return false;
+  }
+
   // ---------- feuilles (formulaires et menus) ----------
   function ouvrirFeuille(html) { S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true">${html}</div></div>`; rendre(true); const i = app.querySelector('.panneau input'); if (i) i.focus(); }
-  function fermerFeuille() { arreterScan(); S.feuille = null; S.noteOuverte = null; rendre(true); }
+  function fermerFeuille() { arreterScan(); if (S.envoi) { if (S.envoi.pdf) setTimeout(((u) => () => URL.revokeObjectURL(u))(S.envoi.pdf.url), 60000); S.envoi = null; } S.feuille = null; S.noteOuverte = null; rendre(true); }
   function feuilleRdv(jour, heure) {
     const d = jour || (S.route === 'agenda' ? AG.ref : aujISO()); const h = Number.isFinite(heure) ? heure : 9;
     ouvrirFeuille(`<h3>Nouveau rendez-vous</h3><form data-form-rdv style="display:flex;flex-direction:column;gap:10px">
@@ -1915,7 +2136,9 @@
   // ================= actions =================
   app.addEventListener('click', async (e) => {
     const t = e.target;
+    const zm = t.closest('[data-zoom]'); if (zm) { e.preventDefault(); e.stopPropagation(); const va = zm.closest('[data-voir-article]'); photoEnGrand(zm.dataset.zoom, va ? (S.produitsCache[va.dataset.voirArticle] || {}).libelle : zm.alt); return; }
     if (clicPhoto(t)) return;
+    if (await clicEnvoi(t)) return;
     if (t.closest('[data-fermer]') || t.matches('[data-fermer-feuille]')) { fermerFeuille(); return; }
     const al = t.closest('[data-aller]'); if (al) { aller(al.dataset.aller); return; }
     if (t.closest('[data-compte]')) { feuilleCompte(); return; }
@@ -1994,6 +2217,7 @@
     // Prix souhaité (25/11/2026) : converti en remise sur le prix de la ligne, même blocage au prix minimum accepté
     if (e.target.matches('[data-art-prix]') && S.devis && S.devis.saisie) { const s = S.devis.saisie; const v = parseFloat(String(e.target.value).replace(',', '.'));
       s.remise = Number.isFinite(v) && v > 0 && s.pu > 0 ? String(Math.max(0, Math.round((1 - v / s.pu) * 10000) / 100)) : ''; const r = app.querySelector('[data-art-remise]'); if (r) r.value = s.remise; majArticle(); return; }
+    if (e.target.matches('[data-env]') && S.envoi) { S.envoi[e.target.dataset.env] = e.target.value; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
     if (e.target.matches('[data-pxc-prix]')) { majPrixClient(); return; }
     if (e.target.matches('[data-pxc-recherche]')) { chercherPrixClient(e.target.value); return; }
     const r = e.target.closest('[data-recherche]'); if (!r) return;
@@ -2005,6 +2229,8 @@
     if (r.dataset.recherche === 'stock') { S.stkPage = 0; S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
   });
   app.addEventListener('change', (e) => {
+    if (e.target.matches('[data-art-cond]') && S.devis && S.devis.saisie) { S.devis.saisie.cond = e.target.checked; return; }
+    if (e.target.matches('[data-env-copie-moi]') && S.envoi) { S.envoi.copieMoi = e.target.checked; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
     const aq = e.target.closest('[data-ag-qui]'); if (aq) { const id = aq.dataset.agQui; AG.qui = aq.checked ? [...new Set([...AG.qui, id])] : AG.qui.filter((x) => x !== id); if (!AG.qui.length) AG.qui = [moi()]; try { localStorage.setItem('fmd-agenda-qui', JSON.stringify(AG.qui)); } catch { /* */ } AG.cle = ''; rendre(true); return; }
     if (e.target.matches('[data-fichier], [data-fichier-photo]')) { const f = [...e.target.files]; e.target.value = ''; envoyerFichiers(f); } });
   // Entrée dans la recherche du devis (douchette) : article exact ajouté directement (voir scanDevis).
