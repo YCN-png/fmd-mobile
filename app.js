@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.245"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.246"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -2156,6 +2156,10 @@
   // ================= actions =================
   app.addEventListener('click', async (e) => {
     const t = e.target;
+    // Inventaire (16/12/2026, bug : « quand je veux saisir un texte ou une quantité ça me met le menu de paramètres ») :
+    // le module partagé avec le PC utilise les mêmes noms (data-compte = formulaire de quantité, data-ajouter, data-rayon,
+    // data-supprimer…) que les boutons de l'appli (data-compte = menu Compte). Ses clics sont gérés par le module seul.
+    if (INV.hote && INV.hote.contains(t) && !t.closest('.feuille')) return;
     const zm = t.closest('[data-zoom]'); if (zm) { e.preventDefault(); e.stopPropagation(); const va = zm.closest('[data-voir-article]'); photoEnGrand(zm.dataset.zoom, va ? (S.produitsCache[va.dataset.voirArticle] || {}).libelle : zm.alt); return; }
     if (clicPhoto(t)) return;
     if (await clicEnvoi(t)) return;
@@ -2293,6 +2297,12 @@
     }
   });
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.profil && ROUTES.test(h) && h !== 'devis' && h !== S.route) aller(h); });
+  // Barre des modules cachée pendant la saisie (16/12/2026, bug : « la barre de dessous avec les modules se met au-dessus du
+  // clavier numérique et me gêne la vision ») : écran tactile + champ de saisie actif → classe « clavier » sur <body>.
+  const estSaisie = (el) => !!el && (el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type || '')));
+  const tactile = () => window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  document.addEventListener('focusin', (e) => { if (tactile() && estSaisie(e.target)) document.body.classList.add('clavier'); });
+  document.addEventListener('focusout', () => { setTimeout(() => { if (!estSaisie(document.activeElement)) document.body.classList.remove('clavier'); }, 120); });
   // Clavier du téléphone (25/11/2026, bug : « le clavier s'ouvre et se referme aussitôt » sur la remise) : ouvrir le clavier change
   // la HAUTEUR de la fenêtre ; on ne redessine que si la LARGEUR change (rotation, fenêtre) et jamais pendant une saisie.
   let largeurVue = window.innerWidth;

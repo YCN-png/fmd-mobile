@@ -741,3 +741,18 @@ a { color: var(--rg-clair); }
 .pdf-apercu-barre .photo-grand-x { position: static; flex: none; }
 .pdf-apercu-pages { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 14px 10px max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pdf-apercu-pages img { width: 100%; max-width: 820px; height: auto; background: #fff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+/* 16/12/2026 : pendant la saisie au clavier (écran tactile), la barre des modules et le bouton + flottant sont cachés */
+body.clavier .dock, body.clavier .flottant { display: none !important; }
+/* Inventaire (16/12/2026, demande : « quand un article est saisi on voit l'image de l'article et la quantité en dessous ») :
+   grande photo de l'article, son nom, puis tout de suite la quantité à compter ; chiffres du stock et code-barres ensuite. */
+.inv-hote-mobile .inv-article { display: flex; flex-direction: column; }
+.inv-hote-mobile .inv-article-t { order: 1; flex-direction: column; text-align: center; margin-bottom: 4px; }
+.inv-hote-mobile .inv-article-t img, .inv-hote-mobile .inv-article-t .inv-article-i { width: min(240px, 62vw); height: min(240px, 62vw); border-radius: 24px; }
+.inv-hote-mobile .inv-article-t .inv-article-i { font-size: 64px; }
+.inv-hote-mobile .inv-compte { order: 2; margin-top: 6px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.inv-hote-mobile .inv-article > * { min-width: 0; max-width: 100%; }
+.inv-hote-mobile .inv-actions .inv-btn-metal { flex-basis: 160px; }
+.inv-hote-mobile .inv-deja { order: 3; }
+.inv-hote-mobile .inv-cb { order: 4; margin-top: 14px; }
+.inv-hote-mobile .inv-chiffres { order: 5; margin-top: 14px; }
+@media (max-width: 700px) { .inv-hote-mobile .inv-scan-champ { flex: 1 1 100%; } .inv-hote-mobile .inv-scan input { font-size: 16px; } }
