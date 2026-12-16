@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.244"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.245"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1883,6 +1883,7 @@
         const c = coupes.filter((b) => b > y + 60 && b <= lim).pop(); const fin = c || lim; pages.push([y, fin]); y = fin; }
       const C = await h2c(doc.documentElement, { width: 794, height: H, windowWidth: 794, windowHeight: H });
       const ech = C.width / 794; const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
+      const apercus = []; const km = C.width / 210; // aperçu à l'écran (16/12/2026) : mêmes pages que le PDF, en images
       pages.forEach(([a, b], i) => { if (i) pdf.addPage();
         const s = document.createElement('canvas'); s.width = C.width; s.height = Math.max(1, Math.round((b - a) * ech)); const g = s.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, s.width, s.height);
         g.drawImage(C, 0, Math.round(a * ech), C.width, s.height, 0, 0, s.width, s.height);
@@ -1890,16 +1891,21 @@
         // filet rose gold en haut de chaque page
         [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].reduce((prev, cur) => { if (prev) { const [c0, x0] = prev; const [, x1] = cur; pdf.setFillColor(c0); pdf.rect(x0 * 210, 0, (x1 - x0) * 210 + 0.2, 2, 'F'); } return cur; }, null);
         if (piedC) pdf.addImage(piedC.toDataURL('image/jpeg', 0.92), 'JPEG', 14, 297 - 8 - piedH * PX, 182, piedH * PX);
-        if (pages.length > 1) { pdf.setFontSize(7); pdf.setTextColor('#75655b'); pdf.text(`Page ${i + 1} / ${pages.length}`, 196, 293, { align: 'right' }); } });
+        if (pages.length > 1) { pdf.setFontSize(7); pdf.setTextColor('#75655b'); pdf.text(`Page ${i + 1} / ${pages.length}`, 196, 293, { align: 'right' }); }
+        const ap = document.createElement('canvas'); ap.width = C.width; ap.height = Math.round(297 * km); const ga = ap.getContext('2d'); ga.fillStyle = '#fff'; ga.fillRect(0, 0, ap.width, ap.height);
+        ga.drawImage(s, 0, Math.round((i ? 12 : 0) * km)); const gr = ga.createLinearGradient(0, 0, ap.width, 0);
+        [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].forEach(([c0, x0]) => gr.addColorStop(x0, c0)); ga.fillStyle = gr; ga.fillRect(0, 0, ap.width, Math.round(2 * km));
+        if (piedC) ga.drawImage(piedC, Math.round(14 * km), Math.round((297 - 8 - piedH * PX) * km), Math.round(182 * km), Math.round(piedH * PX * km));
+        apercus.push(ap.toDataURL('image/jpeg', 0.8)); });
       const blob = pdf.output('blob'); const b64 = String(pdf.output('datauristring')).replace(/^data:[^,]*,/, '');
-      return { blob, b64, nom: nomPdf(d), url: URL.createObjectURL(blob), pages: pages.length, mail: D.mailDoc(db, type, d) };
+      return { blob, b64, nom: nomPdf(d), url: URL.createObjectURL(blob), pages: pages.length, apercus, mail: D.mailDoc(db, type, d) };
     } finally { fr.remove(); }
   }
   // ---------- feuille « Envoyer par e-mail » ----------
   function htmlEnvoi() {
     const E = S.envoi; const [k, id] = E.cle.split(':'); const d = docPar(k, id); const t = d && tiersDe(d.tiers); const b = boite();
     const typeTxt = k === 'commandes' ? 'la commande' : 'le devis'; const sugg = emailsClient(d && d.tiers);
-    const pj = E.pdfEtat === 'ok' ? `<span>${ico('devis', 16)} <b>${esc(E.pdf.nom)}</b> · ${E.pdf.pages} page${E.pdf.pages > 1 ? 's' : ''} · ${Math.max(1, Math.round(E.pdf.blob.size / 1024))} Ko</span><a class="lien" href="${esc(E.pdf.url)}" target="_blank" rel="noopener" download="${esc(E.pdf.nom)}">Voir le PDF</a>`
+    const pj = E.pdfEtat === 'ok' ? `<span>${ico('devis', 16)} <b>${esc(E.pdf.nom)}</b> · ${E.pdf.pages} page${E.pdf.pages > 1 ? 's' : ''} · ${Math.max(1, Math.round(E.pdf.blob.size / 1024))} Ko</span><button type="button" class="lien" data-env-voir>Voir le PDF</button>`
       : E.pdfEtat === 'err' ? `<span class="erreur-remise" style="margin:0">PDF impossible : ${esc(E.pdfErr || '')}</span><button type="button" class="lien" data-env-refaire>Réessayer</button>` : '<span>Préparation du PDF…</span>';
     const boiteHtml = b ? `<p class="env-boite">✉ Envoyé depuis <b>${esc(b.adresse)}</b> (IONOS) · <button type="button" class="lien" data-env-boite-changer>changer</button></p>
         <button type="button" class="btn-metal plein" data-env-envoyer ${E.pdfEtat === 'ok' && !E.enCours ? '' : 'disabled'}>${ico('envoyer', 18, 2.2)} ${E.enCours ? 'Envoi en cours…' : 'Envoyer'}</button>`
@@ -1975,6 +1981,19 @@
       if (S.route === 'doc') { const p = app.querySelector('.panneau[data-envoi]'); if (!p) rendre(true); } }
     catch (er) { toast('Envoi fait, mais pas noté dans le CRM : ' + er.message); }
   }
+  // Aperçu du PDF DANS l'appli (16/12/2026, retour de Yacine : « je peux pas visualiser le PDF sur Voir le PDF ») : l'appli
+  // installée (iPhone / Android) n'ouvre pas un fichier fabriqué sur le téléphone dans un autre onglet. Les pages du PDF sont
+  // affichées en images, plein écran, en défilant ; « Partager / enregistrer » donne le vrai fichier.
+  function voirPdf() {
+    const E = S.envoi; if (!E || !E.pdf) return;
+    const f = document.createElement('div'); f.className = 'pdf-apercu'; f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true'); f.setAttribute('aria-label', 'Aperçu du PDF');
+    f.innerHTML = `<div class="pdf-apercu-barre"><b>${esc(E.pdf.nom)}</b><button type="button" class="btn-verre" data-pdf-partager>Partager / enregistrer</button><button type="button" class="photo-grand-x" data-pdf-fermer aria-label="Fermer">×</button></div>
+      <div class="pdf-apercu-pages">${(E.pdf.apercus || []).map((u, i) => `<img src="${u}" alt="Page ${i + 1} sur ${E.pdf.pages}">`).join('')}</div>`;
+    const fin = () => { document.removeEventListener('keydown', ech, true); f.remove(); };
+    const ech = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(); } };
+    f.addEventListener('click', (e) => { if (e.target.closest('[data-pdf-fermer]')) fin(); else if (e.target.closest('[data-pdf-partager]')) partagerPdf(); });
+    document.addEventListener('keydown', ech, true); document.body.appendChild(f);
+  }
   async function partagerPdf() {
     const E = S.envoi; if (!E || !E.pdf) return; const f = new File([E.pdf.blob], E.pdf.nom, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [f] })) {
@@ -2003,6 +2022,7 @@
     if (t.closest('[data-env-boite-ok]')) { envoyerDirect(true); return true; }
     if (t.closest('[data-env-boite-changer]')) { try { localStorage.removeItem(CLE_BOITE()); } catch { /* */ } majEnvoi(); return true; }
     if (t.closest('[data-env-partager]')) { partagerPdf(); return true; }
+    if (t.closest('[data-env-voir]')) { voirPdf(); return true; }
     if (t.closest('[data-env-mailto]')) { ouvrirMessagerie(); return true; }
     if (t.closest('[data-env-refaire]')) { preparerPdfEnvoi(); return true; }
     if (t.closest('[data-env-fait]')) { const E = S.envoi; E.externe = false; await noterEnvoi(E, 'depuis la messagerie du téléphone'); infoEnvoi('✓ Envoi noté dans le CRM (visible sur le PC).'); return true; }

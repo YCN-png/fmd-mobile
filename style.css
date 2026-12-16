@@ -735,3 +735,9 @@ a { color: var(--rg-clair); }
 .env-boite-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; border: 1px dashed rgba(247,218,197,.3); } .env-boite-form p { margin: 0; font-size: 13px; line-height: 1.4; }
 .env-info { margin: 0; padding: 10px 12px; border-radius: 14px; background: rgba(76,160,110,.16); color: #9FE0B6; font-size: 13px; font-weight: 600; } .env-info.erreur { background: rgba(180,71,46,.18); color: #F3A88F; } .env-info[hidden] { display: none; }
 .env-autres { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .env-autres small { flex-basis: 100%; color: var(--texte-3, #a89a90); font-size: 12px; } .env-autres .btn-verre { flex: 1 1 140px; }
+.pdf-apercu { position: fixed; inset: 0; z-index: 410; background: #2a2622; display: flex; flex-direction: column; }
+.pdf-apercu-barre { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 12px 10px; background: #080808; border-bottom: 1px solid rgba(247,218,197,.18); }
+.pdf-apercu-barre b { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-apercu-barre .photo-grand-x { position: static; flex: none; }
+.pdf-apercu-pages { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 14px 10px max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.pdf-apercu-pages img { width: 100%; max-width: 820px; height: auto; background: #fff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
