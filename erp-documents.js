@@ -293,7 +293,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
     const db = v.db; const m = o.mail || D.mailDoc(db, type, d); const t = D.tiers(db, d.tiers) || {};
     const emails = [...new Set([t.email, ...db.contacts.filter((k) => k.tiers === d.tiers).map((k) => k.email)].filter(Boolean))];
     let chemin = null;
-    v.fenetre(o.titre ? esc(o.titre) : `Envoyer ${esc(d.ref)} par e-mail`, `
+    v.fenetre(o.titre ? esc(o.titre) : `Envoyer ${esc(d.ref)} par e-mail`, o.gabarit ? o.gabarit({ m, emails }) : `
       <div class="erp-mail-fiche">${m.fiche.map((x) => `<span>${esc(x)}</span>`).join('')}</div>
       <div class="erp-mail-boite" data-boite></div>
       <form id="erp-mail" class="erp-form-fen">
@@ -302,7 +302,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
         <label class="erp-mail-l">Message<textarea name="corps" rows="12">${esc(m.corps)}</textarea></label>
         <div class="erp-mail-pj"><span>📎</span><span data-pj>Préparation du PDF…</span><button type="button" class="erp-lien" data-voir hidden>Aperçu</button><button type="button" class="erp-lien" data-dossier hidden>Ouvrir le dossier</button></div>
       </form>`,
-    `<label class="erp-coche erp-mail-envoye"><input type="checkbox" data-envoye> E-mail envoyé</label><span class="erp-gris" data-info></span>
+    o.pied || `<label class="erp-coche erp-mail-envoye"><input type="checkbox" data-envoye> E-mail envoyé</label><span class="erp-gris" data-info></span>
      <button type="button" class="btn btn-ligne" data-copier>Copier le message</button><button type="button" class="btn btn-ligne" data-ouvrir disabled>Ouvrir dans ma messagerie</button>
      <label class="erp-coche" data-copie-l hidden><input type="checkbox" data-copie checked> M’envoyer une copie</label><button type="button" class="btn btn-metal" data-envoyer-fmd hidden disabled>Envoyer depuis FMD</button>`,
     async (b) => {
