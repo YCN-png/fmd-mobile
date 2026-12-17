@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.254"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.255"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -330,11 +330,12 @@
     },
     modifier: (fn) => modifierCRM((db) => fn(db)),
     // 15/12/2026 : code-barres scanné pendant l'inventaire → écrit dans la fiche (crm_produits.data.code_barres ; la colonne ean suit).
-    async codeBarres(p0, code) {
+    // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres dans l'inventaire).
+    async codeBarres(p0, code, opt = {}) {
       const { data: dbl } = await sb.from('crm_produits').select('id,data').eq('supprime', false).eq('ean', code).limit(1);
       const autre = (dbl || []).find((x) => String(x.id) !== String(p0.id)); if (autre) throw new Error(`ce code-barres est déjà celui de ${(autre.data && autre.data.ref) || 'un autre article'}`);
       const { data, error } = await sb.from('crm_produits').select('id,data').eq('id', p0.id).maybeSingle(); if (error) throw error; if (!data || !data.data) throw new Error('article introuvable');
-      if (data.data.code_barres) throw new Error(`cet article a déjà le code-barres ${data.data.code_barres}`);
+      if (data.data.code_barres && !opt.remplacer) throw new Error(`cet article a déjà le code-barres ${data.data.code_barres}`);
       const neuf = { ...data.data, code_barres: code, modifie: new Date().toISOString() };
       const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', p0.id); if (e2) throw e2;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }

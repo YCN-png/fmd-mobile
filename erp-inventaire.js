@@ -226,12 +226,14 @@
       modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
       finir: async (id) => { const x = inv(v.db, id); finir(v.db, x); v.sauver(); return x; },
       // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
-      codeBarres: async (p0, code) => {
+      // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres d'une carte ou de l'article).
+      codeBarres: async (p0, code, opt = {}) => {
         const p = D.produit(v.db, p0.id); if (!p) throw new Error('article introuvable');
-        if (p.code_barres) throw new Error(`cet article a déjà le code-barres ${p.code_barres}`);
+        const ancien = String(p.code_barres || '').trim();
+        if (ancien && !opt.remplacer) throw new Error(`cet article a déjà le code-barres ${p.code_barres}`);
         const autre = v.db.produits.find((y) => y.id !== p.id && String(y.code_barres || '').replace(/\s/g, '') === code);
         if (autre) throw new Error(`ce code-barres est déjà celui de ${autre.ref} (${autre.libelle || ''})`);
-        p.code_barres = code; D.toucher(p); D.evt(v.db, `Code-barres ${code} ajouté à ${p.ref} (inventaire)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return p;
+        p.code_barres = code; D.toucher(p); D.evt(v.db, ancien ? `Code-barres de ${p.ref} corrigé : ${ancien} → ${code} (inventaire)` : `Code-barres ${code} ajouté à ${p.ref} (inventaire)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return p;
       },
     };
   }
@@ -369,7 +371,7 @@
         return `<button type="button" class="inv-carte" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || p.libelle || '')}">
           <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${q > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(l.ref)}</small><b class="inv-carte-nom">${esc(l.libelle || p.libelle || '')}</b>
-            <span class="inv-carte-i"><span><i>Fournisseur</i>${fourn ? esc(fourn) : '—'}</span><span><i>Code-barres</i>${cb ? esc(cb) : '—'}</span></span>
+            <span class="inv-carte-i"><span><i>Fournisseur</i>${fourn ? esc(fourn) : '—'}</span>${S.codeBarres ? `<span class="inv-carte-cb" role="button" tabindex="0" data-cb-modif="${esc(l.produit)}" title="Toucher pour ${cb ? 'corriger' : 'ajouter'} le code-barres"><i>Code-barres ✎</i>${cb ? esc(cb) : 'Ajouter'}</span>` : `<span><i>Code-barres</i>${cb ? esc(cb) : '—'}</span>`}</span>
             ${total ? `<span class="inv-carte-p"><span>Logiciel ${nb(l.theo)}</span><span class="inv-ecart ${ecart < 0 ? 'moins' : ecart > 0 ? 'plus' : 'juste'}">${ecart ? signe(ecart) : '='}</span></span><small class="inv-carte-d">${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small>` : ''}</span></button>`; };
 
       const dessinerComptes = () => {
@@ -394,7 +396,8 @@
           : `<p class="inv-vide">${tout ? 'Scannez un premier article pour commencer.' : `Rien de compté dans le rayon ${esc(rayon)} pour l’instant : scannez le premier article.`}</p>`;
       };
 
-      const montrer = (p) => {
+      // opt.cb = ouvrir le champ du code-barres pour le corriger (article qui en a déjà un).
+      const montrer = (p, opt = {}) => {
         zoneChoix.innerHTML = ''; relire(); fiches.set(p.id, p);
         const db = S.db(); const lg = x.lignes.find((y) => y.produit === p.id);
         const parEt = !!(lg && lg.places && lg.places[rayon]);
@@ -404,15 +407,15 @@
         const emp = emplacements(p);
         zoneArt.innerHTML = `<div class="inv-article">
           <div class="inv-article-t">${photo(p)}
-            <div><b>${esc(p.libelle || p.ref)}</b><small>Réf. ${esc(p.ref)}${p.code_barres ? ` · ${esc(p.code_barres)}` : ''}</small>${emp.length ? `<small>${esc(emp.join(' — '))}</small>` : ''}</div></div>
+            <div><b>${esc(p.libelle || p.ref)}</b><small>Réf. ${esc(p.ref)}${p.code_barres ? (S.codeBarres ? ` · <button type="button" class="inv-cb-lien" data-cb-ouvrir title="Corriger le code-barres">${esc(p.code_barres)} ✎</button>` : ` · ${esc(p.code_barres)}`) : ''}</small>${emp.length ? `<small>${esc(emp.join(' — '))}</small>` : ''}</div></div>
           <div class="inv-chiffres">
             <div class="inv-chiffre fort"><span>En rayon (physique)</span><b>${nb(p.stock)}</b></div>
             <div class="inv-chiffre"><span>Part chez les clients</span><b class="moins">${res ? '−' + nb(res) : '0'}</b><small>commandes clients pas livrées</small></div>
             <div class="inv-chiffre"><span>Arrive des fournisseurs</span><b class="plus">${att ? '+' + nb(att) : '0'}</b><small>commandes fournisseurs pas reçues</small></div>
             <div class="inv-chiffre"><span>Stock virtuel</span><b>${nb(vir)}</b></div>
           </div>
-          ${!p.code_barres && S.codeBarres ? `<form class="inv-cb" data-cb autocomplete="off"><label for="inv-cb-${esc(p.id)}">Cet article n’a pas de code-barres : scannez-le pour l’enregistrer sur sa fiche</label>
-            <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button></div></form>` : ''}
+          ${(!p.code_barres || opt.cb) && S.codeBarres ? `<form class="inv-cb" data-cb autocomplete="off"><label for="inv-cb-${esc(p.id)}">${p.code_barres ? `Corriger le code-barres (actuel : ${esc(p.code_barres)}) : scannez le bon code ou tapez-le, il remplacera l’ancien sur la fiche` : 'Cet article n’a pas de code-barres : scannez-le pour l’enregistrer sur sa fiche'}</label>
+            <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" value="${esc(p.code_barres || '')}" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button>${p.code_barres ? '<button type="button" class="inv-btn-verre" data-cb-annuler>Annuler</button>' : ''}</div></form>` : ''}
           ${l ? `<p class="inv-deja">Déjà compté (${esc(ou)}) : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
           ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
           <form class="inv-compte" data-compte>
@@ -424,13 +427,18 @@
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         const fcb = zoneArt.querySelector('[data-cb]');
-        setTimeout(() => { if (fcb) fcb.cb.focus(); else { q.focus(); q.select(); } }, 0);
+        setTimeout(() => { if (fcb) { fcb.cb.focus(); fcb.cb.select(); } else { q.focus(); q.select(); } }, 0); // code sélectionné : le rescan le remplace
+        const cbo = zoneArt.querySelector('[data-cb-ouvrir]'); if (cbo) cbo.addEventListener('click', () => montrer(p, { cb: true }));
+        const cba = zoneArt.querySelector('[data-cb-annuler]'); if (cba) cba.addEventListener('click', () => montrer(p));
         // Code-barres scanné (douchette : chiffres puis Entrée) → enregistré sur la fiche, puis la quantité reprend la main.
         if (fcb) fcb.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation();
           const code = String(fcb.cb.value || '').replace(/\s/g, '');
           if (!/^\d{8,14}$/.test(code)) { ctx.notifier('Code-barres attendu : 8 à 14 chiffres (EAN).'); fcb.cb.select(); return; }
+          const ancien = String(p.code_barres || '').replace(/\s/g, '');
+          if (ancien && ancien === code) { ctx.notifier(`Code-barres inchangé (${code}).`); montrer(p); return; }
           const btn = fcb.querySelector('button'); btn.disabled = true;
-          try { const neuf = await S.codeBarres(p, code); const p2 = { ...p, ...(neuf || {}), code_barres: code }; fiches.set(p.id, p2); ctx.notifier(`Code-barres ${code} enregistré sur ${p.ref}.`); montrer(p2); }
+          try { const neuf = await S.codeBarres(p, code, { remplacer: !!ancien }); const p2 = { ...p, ...(neuf || {}), code_barres: code }; fiches.set(p.id, p2);
+            ctx.notifier(ancien ? `Code-barres de ${p.ref} corrigé : ${ancien} → ${code}.` : `Code-barres ${code} enregistré sur ${p.ref}.`); montrer(p2); dessinerComptes(); }
           catch (err) { btn.disabled = false; ctx.notifier('Code-barres non enregistré : ' + err.message); fcb.cb.select(); } });
         f.querySelectorAll('[data-pm]').forEach((b) => b.addEventListener('click', () => { q.value = Math.max(0, (+q.value || 0) + +b.dataset.pm); q.focus(); }));
         const occupe = (oui) => f.querySelectorAll('button').forEach((b) => { b.disabled = oui; });
@@ -491,7 +499,12 @@
       champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
       form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
       zoneChoix.addEventListener('click', (e) => { const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
+      // Code-barres d'une carte touché (17/12/2026, demande : « quand j'appuie sur le code-barres j'aimerais pouvoir le modifier ») :
+      // l'article s'ouvre avec le champ du code-barres prêt à être rescanné (douchette) ou tapé.
+      const ouvrirCb = async (pid) => { const [p] = await S.produits([pid]); if (p) { montrer(p, { cb: true }); zoneArt.scrollIntoView({ block: 'nearest' }); } };
+      el.querySelector('[data-comptes]').addEventListener('keydown', (e) => { const c = e.target.closest && e.target.closest('[data-cb-modif]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); ouvrirCb(c.dataset.cbModif); } });
       el.querySelector('[data-comptes]').addEventListener('click', async (e) => { const ev = e.target.closest('[data-etage-vue]'); if (ev) return choisirEtage(ev.dataset.etageVue);
+        const cbm = e.target.closest('[data-cb-modif]'); if (cbm) { e.preventDefault(); return ouvrirCb(cbm.dataset.cbModif); }
         const b = e.target.closest('[data-voir]'); if (!b) return; if (b.dataset.voirEtage && +b.dataset.voirEtage !== etage) { etage = +b.dataset.voirEtage; try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } dessinerRayons(); dessinerComptes(); }
         const [p] = await S.produits([b.dataset.voir]); if (p) { montrer(p); zoneArt.scrollIntoView({ block: 'nearest' }); } });
 

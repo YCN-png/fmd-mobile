@@ -207,3 +207,9 @@
 .inv-carte-p { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--texte-3); }
 .inv-carte-d { font-size: 11px; color: var(--texte-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) { .inv-cartes, .inv-etage-l.inv-cartes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .inv-carte-img { height: 104px; } .inv-carte-ph { height: 92px !important; } .inv-carte-i { grid-template-columns: 1fr; } }
+/* Code-barres touchable pour le corriger (17/12/2026) */
+.inv-carte-cb { cursor: pointer; border-radius: 8px; padding: 2px 4px; margin: -2px -4px; color: var(--champagne); text-decoration: underline dotted rgba(247,218,197,.5); text-underline-offset: 3px; }
+.inv-carte-cb:hover, .inv-carte-cb:focus-visible { background: rgba(247,218,197,.12); outline: none; }
+.inv-cb-lien { padding: 0; border: 0; background: none; color: var(--champagne); font: inherit; cursor: pointer; text-decoration: underline dotted rgba(247,218,197,.6); text-underline-offset: 3px; }
+.inv-cb-l .inv-btn-verre { flex: none; }
+.inv-cb-l { flex-wrap: wrap; } .inv-cb-l input { flex: 1 1 200px; } .inv-cb-l button { flex: 1 0 auto; }
