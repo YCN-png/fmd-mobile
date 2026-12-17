@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.255"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.257"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -777,7 +777,7 @@
       const a = m.lien && m.lien.apercu;
       if (a) return `${sep}<div class="bulle bulle-carte ${mien ? 'moi' : 'lui'}" data-msg="${m.id}">${carteControle(m, a)}<div class="meta">${heureFR(m.created_at)}${etat}</div></div>`;
       const seulFichier = m.piece && !m.texte && !estImage(m.piece);
-      return `${sep}<div class="bulle ${mien ? 'moi' : 'lui'}${seulFichier ? ' bulle-fichier' : ''}" data-msg="${m.id}">${piece(m.piece)}${m.texte ? esc(m.texte).replace(/\n/g, '<br>') : ''}${m.lien && m.lien.controle && !mien && !dejaControle(m) ? `<div class="actions-carte"><button type="button" class="btn-verre" data-controle="${m.id}">✓ Contrôlé</button></div>` : ''}<div class="meta">${heureFR(m.created_at)}${etat}</div></div>`;
+      return `${sep}<div class="bulle ${mien ? 'moi' : 'lui'}${seulFichier ? ' bulle-fichier' : ''}" data-msg="${m.id}">${piece(m.piece)}${m.texte ? esc(m.texte).replace(/\n/g, '<br>') : ''}${m.lien && m.lien.accord && !mien ? boutonsAccord(m) : m.lien && m.lien.controle && !mien && !dejaControle(m) ? `<div class="actions-carte"><button type="button" class="btn-verre" data-controle="${m.id}">✓ Contrôlé</button></div>` : ''}<div class="meta">${heureFR(m.created_at)}${etat}</div></div>`;
     }).join('');
     const prenom = nomDe(p).split(' ')[0];
     return `<div class="fil-page"><div class="fil-tete">${tablette() ? '' : `<button type="button" class="retour" data-aller="messages" aria-label="Retour">${ico('retour', 20, 2.2)}</button>`}${rondPersonne(p, 46)}<div><b>${esc(nomDe(p))}</b>${enLigne(S.conv) ? '<small class="statut">En ligne</small>' : ''}</div></div>
@@ -799,9 +799,60 @@
     return `<div class="controle-quoi">🔎 À contrôler · ${esc(a.titre)} — ${esc(auteur)}</div><div class="carte-controle"><div class="l1">${t ? avatarTiers(t, 42) : `<span class="rond carre">${esc(String(a.tiers || '?').charAt(0))}</span>`}<div class="qui"><small>${esc(a.ref)}</small><b>${esc(a.tiers || '—')}</b></div>${e && e[0] ? `<span class="etat ${e[1]}">${esc(e[0])}</span>` : ''}</div>
       ${doc ? photoDoc(doc, 'large') : '<span class="photo-doc large"></span>'}<div class="bas"><small>${a.nb || (a.lignes || []).length} article${(a.nb || 0) > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><b>${euros(a.ht)} HT</b></div></div>${actionsControle(m)}`;
   }
+  // ================= Demande d'accord de Farid (remise hors limite / encours) : Confirmer / Refuser (17/12/2026) =================
+  // Demande de Yacine : « farid n'a pas reçu la confirmation par message, il faut un message confirmer ou refuser ».
+  // Même résultat que « Accorder et valider » / « Refuser » sur la fiche du PC (js/erp-prix.js, js/erp-commerce.js) :
+  // accord noté sur le document, document validé (référence définitive) ou laissé en brouillon, réponse au demandeur.
+  const normN = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const estValideur = () => { const n = normN(nomDe(S.profil)); return (n === 'farid medegueb' || n === 'medegueb farid') && ['admin', 'super_admin'].includes((S.profil || {}).role); };
+  const etatAccordDoc = (d) => { if (!d) return ''; const st = [d.accord_remise, d.accord_encours].filter(Boolean).map((a) => a.statut);
+    return st.includes('demande') && d.etat === 'brouillon' ? 'demande' : st.includes('refuse') ? 'refuse' : st.includes('accorde') || d.etat !== 'brouillon' ? 'accorde' : ''; };
+  function boutonsAccord(m, ouvrir = '') {
+    const e = etatAccordDoc(docDeLien(m.lien));
+    const b = e === 'demande' ? (estValideur() ? `<button type="button" class="btn-verre petit" data-accord="${m.id}" data-oui="1">✓ Confirmer</button><button type="button" class="btn-verre petit" data-accord="${m.id}">✕ Refuser</button>` : '<span class="attente-controle">En attente de l’accord</span>')
+      : e === 'accorde' ? '<span class="ok-controle">✓ Accord donné</span>' : e === 'refuse' ? '<span class="attente-controle">⛔ Refusé</span>' : '';
+    return ouvrir || b ? `<div class="actions-carte">${ouvrir}${b}</div>` : '';
+  }
+  async function deciderAccord(m, oui, motif) {
+    const [tete, , id] = String(m.lien.route || '').split('/'); const cle = tete === 'cmd' ? 'commandes' : tete === 'prop' ? 'propositions' : '';
+    if (!cle || !id) throw new Error('document inconnu');
+    const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0');
+    for (let essai = 0; essai < 4; essai++) {
+      const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
+      const db = JSON.parse(await blob.text()); const rev = db._rev; db.compteurs = db.compteurs || {}; if (!Array.isArray(db.evenements)) db.evenements = [];
+      const d = (db[cle] || []).find((x) => x.id === id); if (!d) throw new Error('document introuvable (supprimé ?)');
+      if (etatAccordDoc(d) !== 'demande') throw new Error('déjà décidé (' + (d.etat !== 'brouillon' ? 'document validé' : 'plus de demande en attente') + ')');
+      const maintenant = new Date().toISOString(); const ancien = d.ref; const dec = oui ? { statut: 'accorde', decide_par: auteur, decide_le: maintenant } : { statut: 'refuse', decide_par: auteur, decide_le: maintenant, motif: motif || '' };
+      ['accord_remise', 'accord_encours'].forEach((k) => { if (d[k] && d[k].statut === 'demande') d[k] = { ...d[k], ...dec }; });
+      const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
+      const evts = [`Accord ${oui ? 'donné' : 'refusé'} par ${auteur} pour ${ancien}${!oui && motif ? ` : ${motif}` : ''} (téléphone)`];
+      if (oui) {
+        if (/^\(PROV/.test(d.ref || '')) { const c = tete === 'cmd' ? 'co' : 'pr'; db.compteurs[c] = (db.compteurs[c] || 0) + 1; d.ref = (tete === 'cmd' ? 'CO-' : 'PR-') + pad(db.compteurs[c], 8); }
+        if (tete === 'cmd') { d.etat = 'validee'; if (t.id && !t.client) { t.client = true; t.prospect = false; t.statut_prospect = 'fait'; t.modifie = maintenant; } }
+        else { const f = new Date((d.date || aujISO()) + 'T12:00:00'); f.setDate(f.getDate() + (+d.validite || 15)); d.etat = 'ouvert'; d.fin = jourISO(f); }
+        evts.push(`${tete === 'cmd' ? 'Commande client' : 'Proposition commerciale'} ${d.ref} validée avec l’accord de ${auteur}${ancien !== d.ref ? ` (brouillon ${ancien})` : ''}`);
+      }
+      d.modifie = maintenant; d.modifie_par = auteur;
+      evts.forEach((titre, i) => db.evenements.unshift({ id: 'ev' + Date.now().toString(36) + i, d: maintenant, par: auteur, tiers: d.tiers, objet: { type: tete, id }, titre }));
+      if (db.evenements.length > 600) db.evenements.length = 600;
+      db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const { data: b2 } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
+      if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
+      const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
+      if (e2) throw new Error(e2.message);
+      try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+      S.crm = db;
+      const lib = `${tete === 'cmd' ? 'Commande' : 'Devis'} ${d.ref}`;
+      const a = (d.accord_remise || d.accord_encours || {}).demande_par_id || m.de;
+      try { await inserer({ de: moi(), a, texte: oui ? `✅ Accord donné pour ${d.ref} : ${tete === 'cmd' ? 'la commande est validée' : 'le devis est validé'}.` : `⛔ Accord refusé pour ${d.ref}${motif ? ` : ${motif}` : ''}. Le document reste en brouillon.`, lien: { module: 'crm', route: m.lien.route, libelle: lib, reponse: true } }); } catch { /* décision enregistrée quand même */ }
+      return d.ref;
+    }
+    throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
+  }
   function actionsControle(m) {
     const ouvrir = docDeLien(m.lien) ? `<button type="button" class="btn-verre petit" data-ouvrir-doc="${esc(m.lien.route)}">Ouvrir ›</button>` : '';
     let ctrl = '';
+    if (m.lien.accord && m.a === moi()) return boutonsAccord(m, ouvrir);
     if (m.lien.controle && m.a === moi()) ctrl = dejaControle(m) ? '<span class="ok-controle">✓ Contrôlé</span>' : `<button type="button" class="btn-verre petit" data-controle="${m.id}">✓ Contrôlé</button>`;
     else if (m.lien.controle && m.de === moi()) { const r = reponseControle(m); ctrl = r ? `<span class="ok-controle">✓ Contrôlé par ${esc(nomDe(profil(m.a)).split(' ')[0])}</span>` : '<span class="attente-controle">En attente de contrôle</span>'; }
     return ouvrir || ctrl ? `<div class="actions-carte">${ouvrir}${ctrl}</div>` : '';
@@ -2305,6 +2356,14 @@
     }
     if (t.closest('[data-joindre]')) { app.querySelector('[data-fichier]').click(); return; }
     if (t.closest('[data-photo]')) { app.querySelector('[data-fichier-photo]').click(); return; }
+    const acc = t.closest('[data-accord]');
+    if (acc) { const m = S.messages.find((x) => x.id === acc.dataset.accord); if (!m) return; const oui = !!acc.dataset.oui;
+      let motif = '';
+      if (oui) { if (!window.confirm('Confirmer la remise et valider le document ? (commission 0 % sur les lignes hors limite)')) return; }
+      else { const r = window.prompt('Refuser : motif envoyé à la personne qui a demandé (facultatif)', ''); if (r === null) return; motif = r.trim(); }
+      acc.disabled = true;
+      try { const ref = await deciderAccord(m, oui, motif); toast(oui ? `Accord donné : ${ref} validé(e).` : `Refusé : ${ref} reste en brouillon.`); rendre(true); }
+      catch (er) { acc.disabled = false; toast('Non enregistré : ' + er.message); } return; }
     const ct = t.closest('[data-controle]');
     if (ct) { const m = S.messages.find((x) => x.id === ct.dataset.controle); if (!m) return; ct.disabled = true;
       try { await inserer({ de: moi(), a: m.de, texte: `✅ Contrôlé : ${m.lien.libelle || 'votre création'}. Merci !`, lien: { module: m.lien.module, route: m.lien.route, libelle: m.lien.libelle, reponse: true } }); } catch (er) { ct.disabled = false; toast('Non envoyé : ' + er.message); } return; }
