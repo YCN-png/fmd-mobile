@@ -79,7 +79,10 @@
   // Ventes comptées dans le CA, la marge, le top et les statistiques produits (24 nov. 2026) : commandes clients
   // + factures importées sans commande (import de l'historique, erp-historique.js) + avoirs (en négatif : un avoir baisse
   // le CA et la marge). Les factures « normales » viennent d'une commande : déjà comptées par elle.
-  D.ventes = (db) => [...(db.commandes || []), ...(db.factures || []).filter((f) => f.avoir || (f.importe && !f.cmd_importee)).map((f) => ({ ...f, etat: 'livree', facturee: true, vente_facture: true }))];
+  // 17/12/2026 : COMMANDES SEULEMENT partout (demande : « prends en compte que les commandes et non les factures, faut pas
+  // qu'il y ait un doublon » puis « la même partout ») : une vente facturée et aussi importée comme commande (ou facture
+  // importée sans « N° commande liée ») était comptée deux fois. Factures et avoirs ne comptent plus dans le CA / la marge.
+  D.ventes = (db) => db.commandes || [];
   D.tva = (doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0));
   D.ttc = (doc) => D.arrondi(D.ht(doc) + D.tva(doc));
   // Prix de revient (19 nov. 2026, signalé : « j'ai rajouté un prix d'achat et la marge ne s'est pas recalculée ») :

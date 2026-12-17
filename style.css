@@ -836,3 +836,7 @@ body.clavier .dock, body.clavier .flottant { display: none !important; }
   .cat-col { gap: 18px; }
   .cat-fiche-tete h1 { font-size: 30px; }
 }
+.cat-filtre-stock { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--ligne); background: rgba(255,255,255,0.04); font-size: 14px; font-weight: 600; cursor: pointer; }
+.cat-filtre-stock input { width: 20px; height: 20px; accent-color: #C9987D; margin: 0; }
+.cat-filtre-stock small { font-weight: 500; font-size: 12px; color: var(--texte-3); }
+.cat-filtre-stock:has(input:checked) { background: rgba(247,218,197,0.14); border-color: var(--ligne-forte); }

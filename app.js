@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.257"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.260"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1318,26 +1318,29 @@
   const PAGE_STK = 20;
   let jetonListe = 0;
   async function chargerListeStock() {
-    const cat = S.stkCat || 'tout'; const q = String(S.rechStock || '').trim(); const page = S.stkPage || 0; const cle = [cat, q, page].join('|');
+    const cat = S.stkCat || 'tout'; const q = String(S.rechStock || '').trim(); const page = S.stkPage || 0; const pos = !!S.stkPositif; const cle = [cat, q, page, pos].join('|');
     if (S.stkListe && S.stkListe.cle === cle && S.stkListe.etat !== 'erreur') return;
     const j = ++jetonListe; S.stkListe = { cle, etat: 'charge', items: (S.stkListe && S.stkListe.items) || [], total: (S.stkListe && S.stkListe.total) || 0 };
     if (q) { await new Promise((ok) => setTimeout(ok, 300)); if (j !== jetonListe) return; }
     try {
       let items; let total;
-      if (q || cat === 'vendus') { const tous = await chercherProduits(q, 200, cat); total = tous.length; items = tous.slice(page * PAGE_STK, page * PAGE_STK + PAGE_STK); }
+      if (q || cat === 'vendus') { const tous = (await chercherProduits(q, 200, cat)).filter((p) => !pos || (+p.stock || 0) > 0); total = tous.length; items = tous.slice(page * PAGE_STK, page * PAGE_STK + PAGE_STK); }
       else { // 15/12/2026 (0.4.236) : « count exact » + tri par référence + range() sur les 84 000 fiches = « statement timeout » (bug
         // vu sur la tablette). Pages lues « après le dernier id » (index, comme chargerStatsStock) ; total = nombre de références
         // des statistiques du stock (famille « Tout »), sinon « page suivante » tant qu'une page est pleine.
-        const fam = FAMILLES_DEVIS.find((x) => x[0] === cat); const cur = (S.stkCurseurs && S.stkCurseurs[cat]) || (S.stkCurseurs = { ...(S.stkCurseurs || {}), [cat]: [null] })[cat];
+        const fam = FAMILLES_DEVIS.find((x) => x[0] === cat); const cc = cat + (pos ? '+stock' : ''); const cur = (S.stkCurseurs && S.stkCurseurs[cc]) || (S.stkCurseurs = { ...(S.stkCurseurs || {}), [cc]: [null] })[cc];
         if (page > 0 && cur[page] === undefined) { S.stkPage = 0; S.stkListe = null; return chargerListeStock(); }
         let r = sb.from('crm_produits').select('id,data').eq('supprime', false);
         if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
+        // « En stock seulement » (17/12/2026, demande : « un filtre pour voir que les articles avec stock positif ») :
+        // index partiel crm_produits_en_stock (supabase/catalogue-en-stock.sql), sinon la base relit les 84 000 fiches.
+        if (pos) r = r.gt('data->stock', 0);
         if (cur[page]) r = r.gt('id', cur[page]);
         const { data, error } = await r.order('id').limit(PAGE_STK); if (error) throw new Error(error.message);
         const brut = (data || []).map((x) => x.data).filter((p) => p && p.id); if (brut.length) cur[page + 1] = (data[data.length - 1] || {}).id;
         items = brut.filter((p) => p.en_vente !== false); items.forEach((p) => { S.produitsCache[p.id] = p; });
         const plein = (data || []).length === PAGE_STK;
-        total = cat === 'tout' && STK.stats && !STK.stats.erreur && STK.stats.refs ? Math.max(STK.stats.refs, page * PAGE_STK + items.length) : page * PAGE_STK + items.length + (plein ? 1 : 0);
+        total = cat === 'tout' && !pos && STK.stats && !STK.stats.erreur && STK.stats.refs ? Math.max(STK.stats.refs, page * PAGE_STK + items.length) : page * PAGE_STK + items.length + (plein ? 1 : 0);
         S.stkSuite = plein; }
       if (j !== jetonListe) return; S.stkListe = { cle, etat: 'ok', items, total };
     } catch (e) { if (j !== jetonListe) return; S.stkListe = { cle, etat: 'erreur', items: [], total: 0 }; toast('Catalogue : ' + e.message); }
@@ -1521,12 +1524,13 @@
   }
   function listeCatalogue() {
     const cat = S.stkCat || 'tout';
-    const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
+    const pos = !!S.stkPositif; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && !pos && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
     const pager = tot > PAGE_STK || page > 0 || S.stkSuite ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b>${connu ? ` / ${nbPages}` : ''}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${(connu ? page + 1 >= nbPages : !S.stkSuite) ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
     const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-fiche-produit="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
     return `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tous les produits'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
       <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
-      ${LS.etat === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? '<p class="vide">Aucun produit trouvé.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
+      <label class="cat-filtre-stock"><input type="checkbox" data-stk-positif ${pos ? 'checked' : ''}><span>En stock seulement</span><small>stock supérieur à 0</small></label>
+      ${LS.etat === 'erreur' ? `<p class="vide">${pos ? 'Filtre « En stock » indisponible pour le moment.' : 'Catalogue indisponible.'}</p>` : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? `<p class="vide">${pos ? 'Aucun article en stock' + (cat !== 'tout' || S.rechStock ? ' ici' : '') + '.' : 'Aucun produit trouvé.'}</p>` : '<p class="vide">Chargement du catalogue…</p>'}`;
   }
   function pageStock() {
     const cat = S.stkCat || 'tout'; if (S.rechStock && (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat))) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
@@ -2403,6 +2407,7 @@
   });
   app.addEventListener('change', (e) => {
     if (e.target.matches('[data-art-cond]') && S.devis && S.devis.saisie) { S.devis.saisie.cond = e.target.checked; return; }
+    if (e.target.matches('[data-stk-positif]')) { S.stkPositif = e.target.checked; S.stkPage = 0; S.stkListe = null; rendre(true); return; }
     if (e.target.matches('[data-env-copie-moi]') && S.envoi) { S.envoi.copieMoi = e.target.checked; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
     const aq = e.target.closest('[data-ag-qui]'); if (aq) { const id = aq.dataset.agQui; AG.qui = aq.checked ? [...new Set([...AG.qui, id])] : AG.qui.filter((x) => x !== id); if (!AG.qui.length) AG.qui = [moi()]; try { localStorage.setItem('fmd-agenda-qui', JSON.stringify(AG.qui)); } catch { /* */ } AG.cle = ''; rendre(true); return; }
     if (e.target.matches('[data-fichier], [data-fichier-photo]')) { const f = [...e.target.files]; e.target.value = ''; envoyerFichiers(f); } });
