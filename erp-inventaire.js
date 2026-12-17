@@ -359,6 +359,19 @@
         try { await S.modifier((d) => appliquerRayonListe(d, id, groupe, nom, true)); relire(); ctx.notifier(`Rayon ${nom} ajouté (${groupe}).`); dessinerRayons(); } catch (err) { ctx.notifier(err.message); } });
       el.querySelector('[data-filtre-rayon]').addEventListener('click', () => { tout = !tout; dessinerComptes(); });
 
+      // Articles comptés en CARTES (17/12/2026, demande : « que ça affiche les produits comme sur les fiches produits, en plus
+      // petit : image, nom, référence, code-barres, fournisseur et la quantité, pour que ce soit plus visuel »).
+      // q = quantité comptée à cet endroit (étage) ou au total (vue « Voir tout », avec l'écart avec le logiciel).
+      const carte = (l, q, e, total) => { const p = fiches.get(l.produit) || {};
+        const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0));
+        const ou = total && l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
+        const cb = p.code_barres || l.code_barres || ''; const fourn = p.marque || '';
+        return `<button type="button" class="inv-carte" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || p.libelle || '')}">
+          <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${q > 1 ? 'pièces' : 'pièce'}</small></span></span>
+          <span class="inv-carte-c"><small class="inv-carte-ref">${esc(l.ref)}</small><b class="inv-carte-nom">${esc(l.libelle || p.libelle || '')}</b>
+            <span class="inv-carte-i"><span><i>Fournisseur</i>${fourn ? esc(fourn) : '—'}</span><span><i>Code-barres</i>${cb ? esc(cb) : '—'}</span></span>
+            ${total ? `<span class="inv-carte-p"><span>Logiciel ${nb(l.theo)}</span><span class="inv-ecart ${ecart < 0 ? 'moins' : ecart > 0 ? 'plus' : 'juste'}">${ecart ? signe(ecart) : '='}</span></span><small class="inv-carte-d">${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small>` : ''}</span></button>`; };
+
       const dessinerComptes = () => {
         relire();
         el.querySelector('[data-nb]').textContent = nb(x.lignes.length);
@@ -370,18 +383,14 @@
         if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
         if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
           const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && l.places[rayon] && Object.values(l.places[rayon]).some((q) => +q > 0)));
-          const tuile = (l, q, e) => `<button type="button" class="inv-tuile" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || '')}">${photo(fiches.get(l.produit), 'inv-tuile-ph')}<b>${nb(q)}</b><small>${esc(l.ref)}</small></button>`;
+          const tuile = (l, q, e) => carte(l, q, e);
           el.querySelector('[data-comptes]').innerHTML = `<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
             return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small></h4>
-              <div class="inv-etage-l">${a.map((l) => tuile(l, l.places[rayon][e], e)).join('') || '<span class="inv-etage-vide">—</span>'}</div></section>`; }).join('')}
-            ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small></h4><div class="inv-etage-l">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
+              <div class="inv-etage-l inv-cartes">${a.map((l) => tuile(l, l.places[rayon][e], e)).join('') || '<span class="inv-etage-vide">—</span>'}</div></section>`; }).join('')}
+            ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small></h4><div class="inv-etage-l inv-cartes">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
           return;
         }
-        el.querySelector('[data-comptes]').innerHTML = ls.length ? ls.map((l) => { const e = D.arrondi((+l.compte || 0) - (+l.theo || 0));
-          const ou = l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
-          return `<button type="button" class="inv-ligne" data-voir="${esc(l.produit)}">${photo(fiches.get(l.produit), 'inv-ligne-ph')}<span class="inv-ligne-n"><b>${esc(l.ref)}</b> ${esc(l.libelle || '')}<small>${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small></span>
-            <span class="inv-ligne-q"><b>${nb(tout || !l.rayons ? l.compte : l.rayons[rayon])}</b><small>${!tout && l.rayons && Object.keys(l.rayons).length > 1 ? `total ${nb(l.compte)} · ` : ''}logiciel ${nb(l.theo)}</small></span>
-            <span class="inv-ecart ${e < 0 ? 'moins' : e > 0 ? 'plus' : 'juste'}">${e ? signe(e) : '='}</span></button>`; }).join('')
+        el.querySelector('[data-comptes]').innerHTML = ls.length ? `<div class="inv-cartes">${ls.map((l) => carte(l, l.compte, 0, true)).join('')}</div>`
           : `<p class="inv-vide">${tout ? 'Scannez un premier article pour commencer.' : `Rien de compté dans le rayon ${esc(rayon)} pour l’instant : scannez le premier article.`}</p>`;
       };
 
