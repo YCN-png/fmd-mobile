@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.252"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.253"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -257,7 +257,7 @@
     const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
     const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
     const r = S.route;
-    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
+    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
     const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'notes' ? 'Nouvelle note' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
     const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart } : null;
@@ -271,7 +271,7 @@
     if (r === 'inventaire') placerInventaire();
     chargerImages();
     if (S.route === 'conv' && S.conv && document.visibilityState === 'visible') marquerLus(S.conv);
-    const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route === 'doc' ? 'commerce' : S.route;
+    const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route === 'doc' ? 'commerce' : S.route === 'produit' ? 'stock' : S.route;
     if (location.hash.slice(1) !== hRoute && ROUTES.test(hRoute)) history.replaceState(null, '', '#' + hRoute);
   }
   function aller(r) { S.route = r; S.feuille = null; rendre(); window.scrollTo(0, 0); }
@@ -372,7 +372,7 @@
   function dock() {
     const n = nonLus();
     const b = (r, nom, lib, autres = [], attr = '') => `<button type="button" ${attr || `data-aller="${r}"`} class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}">${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
-    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Stock')}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
+    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Clients', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Catalogue', ['produit'])}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
   }
   const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></header>`;
 
@@ -1213,7 +1213,7 @@
       S.produitsCache[id] = neuf; if (Array.isArray(S.produits)) S.produits = S.produits.map((x) => (x && String(x.id) === String(id) ? neuf : x));
       delete PH[id]; try { localStorage.removeItem('fmd-photo-' + id); } catch { /* */ }
       toast(choix ? 'Photo enregistrée sur la fiche de l’article.' : 'Compris : plus de proposition pour cet article.');
-      if (S.feuille && S.feuille.includes(`data-photo-prop="${esc(id)}"`)) feuilleProduit(id); else rendre(true);
+      rendre(true);
     } catch (e) { st.etat = avant === 'enreg' ? 'choix' : avant; majPhoto(id); toast('Photo : ' + (e.message || e)); }
   }
   // Clics des boutons de la question (renvoie true si le clic est traité)
@@ -1325,18 +1325,21 @@
       // fiches déjà passées (offset 23 000 : 3 s, au-delà : « statement timeout »). Même plafond de 30 pages qu'avant.
       let dernier = null;
       for (let i = 0; i < 30; i++) {
-        let r = sb.from('crm_produits').select('id,stock:data->stock,pmp:data->pmp,alerte:data->alerte,ev:data->en_vente,pu:data->fournisseurs->0->pu').eq('supprime', false).order('id').limit(1000);
+        let r = sb.from('crm_produits').select('id,stock:data->stock,pmp:data->pmp,alerte:data->alerte,ev:data->en_vente,ea:data->en_achat,pv:data->prix->0,pu:data->fournisseurs->0->pu').eq('supprime', false).order('id').limit(1000);
         if (dernier !== null) r = r.gt('id', dernier);
         const { data, error } = await r;
         if (error) throw new Error(error.message); l.push(...(data || [])); if (!data || data.length < 1000) break; dernier = data[data.length - 1].id;
       }
       const prods = l.filter((x) => x.ev !== false);
       const valeur = prods.reduce((s, x) => s + Math.max(0, +x.stock || 0) * (+x.pmp || +x.pu || 0), 0);
+      const vente = prods.reduce((s, x) => s + Math.max(0, +x.stock || 0) * (+x.pv || 0), 0);
+      // Répartition du catalogue (comme le PC, Espace produits) : en vente / en achat (absent = oui).
+      const parts = [['En vente et en achat', (x) => x.ev !== false && x.ea !== false, 'c1'], ['En vente seulement', (x) => x.ev !== false && x.ea === false, 'c2'], ['En achat seulement', (x) => x.ev === false && x.ea !== false, 'c3'], ['Hors vente et hors achat', (x) => x.ev === false && x.ea === false, 'c4']].map(([lib, f, c]) => ({ l: lib, v: l.filter(f).length, c }));
       const bas = prods.filter((x) => +x.alerte > 0 && (+x.stock || 0) < +x.alerte).sort((a, b) => (+a.stock || 0) / +a.alerte - (+b.stock || 0) / +b.alerte);
       // fiches complètes des produits à afficher (à réapprovisionner + derniers mouvements)
       const ids = [...new Set([...bas.slice(0, 12).map((x) => x.id), ...((S.crm && S.crm.mouvements) || []).slice(0, 8).map((m) => m.produit)])].filter((id) => id && !S.produitsCache[id]);
       if (ids.length) { const { data } = await sb.from('crm_produits').select('id,data').in('id', ids); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); }
-      STK.stats = { valeur, refs: prods.length, bas: bas.map((x) => x.id) };
+      STK.stats = { valeur, vente, parts, total: l.length, refs: prods.length, bas: bas.map((x) => x.id) };
     } catch (e) { STK.stats = STK.stats || { erreur: e.message }; }
     STK.chargement = false; if (S.route === 'stock') rendre(true);
   }
@@ -1407,40 +1410,124 @@
       const quoi = /^réception|commande fournisseur/i.test(mo) || m.nature === 'commande' ? 'réception' : refDoc || mo;
       return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(nom)}${quoi ? ' · ' + esc(quoi) : ''}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('')}</div>`;
   }
-  function pageStock() {
-    const cat = S.stkCat || 'tout'; if (S.rechStock && (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat))) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
-    chargerListeStock();
-    chargerStatsStock();
-    const l = S.produits; const st = STK.stats || {};
-    const carte = (p) => `<button type="button" class="ligne-produit${STK.sel === p.id ? ' choisie' : ''}" data-produit="${esc(p.id)}">${imageProduit(p)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b class="${enAlerte(p) ? 'bas' : ''}">${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`;
-    const nb = (v) => (STK.stats && !st.erreur ? String(v) : '…');
+  // ---------- Catalogue (17/12/2026, demande : « stock ça va être catalogue comme sur pc, un accueil avec les stats, un truc
+  // avec la liste des produits et quand je clique sur un produit ça me ramène sur la fiche produit »). Même découpage que
+  // CRM › Catalogue sur PC (js/erp-catalogue.js : Espace produits, Liste, Fiche). Route interne « stock » gardée (#stock,
+  // liens existants) : onglet Accueil (chiffres, ventes, répartition du catalogue, plus vendus, magasin 3D, réappro,
+  // mouvements) et onglet Produits (familles + pages de 20). Toucher un produit = page « fiche produit » (route « produit »).
+  const htLigneV = (l) => (+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100);
+  // Ventes comme le PC (D.ventes) : commandes hors brouillon / annulées + factures importées ou avoirs.
+  const ventesCat = () => { const db = S.crm || {};
+    return [...(db.commandes || []), ...(db.factures || []).filter((f) => f.avoir || (f.importe && !f.cmd_importee))].filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee'); };
+  const moisCles = (n) => { const d = new Date(); return Array.from({ length: n }, (_, i) => { const x = new Date(d.getFullYear(), d.getMonth() - (n - 1 - i), 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; }); };
+  const nomMois = (cle) => new Date(cle + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '');
+  function statsVentes(produitId) {
+    const cles = moisCles(6); const ca = cles.map(() => 0), qte = cles.map(() => 0); const top = {}; const docs = [];
+    const an = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d.toISOString().slice(0, 10); })();
+    let caAn = 0, qAn = 0;
+    ventesCat().forEach((c) => { const m = String(c.date || '').slice(0, 7); const i = cles.indexOf(m); let vu = false;
+      (c.lignes || []).forEach((l) => { if (!l.produit || (produitId && l.produit !== produitId)) return; const h = htLigneV(l), q = +l.qte || 0;
+        if (i >= 0) { ca[i] += h; qte[i] += q; } if (String(c.date || '') >= an) { caAn += h; qAn += q; if (!produitId) top[l.produit] = (top[l.produit] || 0) + q; } vu = true; });
+      if (produitId && vu) docs.push(c); });
+    const plus = Object.entries(top).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return { cles, ca, qte, caAn, qAn, plus, docs: docs.sort((a, b) => String(b.date).localeCompare(String(a.date))) };
+  }
+  // Petit histogramme (barres en CSS) : 6 mois, valeur au survol / sous la barre du mois en cours.
+  const barresMois = (cles, vals, fmt) => { const mx = Math.max(...vals, 0);
+    return `<div class="cat-barres" role="img" aria-label="${esc(cles.map((c, i) => nomMois(c) + ' : ' + fmt(vals[i])).join(', '))}">${cles.map((c, i) => `<div class="b${i === cles.length - 1 ? ' cour' : ''}" title="${esc(nomMois(c) + ' : ' + fmt(vals[i]))}"><span class="v">${vals[i] ? esc(fmt(vals[i])) : ''}</span><i style="height:${mx ? Math.max(3, Math.round((vals[i] / mx) * 100)) : 3}%"></i><small>${esc(nomMois(c))}</small></div>`).join('')}</div>`; };
+  const eurosCourt = (n) => (Math.abs(n) >= 10000 ? `${Math.round(n / 1000).toLocaleString('fr-FR')} k€` : euros(n));
+  // Fiches complètes à afficher (plus vendus, mouvements…) : lues une fois sur le serveur, puis l'écran est redessiné.
+  const fichesEnCours = new Set();
+  async function chargerFiches(ids) {
+    const l = [...new Set(ids)].filter((id) => id && !S.produitsCache[id] && !fichesEnCours.has(id)); if (!l.length) return;
+    l.forEach((id) => fichesEnCours.add(id));
+    try { const { data } = await sb.from('crm_produits').select('id,data').in('id', l); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } catch { /* affiché sans la fiche */ }
+    l.forEach((id) => fichesEnCours.delete(id)); if (S.route === 'stock' || S.route === 'produit') rendre(true);
+  }
+  function ongletsCatalogue(vue) {
+    return `<div class="cat-onglets" role="tablist" aria-label="Catalogue">${[['accueil', 'Accueil'], ['produits', 'Produits']].map(([k, n]) => `<button type="button" role="tab" aria-selected="${vue === k}" class="${vue === k ? 'actif' : ''}" data-cat-vue="${k}">${n}</button>`).join('')}</div>`;
+  }
+  function accueilCatalogue() {
+    const st = STK.stats || {}; const pret = STK.stats && !st.erreur; const nb = (v) => (pret ? v : '…');
     const kpis = `<div class="stk-kpis">
-        <section class="widget chaud kpi valeur"><small class="etq">Valeur du stock</small><b class="gros">${STK.stats && !st.erreur ? euros(st.valeur) : '…'}</b><small>au prix de revient · ${nb((st.refs || 0).toLocaleString('fr-FR'))} références</small></section>
+        <section class="widget chaud kpi valeur"><small class="etq">Valeur du stock</small><b class="gros">${pret ? euros(st.valeur) : '…'}</b><small>au prix de revient · ${nb((st.refs || 0).toLocaleString('fr-FR'))} références${pret && st.vente ? ` · ${euros(st.vente)} au prix de vente${margeCachee ? '' : ` · marge potentielle ${euros(st.vente - st.valeur)}`}` : ''}</small></section>
         <section class="widget kpi"><span class="ic alerte">${ico('alerte', 20)}</span><div><b class="gros">${nb((st.bas || []).length)}</b><small>produits sous le seuil d’alerte</small></div></section>
         <section class="widget kpi"><span class="ic route">${ico('camion', 20)}</span><div><b class="gros">${S.crm ? commandesEnRoute() : '—'}</b><small>commandes fournisseurs en route</small></div></section></div>`;
-    // Liste de tout le stock (15/12/2026, demande : « quand je vais dans Stock j'aimerais avoir toute la liste du stock comme quand
-    // je recherche un article dans devis ou commande ») : mêmes familles et mêmes cartes que le devis, sous les chiffres du stock.
-    // Toucher une carte = fiche du produit (stock, emplacement, Commander) ; « Voir plus » affiche 60 articles de plus.
-    void carte; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
+    const v = statsVentes(); chargerFiches(v.plus.map(([id]) => id));
+    const ventesW = `<section class="widget cat-ventes"><div class="tete"><h2>Ventes HT</h2><small>6 derniers mois</small></div>${S.crm ? barresMois(v.cles, v.ca, eurosCourt) : '<p class="vide">Chargement…</p>'}
+        <div class="cat-chiffres"><span><b>${euros(v.ca[v.ca.length - 1])}</b><small>ce mois-ci</small></span><span><b>${v.qte[v.qte.length - 1].toLocaleString('fr-FR')}</b><small>articles vendus ce mois-ci</small></span><span><b>${euros(v.caAn)}</b><small>sur 12 mois</small></span></div></section>`;
+    const parts = pret && st.parts ? st.parts : null; const tot = parts ? parts.reduce((s, x) => s + x.v, 0) : 0;
+    const repart = `<section class="widget cat-repart"><div class="tete"><h2>Catalogue</h2><small>${pret ? (st.total || 0).toLocaleString('fr-FR') + ' produits' : '…'}</small></div>
+        ${parts && tot ? `<div class="cat-pile">${parts.filter((x) => x.v).map((x) => `<i class="${x.c}" style="flex:${x.v}" title="${esc(x.l)} : ${x.v.toLocaleString('fr-FR')}"></i>`).join('')}</div>
+        <ul class="cat-legende">${parts.map((x) => `<li><span class="pt ${x.c}"></span>${esc(x.l)}<b>${x.v.toLocaleString('fr-FR')}</b></li>`).join('')}</ul>` : `<p class="vide">${st.erreur ? 'Indisponible : ' + esc(st.erreur) : 'Chargement…'}</p>`}</section>`;
+    const plus = `<section class="widget cat-plus"><div class="tete"><h2>Les plus vendus</h2><small>12 derniers mois</small></div>${v.plus.length ? `<div class="convs">${v.plus.map(([id, q], i) => { const p = S.produitsCache[id];
+        return `<button type="button" class="ligne-produit" data-fiche-produit="${esc(id)}"><span class="rang">${i + 1}</span>${p ? imageProduit(p, 44) : `<span class="vignette-vide">${ico('stock', 16)}</span>`}<span class="txt"><b>${esc(p ? p.libelle || p.ref : 'Produit')}</b><small>${esc(p ? p.ref || '' : '')}</small></span><span class="droite"><b>${q.toLocaleString('fr-FR')}</b><small>vendus</small></span></button>`; }).join('')}</div>` : `<p class="vide">${S.crm ? 'Aucune vente sur 12 mois.' : 'Chargement…'}</p>`}</section>`;
+    return `${kpis}<div class="cat-grille">${ventesW}${repart}${plus}</div>
+      <div class="stk-grille">${blocMagasin()}<section class="widget stk-reappro">${blocReappro()}${blocMouvements()}</section></div>`;
+  }
+  function listeCatalogue() {
+    const cat = S.stkCat || 'tout';
+    const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
     const pager = tot > PAGE_STK || page > 0 || S.stkSuite ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b>${connu ? ` / ${nbPages}` : ''}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${(connu ? page + 1 >= nbPages : !S.stkSuite) ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
-    const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-stk-fiche="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
-    const liste = `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tout le stock'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
+    const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-fiche-produit="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
+    return `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tous les produits'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
       <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
       ${LS.etat === 'erreur' ? '<p class="vide">Catalogue indisponible.</p>' : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? '<p class="vide">Aucun produit trouvé.</p>' : '<p class="vide">Chargement du catalogue…</p>'}`;
-    return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Stock</h1></div>
-        <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Où est ce produit ? (réf., nom, code-barres)" aria-label="Chercher un produit"></label>
-        <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
-      ${S.rechStock ? '' : kpis}
-      ${liste}
-      <div class="stk-grille">${blocMagasin()}${S.rechStock ? '' : `<section class="widget stk-reappro">${blocReappro()}${blocMouvements()}</section>`}</div>`;
   }
-  function feuilleProduit(id) {
-    const p = S.produitsCache[id]; if (!p) return;
-    const empl = emplacements(p);
-    ouvrirFeuille(`<div style="display:flex;gap:14px;align-items:center">${imageProduit(p, 84)}<div><h3>${esc(p.libelle || p.ref)}</h3><p class="vide" style="padding:0">${esc([p.ref, p.marque, p.code_barres].filter(Boolean).join(' · '))}</p></div></div>
-      ${blocPhoto(p)}<div class="pastilles"><span class="pastille">${(+p.stock || 0).toLocaleString('fr-FR')} en stock</span>${+p.alerte ? `<span class="pastille neutre">seuil ${p.alerte}</span>` : ''}<span class="pastille neutre">${euros(prixNet(p))} HT</span></div>
-      <div><b style="font-size:14px">Emplacement</b><p class="vide" style="padding:4px 0">${empl.length ? empl.map(esc).join('<br>') : 'Pas encore rangé dans le magasin 3D.'}</p></div>
-      ${enAlerte(p) ? `<button class="btn-metal" type="button" data-commander="${esc(p.id)}">Commander</button>` : ''}<button class="btn-verre" type="button" data-fermer>Fermer</button>`);
+  function pageStock() {
+    const cat = S.stkCat || 'tout'; if (S.rechStock && (!S.produitsCharges || (S.produitsFam && S.produitsFam !== cat))) { if (S.produitsFam !== cat) { S.produitsFam = cat; S.produitsCharges = false; } lancerRechercheStock(); }
+    const vue = S.rechStock ? 'produits' : S.catVue || 'accueil';
+    if (vue === 'produits') chargerListeStock();
+    chargerStatsStock();
+    return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Catalogue</h1></div>
+        <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit (réf., nom, code-barres)" aria-label="Chercher un produit"></label>
+        <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
+      ${ongletsCatalogue(vue)}
+      ${vue === 'produits' ? listeCatalogue() : accueilCatalogue()}`;
+  }
+  // Fiche produit (page entière, comme CRM › Catalogue › fiche sur PC) : photo, prix, stock et emplacement (magasin 3D),
+  // ventes, mouvements, fournisseurs, textes (description, utilisation, caractéristiques, avantages), remises par quantité.
+  async function ouvrirFicheProduit(id) {
+    if (!id) return; if (S.route !== 'produit') S.ficheRetour = S.route === 'doc' ? 'stock' : S.route; S.catProduit = id; S.feuille = null; S.route = 'produit'; rendre(); window.scrollTo(0, 0);
+    if (!S.produitsCache[id]) { try { const { data } = await sb.from('crm_produits').select('id,data').eq('id', id).maybeSingle(); if (data && data.data) S.produitsCache[id] = data.data; } catch { /* */ } if (S.route === 'produit') rendre(true); }
+    lancerPhoto(id);
+  }
+  function pageProduit() {
+    const p = S.produitsCache[S.catProduit]; const retour = `<button type="button" class="retour" data-fiche-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button>`;
+    if (!p) return `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour}<div><small>Catalogue</small><h1>Fiche produit</h1></div></div></header><p class="vide">Chargement de la fiche…</p>`;
+    const st = +p.stock || 0; const empl = (p.emplacements3d || []).filter((e) => e && e.rayon); const net = prixNet(p); const pr = prixRevient(p);
+    const v = statsVentes(p.id); const db = S.crm || {};
+    const mvts = (db.mouvements || []).filter((m) => m.produit === p.id).slice(0, 6);
+    const paliers = (p.remises_qte || []).filter((q) => +q.qte > 0 && +q.remise > 0).sort((m, n) => m.qte - n.qte);
+    const desc = String(p.description || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    const ligne = (t, x) => `<div class="ligne-prix"><span>${t}</span><b>${x}</b></div>`;
+    const etatStock = st <= 0 ? ['rupture', 'Rupture de stock'] : enAlerte(p) ? ['alerte', `${st.toLocaleString('fr-FR')} en stock · à recommander`] : ['ok', `${st.toLocaleString('fr-FR')} en stock`];
+    const fourn = (p.fournisseurs || []).filter(Boolean);
+    const heure = (d) => { const x = new Date(d); return isNaN(x) ? '' : x.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: '2-digit' }); };
+    return `<header class="entete cat-fiche-tete"><div style="display:flex;align-items:flex-end;gap:12px;min-width:0">${retour}<div style="min-width:0"><small>Catalogue · ${esc(p.ref || '')}</small><h1>${esc(p.libelle || p.ref)}</h1></div></div></header>
+      <div class="cat-fiche"><div class="cat-col">
+        <section class="widget cat-visuel"><div class="visuel">${imageProduit(p, 260)}</div>${blocPhoto(p)}
+          <div class="pastilles"><span class="pastille cat-etat ${etatStock[0]}">${esc(etatStock[1])}</span>${p.en_vente === false ? '<span class="pastille neutre">Hors vente</span>' : ''}${p.marque ? `<span class="pastille neutre">${esc(p.marque)}</span>` : ''}</div>
+          <p class="cat-ids">${esc([p.ref && 'Réf. ' + p.ref, p.code_barres && 'Code-barres ' + p.code_barres].filter(Boolean).join(' · '))}</p></section>
+        <section class="widget chaud cat-prix"><div class="tete"><h2>Prix</h2>${boutonMarge()}</div>
+          ${ligne('Prix net HT', euros(net))}${promoActive(p) ? ligne('Prix promo HT', euros(+p.prix_promo) + (p.promo_au ? ` <small>jusqu’au ${new Date(p.promo_au + 'T12:00:00').toLocaleDateString('fr-FR')}</small>` : '')) : ''}${ligne('Prix TTC', euros(net * 1.2))}
+          ${margeCachee ? '' : `${ligne('Prix de revient', pr ? euros(pr) : '—')}${pr && net ? ligne('Marge', `${euros(net - pr)} · coef. ${(net / pr).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}`) : ''}`}
+          <div class="remises-qte">${blocPaliers(paliers, 0)}</div></section>
+        <section class="widget cat-fourn"><div class="tete"><h2>Fournisseurs</h2></div>${fourn.length ? fourn.map((f) => { const t = tiersDe(f.tiers); return `<div class="ligne-prix"><span>${esc((t && t.nom) || p.marque || 'Fournisseur')}${f.ref ? ` <small>réf. ${esc(f.ref)}</small>` : ''}</span><b>${margeCachee || !+f.pu ? '' : euros(f.pu) + ' HT'}${+f.delai ? ` <small>${f.delai} j</small>` : ''}</b></div>`; }).join('') : '<p class="vide">Aucun fournisseur sur la fiche.</p>'}</section>
+        </div><div class="cat-col">
+        <section class="widget cat-stock"><div class="tete"><h2>Stock et emplacement</h2></div>
+          <div class="cat-chiffres"><span><b class="${enAlerte(p) || st <= 0 ? 'bas' : ''}">${st.toLocaleString('fr-FR')}</b><small>en stock</small></span><span><b>${+p.alerte ? (+p.alerte).toLocaleString('fr-FR') : '—'}</b><small>seuil d’alerte</small></span></div>
+          <p class="vide" style="padding:4px 0">${empl.length ? empl.map((e) => esc(lieuTexte(e)) + (e.qte ? ` (${e.qte})` : '')).join('<br>') : 'Pas encore rangé dans le magasin 3D.'}</p>
+          ${empl.length ? `<div class="mg-zone petit">${dessinMagasin(new Set(empl.map((e) => e.rayon)), empl[0].rayon)}</div>` : ''}
+          ${enAlerte(p) || st <= 0 ? `<button class="btn-metal" type="button" data-commander="${esc(p.id)}">Commander</button>` : ''}</section>
+        <section class="widget cat-ventes"><div class="tete"><h2>Ventes</h2><small>6 derniers mois</small></div>${barresMois(v.cles, v.qte, (n) => n.toLocaleString('fr-FR'))}
+          <div class="cat-chiffres"><span><b>${v.qAn.toLocaleString('fr-FR')}</b><small>vendus sur 12 mois</small></span><span><b>${euros(v.caAn)}</b><small>CA HT sur 12 mois</small></span></div>
+          ${v.docs.length ? `<div class="convs">${v.docs.slice(0, 4).map((d) => { const t = tiersDe(d.tiers); const q = (d.lignes || []).filter((l) => l.produit === p.id).reduce((s, l) => s + (+l.qte || 0), 0); const k = (db.commandes || []).includes(d) ? 'commandes' : 'factures';
+            const tag = k === 'commandes' ? 'button' : 'div'; return `<${tag} ${k === 'commandes' ? `type="button" data-voir-doc="commandes:${esc(d.id)}"` : ''} class="conv"><span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${q.toLocaleString('fr-FR')} vendu${q > 1 ? 's' : ''}</small></span></${tag}>`; }).join('')}</div>` : ''}</section>
+        <section class="widget cat-mvts"><div class="tete"><h2>Derniers mouvements</h2></div>${mvts.length ? mvts.map((m) => { const q = +m.qte || 0; return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(m.motif || '')}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('') : '<p class="vide">Aucun mouvement.</p>'}</section>
+        </div>
+        <section class="widget article-desc cat-textes">${textesArticle(p, desc)}</section>
+      </div>`;
   }
   // « Commander » : fournisseur principal de la fiche (Tiers du CRM), quantité conseillée, appel ou e-mail prérempli.
   // La commande fournisseur (PO) elle-même reste créée sur le PC.
@@ -1481,10 +1568,9 @@
     const vm = t.closest('[data-vue-magasin]'); if (vm) { STK.vue = vm.dataset.vueMagasin; try { localStorage.setItem('fmd-stock-vue', STK.vue); } catch { /* */ } rendre(true); return true; }
     const ry = t.closest('[data-rayon]'); if (ry) { STK.rayon = STK.rayon === ry.dataset.rayon ? null : ry.dataset.rayon; rendre(true); return true; }
     const vr = t.closest('[data-voir-rayon]'); if (vr) { const id = vr.dataset.voirRayon; feuilleListe('Rayon ' + id, S.produits.filter((p) => (p.emplacements3d || []).some((e) => e && e.rayon === id)).map((p) => p.id)); return true; }
-    const sf = t.closest('[data-stk-fiche]'); if (sf) { feuilleProduit(sf.dataset.stkFiche); return true; }
+    const cv = t.closest('[data-cat-vue]'); if (cv) { S.catVue = cv.dataset.catVue; if (S.rechStock) { S.rechStock = ''; S.produits = []; S.produitsCharges = false; } rendre(); window.scrollTo(0, 0); return true; }
     const sfa = t.closest('[data-stk-famille]'); if (sfa) { S.stkCat = sfa.dataset.stkFamille; S.stkPage = 0; S.produitsCharges = false; S.produits = []; rendre(true); return true; }
-    const sp = t.closest('[data-stk-page]'); if (sp && !sp.disabled) { S.stkPage = Math.max(0, +sp.dataset.stkPage || 0); rendre(true); const g = app.querySelector('.stk-kpis') || app.querySelector('.groupe'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
-    const fp = t.closest('[data-produit]'); if (fp) { STK.sel = fp.dataset.produit; STK.rayon = null; rendre(true); const m = app.querySelector('.stk-magasin'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
+    const sp = t.closest('[data-stk-page]'); if (sp && !sp.disabled) { S.stkPage = Math.max(0, +sp.dataset.stkPage || 0); rendre(true); const g = app.querySelector('.groupe'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
     if (t.closest('[data-tout-reappro]')) { feuilleListe('À réapprovisionner', (STK.stats && STK.stats.bas) || []); return true; }
     if (t.closest('[data-scanner]')) { ouvrirScanner(); return true; }
     return false;
@@ -2176,9 +2262,9 @@
     const nd = t.closest('[data-nouveau-doc]'); if (nd) { if (S.devis && S.devis.lignes.length && !window.confirm(S.devis.type === 'cmd' ? 'Une commande est en cours. L\'abandonner pour en commencer une nouvelle ?' : 'Un devis est en cours. L\'abandonner pour en commencer un nouveau ?')) return; nouveauDevis(null, nd.dataset.nouveauDoc); return; }
     const cf = t.closest('[data-com-filtre]'); if (cf) { S.comFiltre = cf.dataset.comFiltre; rendre(true); return; }
     if (clicAgenda(t, e)) return;
-    const ap = t.closest('[data-acc-produit]'); if (ap) { S.route = 'stock'; S.rechStock = ''; STK.sel = ap.dataset.accProduit; STK.rayon = null; S.produitsCharges = false; S.rechAccueil = ''; rendre(); window.scrollTo(0, 0); return; }
+    const ap = t.closest('[data-acc-produit]'); if (ap) { S.rechAccueil = ''; ouvrirFicheProduit(ap.dataset.accProduit); return; }
     if (t.closest('[data-toutes-commandes]')) { feuilleCommandes(); return; }
-    if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; rendre(); ouvrirScanner(); return; }
+    if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; S.catVue = 'produits'; rendre(); ouvrirScanner(); return; }
     const vd = t.closest('[data-voir-doc]'); if (vd) { ouvrirDoc(vd.dataset.voirDoc); return; }
     const dl = t.closest('[data-doc-lie]'); if (dl) { ouvrirDoc(dl.dataset.docLie, true); return; }
     if (t.closest('[data-modifier-doc]')) { if (S.doc) modifierDoc(S.doc); return; }
@@ -2199,7 +2285,8 @@
       try { await supprimerPrixClient(S.client, f.dataset.formPxc); S.feuille = null; rendre(true); toast('Prix client supprimé (aussi sur le PC).'); } catch (er) { toast('Non supprimé : ' + er.message); } return; }
     const fc = t.closest('[data-fiche-client]'); if (fc) { S.client = fc.dataset.ficheClient; S.route = 'client'; rendre(); window.scrollTo(0, 0); return; }
     if (clicStock(t)) return;
-    const fo = t.closest('[data-fiche-produit]'); if (fo) { feuilleProduit(fo.dataset.ficheProduit); lancerPhoto(fo.dataset.ficheProduit); return; }
+    const fo = t.closest('[data-fiche-produit]'); if (fo && !t.closest('[data-zoom]')) { ouvrirFicheProduit(fo.dataset.ficheProduit); return; }
+    if (t.closest('[data-fiche-retour]')) { aller(S.ficheRetour && S.ficheRetour !== 'produit' ? S.ficheRetour : 'stock'); return; }
     const cm = t.closest('[data-commander]'); if (cm) { feuilleCommander(cm.dataset.commander); return; }
     if (await clicDevis(t)) return;
     if (t.closest('[data-nouveau-rdv]')) { feuilleRdv(); return; }
