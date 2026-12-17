@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.262"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.263"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -918,11 +918,15 @@
   // ---------- clients ----------
   function pageClients() {
     const q = normaliser(S.rechClients);
-    const l = ((S.crm && S.crm.tiers) || []).filter((t) => (t.client || t.prospect) && (!q || normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)))
+    // Filtre Tous / Clients / Prospects (17/12/2026, demande : « les tri client/prospect fait sur l'appli aussi », comme CRM › Tiers sur PC).
+    const nat = S.clientsNat || 'tous'; const tous = ((S.crm && S.crm.tiers) || []).filter((t) => t.client || t.prospect);
+    const deNat = (t, k) => (k === 'C' ? t.client : k === 'P' ? t.prospect && !t.client : true);
+    const l = tous.filter((t) => deNat(t, nat) && (!q || normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)))
       .sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 80);
     return `${entete('CRM', 'Clients')}
       ${boutonsNouveauTiers()}
       <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="clients" value="${esc(S.rechClients)}" placeholder="Nom, ville, téléphone…" aria-label="Rechercher un client"></label>
+      ${S.crm ? `<div class="puces" role="group" aria-label="Clients ou prospects">${[['tous', 'Tous'], ['C', 'Clients'], ['P', 'Prospects']].map(([k, n]) => `<button type="button" data-clients-nat="${k}" class="${nat === k ? 'actif' : ''}" aria-pressed="${nat === k}">${n} · ${tous.filter((t) => deNat(t, k)).length}</button>`).join('')}</div>` : ''}
       <section class="widget">${!S.crm ? '<p class="vide">CRM indisponible (pas de connexion au serveur).</p>' : l.length ? `<div class="convs">${l.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.prospect && !t.client ? 'Prospect' : 'Client', t.ville, t.tel].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun client trouvé.</p>'}</section>`;
   }
   function pageClient() {
@@ -2336,6 +2340,7 @@
     if (t.closest('[data-nouvelle-commande]')) { nouveauDevis(t.closest('[data-nouvelle-commande]').dataset.nouvelleCommande || null, 'cmd'); return; }
     const nt = t.closest('[data-nouveau-tiers]'); if (nt) { feuilleTiers(null, nt.dataset.nouveauTiers, nt.hasAttribute('data-pour-devis')); return; }
     const mt = t.closest('[data-modifier-tiers]'); if (mt) { feuilleTiers(mt.dataset.modifierTiers); return; }
+    const cnat = t.closest('[data-clients-nat]'); if (cnat) { S.clientsNat = cnat.dataset.clientsNat; rendre(true); return; }
     const dfl = t.closest('[data-docs-filtre]'); if (dfl) { S.docsFiltre = dfl.dataset.docsFiltre; rendre(true); return; }
     const pxb = t.closest('[data-prix-client]'); if (pxb) { feuillePrixClient(pxb.dataset.prixClient || null); return; }
     const pxch = t.closest('[data-pxc-choisir]'); if (pxch) { feuillePrixClient(pxch.dataset.pxcChoisir); return; }
