@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.253"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.254"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1322,9 +1322,11 @@
     try {
       const l = [];
       // 14/12/2026 : pages lues « après le dernier id » (index) au lieu de range() : avec offset, Postgres relisait toutes les
-      // fiches déjà passées (offset 23 000 : 3 s, au-delà : « statement timeout »). Même plafond de 30 pages qu'avant.
+      // fiches déjà passées (offset 23 000 : 3 s, au-delà : « statement timeout »).
+      // 17/12/2026 : plafond de 30 pages (= 30 000 articles) retiré, demande : « pourquoi j'ai que 30000 article sur tablette ? » ;
+      // tout le catalogue est lu (84 000 fiches = 85 pages), garde-fou à 500 pages.
       let dernier = null;
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 500; i++) {
         let r = sb.from('crm_produits').select('id,stock:data->stock,pmp:data->pmp,alerte:data->alerte,ev:data->en_vente,ea:data->en_achat,pv:data->prix->0,pu:data->fournisseurs->0->pu').eq('supprime', false).order('id').limit(1000);
         if (dernier !== null) r = r.gt('id', dernier);
         const { data, error } = await r;
