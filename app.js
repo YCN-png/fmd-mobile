@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.281"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.282"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -901,6 +901,7 @@
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
+      if (!(await verifierEnvoiCRM(db._rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       const lib = `${tete === 'cmd' ? 'Commande' : 'Proposition commerciale'} ${d.ref}`;
@@ -1217,9 +1218,21 @@
   }
   // Écrit dans crm/crm.json comme le PC (relecture avant envoi, _rev / _parent, événement crm pour que les PC relisent).
   // 18/12/2026 : écritures en cours comptées (S.ecritures) : la mise à jour automatique attend qu'elles soient finies.
+  // 18/12/2026 (« sur l'inventaire, quand je scanne une nouvelle réf ça supprime celle d'avant ») : deux enregistrements
+  // lancés coup sur coup (douchette rapide) lisaient la même version et le 2e écrasait le 1er. Les écritures passent
+  // maintenant une par une (file d'attente), et chaque envoi est vérifié après coup (verifierEnvoiCRM).
+  let fileCRM = Promise.resolve();
   async function modifierCRM(maj) {
     S.ecritures = (S.ecritures || 0) + 1;
-    try { return await modifierCRM1(maj); } finally { S.ecritures--; }
+    const tour = fileCRM.then(() => modifierCRM1(maj)); fileCRM = tour.catch(() => {});
+    try { return await tour; } finally { S.ecritures--; }
+  }
+  // Un autre poste a pu enregistrer au même instant par-dessus notre version (sa version ne part pas de la nôtre) :
+  // false → la modification est refaite sur la nouvelle version au lieu d'être perdue.
+  async function verifierEnvoiCRM(rev) {
+    await new Promise((ok) => setTimeout(ok, 350));
+    const { data: b3 } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (!b3) return true;
+    try { const v = JSON.parse(await b3.text()); return v._rev === rev || v._parent === rev; } catch { return true; }
   }
   async function modifierCRM1(maj) {
     for (let essai = 0; essai < 4; essai++) {
@@ -1231,6 +1244,7 @@
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
+      if (!(await verifierEnvoiCRM(db._rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db; return r;
     }
@@ -2038,6 +2052,7 @@
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
+      if (!(await verifierEnvoiCRM(db._rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       let envoye = false;
@@ -2372,6 +2387,7 @@
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
+      if (!(await verifierEnvoiCRM(db._rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       if (neuf && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
