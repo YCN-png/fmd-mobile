@@ -274,8 +274,9 @@
   // moins que le compteur « pr_suite » / « co_suite » (n° des documents supprimés pas réutilisés). Sans import : PR-… / CO-….
   // Factures ajoutées le 18/12 (demande : « la FA-00000001 aurait dû être la suite… garde cet ordre ») : FA-00000001… importées
   // de l'ancien logiciel (334) → les factures créées ici passent après (FA-00000335…). Avoirs (AV-…) : autre modèle, pas touchés.
-  const SUITE = { pr: { k: 'propositions', imp: (d) => !!d.import_lot }, co: { k: 'commandes', imp: (d) => !!d.importe }, fa: { k: 'factures', imp: (d) => !!d.importe } };
-  const NOM_SUITE = { pr: ['Proposition commerciale', 'prop'], co: ['Commande client', 'cmd'], fa: ['Facture', 'fact'] };
+  const SUITE = { pr: { k: 'propositions', imp: (d) => !!d.import_lot }, co: { k: 'commandes', imp: (d) => !!d.importe }, fa: { k: 'factures', imp: (d) => !!d.importe },
+    av: { k: 'factures', imp: (d) => !!d.importe && /^AV/i.test(String(d.ref || '')) } }; // avoirs : AV-00000019… après les importés
+  const NOM_SUITE = { pr: ['Proposition commerciale', 'prop'], co: ['Commande client', 'cmd'], fa: ['Facture', 'fact'], av: ['Avoir', 'fact'] };
   const decouper = (ref) => { ref = String(ref || '').trim();
     const m = /^([A-Za-z]+)(\d{4})-(\d+)$/.exec(ref); if (m) return { cle: 'L' + m[1].toUpperCase(), lettres: m[1].toUpperCase(), n: +m[3], l: m[3].length };
     const g = /^(.*?\D)(\d+)$/.exec(ref); return g && !/^\(PROV/.test(ref) ? { cle: 'F' + g[1], fixe: g[1], n: +g[2], l: g[2].length } : null; };
@@ -338,7 +339,12 @@
   D.prochaineRef = (db, type, date) => {
     db.compteurs = db.compteurs || {};
     const ms = D.modeleSuite(db, type); if (ms) { const c = db.compteurs; const n = suiteN(db, type, ms) + 1; c[type + '_suite'] = n; return refModele(ms, n, date); }
-    const c = db.compteurs; c[type] = (c[type] || 0) + 1; const n = c[type];
+    const c = db.compteurs;
+    // Commandes fournisseurs / retours (18/12/2026 : « pareil pour les commandes fournisseurs ») : compteur jamais plus de
+    // SAUT_MAX au-dessus du plus grand n° réel → pas de saut de numérotation.
+    const PLAT = { po: ['achats', /^PO\d{4}-(\d+)$/], rf: ['retours', /^RF\d{4}-(\d+)$/] }[type];
+    if (PLAT) { const vrai = (db[PLAT[0]] || []).reduce((x, d) => { const m = PLAT[1].exec(String(d.ref || '')); return m ? Math.max(x, +m[1]) : x; }, 0); if ((c[type] || 0) > vrai + SAUT_MAX) c[type] = vrai; }
+    c[type] = (c[type] || 0) + 1; const n = c[type];
     if (type === 'cu') return `CU${aamm(date)}-${String(n).padStart(5, '0')}`;
     if (type === 'su') return `SU${aamm(date)}-${String(n).padStart(5, '0')}`;
     if (type === 'pr') return `PR-${String(n).padStart(8, '0')}`;
@@ -361,7 +367,8 @@
   const maxBrImp = (db, k) => (db[k] || []).filter(impK(k)).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0);
   D.refBrouillon = (db, type) => { const p = PREFIXE_BROUILLON[type]; const k = BR_SUITE[type];
     if (k && maxBrImp(db, k)) { db.compteurs = db.compteurs || {}; const cle = 'prov_' + k;
-      const n = Math.max((db[k] || []).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0), +db.compteurs[cle] || 0) + 1;
+      const vrai = (db[k] || []).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0), cpt = +db.compteurs[cle] || 0;
+      const n = (cpt > vrai + SAUT_MAX ? vrai : Math.max(vrai, cpt)) + 1; // compteur abîmé ignoré (pas de saut)
       db.compteurs[cle] = n; return `(PROV-${p}${n})`; }
     const r = D.prochaineRef(db, 'prov'); return p ? r.replace('(PROV', `(PROV-${p}`) : r; };
   // Brouillons déjà créés dans FMD avec un n° qui ne passe pas après le dernier brouillon importé : renumérotés une fois.
@@ -374,6 +381,16 @@
       fmd.forEach((d) => { const ancien = d.ref; n++; d.ref = `(PROV-${p}${n})`; d.ref_fmd = ancien; D.toucher(d);
         D.evt(db, `Brouillon ${ancien} renuméroté ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: k === 'commandes' ? 'cmd' : 'prop', id: d.id } }); });
       db.compteurs['prov_' + k] = n; ch = true; });
+    // Brouillons au n° sauté (plus de SAUT_MAX après le précédent) : remis à la suite, comme les documents validés.
+    [['propositions', 'PR'], ['commandes', 'CO']].forEach(([k, p]) => { const maxImp = maxBrImp(db, k); if (!maxImp) return;
+      const re = new RegExp(`^\\(PROV-${p}(\\d+)\\)$`); const refs = new Set((db[k] || []).map((d) => d.ref)); let prec = maxImp, bouge = false;
+      (db[k] || []).filter((d) => !impK(k)(d) && re.test(String(d.ref || '')) && +re.exec(d.ref)[1] > maxImp).sort((a, b) => +re.exec(a.ref)[1] - +re.exec(b.ref)[1])
+        .forEach((d) => { const n = +re.exec(d.ref)[1]; const r = `(PROV-${p}${prec + 1})`;
+          if (n > prec + SAUT_MAX && !refs.has(r)) { const ancien = d.ref; refs.delete(ancien); refs.add(r); d.ref = r; d.ref_fmd = d.ref_fmd || ancien; D.toucher(d); prec++; bouge = true;
+            D.evt(db, `Brouillon ${ancien} renuméroté ${r} (n° sauté, remis à la suite)`, { tiers: d.tiers, objet: { type: k === 'commandes' ? 'cmd' : 'prop', id: d.id } }); return; }
+          prec = n; });
+      db.compteurs = db.compteurs || {}; const cle = 'prov_' + k, vrai = (db[k] || []).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0);
+      if (bouge || (+db.compteurs[cle] || 0) > vrai + SAUT_MAX) { db.compteurs[cle] = vrai; ch = true; } });
     return ch; };
   // Anciens brouillons « (PROV12) » : renommés une fois selon leur type (même numéro). Renvoie true si la base a changé.
   // Prospect → client (19 nov. 2026, demande : « quand un prospect fait sa première commande il devient client et sort des
