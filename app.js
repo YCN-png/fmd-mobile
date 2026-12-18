@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.279"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.280"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1835,7 +1835,12 @@
   const trioTxt = (x) => `Base ${euros(x.base)} · remise ${x.remise ? pc(x.remise) : '0 %'} · ${euros(x.net)} HT`;
   const detailPrix = (d, p, qte) => { const px = prixPour(d.tiers, p); const pu = rond2(px.pu * (1 - (+px.remise || 0) / 100)); return `${p.ref || ''} · ${euros(pu)} HT${qte ? ` · quantité ${qte}` : ''}`; };
   // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
+  // Rupture de stock (18/12/2026, même règle que le PC : FMDERP.manqueStock) : pas de proposition ni de commande sur un
+  // article qui n'est pas en stock, ni plus que le stock physique (quantité totale de l'article sur le document).
+  const qteDoc = (d, id, sauf) => d.lignes.reduce((a, x) => a + (x !== sauf && x.produit === id ? +x.qte || 0 : 0), 0);
+  const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte) : '');
   function ajouterAuDevis(d, p) {
+    const m = manqueStock(p, qteDoc(d, p.id) + 1); if (m) { toast(m); return 0; }
     const l = d.lignes.find((x) => x.produit === p.id);
     if (l) { l.qte += 1; const mx = remiseMaxLigne(p, l.pu, l.qte); if ((+l.remise || 0) > mx) l.remise = mx; return l.qte; }
     const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: 1, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, 1)) });
@@ -1852,7 +1857,7 @@
     if (ex.length !== 1 || S.devis !== d) return false;
     const p = ex[0]; S.produitsCache[p.id] = p; S.rechStock = ''; const c0 = app.querySelector('[data-recherche="stock"]'); if (c0) c0.value = '';
     // 16/12/2026 (demande : « on va enlever le message de validation quand j'ajoute un produit ») : ajout direct.
-    const n = ajouterAuDevis(d, p);
+    const n = ajouterAuDevis(d, p); if (!n) return true;
     S.rechStock = ''; lancerRechercheStock(); rendre(true);
     const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
     confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true;
@@ -1946,6 +1951,7 @@
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
+      if (!a.l || a.x.qte > a.l.qte) { const m = manqueStock(a.p, qteDoc(d, a.p.id, a.l) + a.x.qte); if (m) { toast(m); return true; } }
       if (a.l && a.x.qte < a.l.qte && !(await demanderPanier('Êtes-vous sûr de supprimer cette quantité ?', a.p, `Quantité ${a.l.qte} → ${a.x.qte}`, true))) return true;
       if (d.saisie.cond) { const t0 = tiersDe(d.tiers); const rc = (t0 && +t0.remise) || 0; const min = plancherPrix(a.p, 1);
         if (a.pu < min - 0.005) { toast(`Prix client non enregistré : ${euros(a.pu)} est sous le minimum accepté à l’unité (${euros(min)}).`); return true; }
@@ -1962,8 +1968,9 @@
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
     if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true;
-      const n = ajouterAuDevis(d, p); rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
+      const n = ajouterAuDevis(d, p); if (!n) return true; rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
+      if (+q.dataset.pas > 0 && l.produit) { const m = manqueStock(S.produitsCache[l.produit], qteDoc(d, l.produit) + +q.dataset.pas); if (m) { toast(m); return true; } }
       // 16/12/2026 : seule question gardée = « Êtes-vous sûr de supprimer… » (une référence ou une quantité)
       if (+q.dataset.pas < 0 && !(await demanderPanier(l.qte + +q.dataset.pas <= 0 ? 'Êtes-vous sûr de supprimer ce produit du panier ?' : 'Êtes-vous sûr de supprimer cette quantité ?', S.produitsCache[l.produit] || { libelle: l.desc }, l.qte + +q.dataset.pas <= 0 ? '' : `Quantité ${l.qte} → ${l.qte + +q.dataset.pas}`, true))) return true;
       l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
