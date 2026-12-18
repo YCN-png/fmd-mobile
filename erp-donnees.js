@@ -412,6 +412,14 @@
     + (db.propositions || []).filter((p) => ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
+  // Pas de proposition commerciale ni de commande sur un produit qui n'est pas en stock (18/12/2026, demande de Yacine :
+  // « on ne peut pas faire une commande ou un devis sur un produit qui n'est pas en stock »). Stock physique de la fiche :
+  // 0 ou moins = refusé ; quantité totale de l'article sur le document plus grande que le stock = refusé. Lignes libres
+  // (sans produit) non concernées. Sert au PC (erp-commerce.js) et à FMD Mobile (mobile/app.js). '' = autorisé.
+  D.manqueStock = (p, qte) => { if (!p) return ''; const s = +p.stock || 0; const nom = p.ref || p.libelle || 'Cet article';
+    if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une proposition commerciale ou à une commande.`;
+    if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}.`;
+    return ''; };
   // Nature d'un mouvement (20 nov. 2026, demande : « différencier les mouvements manuels, les entrées dues à une commande,
   // les retours au fournisseur, l'inventaire, et le nom de la personne ») : enregistrée dans m.nature ; pour les anciens
   // mouvements (et ceux du magasin 3D), déduite du motif. [id, libellé, couleur de pastille]
