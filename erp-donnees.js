@@ -272,7 +272,10 @@
   // derniers de l'ancien »). Modèle = le plus fréquent des n° importés (Dolibarr : PR2512-0045 → lettres + aamm + n° sur
   // 4 chiffres ; sinon partie fixe + n°). N° suivant = plus grand n° de ce modèle (importés ET déjà créés ici) + 1, jamais
   // moins que le compteur « pr_suite » / « co_suite » (n° des documents supprimés pas réutilisés). Sans import : PR-… / CO-….
-  const SUITE = { pr: { k: 'propositions', imp: (d) => !!d.import_lot }, co: { k: 'commandes', imp: (d) => !!d.importe } };
+  // Factures ajoutées le 18/12 (demande : « la FA-00000001 aurait dû être la suite… garde cet ordre ») : FA-00000001… importées
+  // de l'ancien logiciel (334) → les factures créées ici passent après (FA-00000335…). Avoirs (AV-…) : autre modèle, pas touchés.
+  const SUITE = { pr: { k: 'propositions', imp: (d) => !!d.import_lot }, co: { k: 'commandes', imp: (d) => !!d.importe }, fa: { k: 'factures', imp: (d) => !!d.importe } };
+  const NOM_SUITE = { pr: ['Proposition commerciale', 'prop'], co: ['Commande client', 'cmd'], fa: ['Facture', 'fact'] };
   const decouper = (ref) => { ref = String(ref || '').trim();
     const m = /^([A-Za-z]+)(\d{4})-(\d+)$/.exec(ref); if (m) return { cle: 'L' + m[1].toUpperCase(), lettres: m[1].toUpperCase(), n: +m[3], l: m[3].length };
     const g = /^(.*?\D)(\d+)$/.exec(ref); return g && !/^\(PROV/.test(ref) ? { cle: 'F' + g[1], fixe: g[1], n: +g[2], l: g[2].length } : null; };
@@ -287,7 +290,7 @@
   // Documents déjà créés dans FMD (PR-00000012, CO-00000003…) renumérotés après les derniers de l'ancien logiciel, dans
   // l'ordre de leur n° FMD (même date = même mois dans le n°). Ancien n° gardé dans ref_fmd + événement. Rien à faire →
   // false. Idempotent (ref_fmd, n° après le dernier importé), même résultat sur chaque poste.
-  D.suivreAncienneNumerotation = (db) => { let ch = false; if (!db) return false;
+  D.suivreAncienneNumerotation = (db) => { if (!db) return false; let ch = D.resserrerSuite(db);
     Object.entries(SUITE).forEach(([type, t]) => { const m = D.modeleSuite(db, type); if (!m) return;
       const re = new RegExp(`^${type.toUpperCase()}-(\\d{8})$`);
       // Ancien logiciel au même format que FMD (cas réel au 18/12 : PR-00000112, CO-00000516) : seuls les n° FMD qui ne
@@ -299,9 +302,29 @@
       const pris = new Set(fmd); db.compteurs = db.compteurs || {};
       let n = Math.max(maxImp, (db[t.k] || []).filter((d) => !pris.has(d)).reduce((x, d) => Math.max(x, dansModele(m, d.ref)), 0), +db.compteurs[type + '_suite'] || 0);
       fmd.forEach((d) => { const ancien = d.ref; n++; d.ref = refModele(m, n, d.date); d.ref_fmd = ancien; D.toucher(d);
-        D.evt(db, `${type === 'co' ? 'Commande client' : 'Proposition commerciale'} ${ancien} renumérotée ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: type === 'co' ? 'cmd' : 'prop', id: d.id } }); });
+        D.evt(db, `${NOM_SUITE[type][0]} ${ancien} renumérotée ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: NOM_SUITE[type][1], id: d.id } }); });
       db.compteurs[type + '_suite'] = n; ch = true; });
-    return D.suivreBrouillonsAnciens(db) || ch; };
+    return D.resserrerSuite(db) | D.suivreBrouillonsAnciens(db) || ch; };
+  // N° sautés (18 déc. 2026, demande : « la CO-00001037 aurait dû s'appeler CO-00000519, garde les prochaines dans cet ordre
+  // impérativement ») : un document créé ici dont le n° saute plus de SAUT_MAX n° après le précédent (importé ou créé ici)
+  // reprend le n° qui suit ; les suivants restent dans l'ordre. Ancien n° gardé dans ref_fmd + événement ; compteur ramené
+  // au vrai dernier n°. Les trous de quelques n° (documents supprimés) ne sont pas touchés. Idempotent.
+  const SAUT_MAX = 50;
+  D.resserrerSuite = (db) => { let ch = false; if (!db) return false;
+    Object.entries(SUITE).forEach(([type, t]) => { const m = D.modeleSuite(db, type); if (!m) return;
+      const docs = db[t.k] || []; const maxImp = docs.filter(t.imp).reduce((x, d) => Math.max(x, dansModele(m, d.ref)), 0);
+      const fmd = docs.filter((d) => !t.imp(d) && !d.ref_perso && dansModele(m, d.ref) > maxImp).sort((a, b) => dansModele(m, a.ref) - dansModele(m, b.ref));
+      const refs = new Set(docs.map((d) => d.ref)); let prec = maxImp, bouge = false;
+      fmd.forEach((d) => { const n = dansModele(m, d.ref);
+        if (n > prec + SAUT_MAX) { const r = refModele(m, prec + 1, d.date); if (!refs.has(r)) { const ancien = d.ref; refs.delete(ancien); refs.add(r);
+          d.ref = r; d.ref_fmd = d.ref_fmd || ancien; D.toucher(d); bouge = true; prec++;
+          D.evt(db, `${NOM_SUITE[type][0]} ${ancien} renumérotée ${r} (n° sauté, remis à la suite)`, { tiers: d.tiers, objet: { type: NOM_SUITE[type][1], id: d.id } }); return; } }
+        prec = n; });
+      db.compteurs = db.compteurs || {}; const c = +db.compteurs[type + '_suite'] || 0, vrai = maxModele(db, type, m);
+      if (bouge || c > vrai + SAUT_MAX) { db.compteurs[type + '_suite'] = vrai; ch = true; } });
+    return ch; };
+  // Compteur de suite : jamais plus de SAUT_MAX au-dessus du vrai dernier n° (sinon un compteur abîmé ferait sauter des n°).
+  const suiteN = (db, type, ms) => { const vrai = maxModele(db, type, ms), c = +(db.compteurs || {})[type + '_suite'] || 0; return c > vrai + SAUT_MAX ? vrai : Math.max(vrai, c); };
   // Tri des documents, du plus récent au plus ancien (18 déc. 2026, demande : « range-les par date, y a rien dans l'ordre ») :
   // date (aussi lue en JJ/MM/AAAA), puis n° le plus grand d'abord (plusieurs documents le même jour : avant, ordre de
   // l'import = au hasard), brouillons après les validés du même jour, puis heure de création.
@@ -311,10 +334,10 @@
   D.triDocs = (l) => [...(l || [])].sort((a, b) => cleDate(b.date).localeCompare(cleDate(a.date)) || (numTri(b.ref) - numTri(a.ref))
     || String(b.cree || '').localeCompare(String(a.cree || '')) || String(b.ref || '').localeCompare(String(a.ref || '')));
   // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
-  D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, Math.max(maxModele(db, type, ms), +(db.compteurs || {})[type + '_suite'] || 0) + 1, date || D.auj()) : null; };
+  D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, suiteN(db, type, ms) + 1, date || D.auj()) : null; };
   D.prochaineRef = (db, type, date) => {
     db.compteurs = db.compteurs || {};
-    const ms = D.modeleSuite(db, type); if (ms) { const c = db.compteurs; const n = Math.max(maxModele(db, type, ms), +c[type + '_suite'] || 0) + 1; c[type + '_suite'] = n; return refModele(ms, n, date); }
+    const ms = D.modeleSuite(db, type); if (ms) { const c = db.compteurs; const n = suiteN(db, type, ms) + 1; c[type + '_suite'] = n; return refModele(ms, n, date); }
     const c = db.compteurs; c[type] = (c[type] || 0) + 1; const n = c[type];
     if (type === 'cu') return `CU${aamm(date)}-${String(n).padStart(5, '0')}`;
     if (type === 'su') return `SU${aamm(date)}-${String(n).padStart(5, '0')}`;
