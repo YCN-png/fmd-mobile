@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.282"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.283"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -982,7 +982,9 @@
     const q = normaliser(S.rechClients);
     // Filtre Tous / Clients / Prospects (17/12/2026, demande : « les tri client/prospect fait sur l'appli aussi », comme CRM › Tiers sur PC).
     const nat = S.clientsNat || 'tous'; const tous = ((S.crm && S.crm.tiers) || []).filter((t) => t.client || t.prospect);
-    const deNat = (t, k) => (k === 'C' ? t.client : k === 'P' ? t.prospect && !t.client : true);
+    // Client = au moins une commande (hors brouillon / annulée), sinon prospect (17/12/2026, même règle que le PC, D.recalerNatures).
+    const avecCmd = new Set(((S.crm && S.crm.commandes) || []).filter((c) => c.tiers && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => c.tiers));
+    const deNat = (t, k) => (k === 'C' ? avecCmd.has(t.id) : k === 'P' ? !avecCmd.has(t.id) : true);
     const R = window.FMDERP && window.FMDERP.recherche; const okT = q && R ? new Set(R.tiers(S.crm || {}, S.rechClients)) : null; // recherche unique (18/12/2026)
     const l = tous.filter((t) => deNat(t, nat) && (!q || (okT ? okT.has(t) : normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))))
       .sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 80);
@@ -991,7 +993,7 @@
       ${boutonsNouveauTiers()}
       <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="clients" value="${esc(S.rechClients)}" placeholder="Nom, ville, téléphone…" aria-label="Rechercher un tiers"></label>
       ${S.crm ? `<div class="puces" role="group" aria-label="Clients ou prospects">${[['tous', 'Tous'], ['C', 'Clients'], ['P', 'Prospects']].map(([k, n]) => `<button type="button" data-clients-nat="${k}" class="${nat === k ? 'actif' : ''}" aria-pressed="${nat === k}">${n} · ${tous.filter((t) => deNat(t, k)).length}</button>`).join('')}</div>` : ''}
-      <section class="widget">${!S.crm ? '<p class="vide">CRM indisponible (pas de connexion au serveur).</p>' : l.length ? `<div class="convs">${l.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.prospect && !t.client ? 'Prospect' : 'Client', t.ville, t.tel].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers trouvé.</p>'}</section>`;
+      <section class="widget">${!S.crm ? '<p class="vide">CRM indisponible (pas de connexion au serveur).</p>' : l.length ? `<div class="convs">${l.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([avecCmd.has(t.id) ? 'Client' : 'Prospect', t.ville, t.tel].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers trouvé.</p>'}</section>`;
   }
   function pageClient() {
     const t = tiersDe(S.client); if (!t) return `${entete('CRM', 'Client', 'clients')}<section class="widget"><p class="vide">Fiche introuvable.</p></section>`;

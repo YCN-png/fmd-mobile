@@ -415,6 +415,22 @@
     if (db.evenements.length > 600) db.evenements.length = 600;
   };
   D.toucher = (o) => { o.modifie = D.maintenant(); };
+  // Client = au moins une commande (17/12/2026, demande : « tous les clients qui n'ont pas de commande considère cela comme un
+  // prospect, il passe en client uniquement ceux avec une commande »). Commande brouillon ou annulée = pas une commande.
+  // Appliqué à l'ouverture de chaque page du CRM (crm.js) ; les fournisseurs seuls ne sont pas touchés. Renvoie le nombre de tiers changés.
+  D.aCommande = (db) => new Set((db.commandes || []).filter((c) => c.tiers && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => c.tiers));
+  D.recalerNatures = (db) => {
+    const avec = D.aCommande(db); let n = 0;
+    (db.tiers || []).forEach((t) => {
+      if (!t.client && !t.prospect) return;
+      const cli = avec.has(t.id);
+      if (!!t.client === cli && !!t.prospect === !cli) return;
+      t.client = cli; t.prospect = !cli; if (cli && t.statut_prospect !== 'fait') t.statut_prospect = 'fait';
+      if (cli && !t.code_client) t.code_client = D.prochaineRef ? D.prochaineRef(db, 'cu') : t.code_client;
+      D.toucher(t); n++;
+    });
+    return n;
+  };
   // Toute nouvelle référence doit avoir un fournisseur (des Tiers) avec un prix d'achat (21 nov. 2026) : formulaire, variantes,
   // copie, import Excel, magasin 3D. Sert aussi au filtre des commandes fournisseurs.
   D.aFournisseur = (p) => (p && p.fournisseurs || []).some((f) => f && f.tiers && +f.pu > 0);
