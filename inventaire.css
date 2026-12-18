@@ -228,3 +228,5 @@
 .inv-nouveau .inv-actions { justify-content: flex-end; }
 .inv-choix.vide .inv-btn-metal { margin-top: 4px; }
 @media (max-width: 520px) { .inv-dep { grid-template-columns: 1fr; } }
+.inv-fourn { position: relative; display: block; } .inv-fourn > input:not([type=hidden]) { width: 100%; box-sizing: border-box; }
+.inv-nouveau .inv-sugg { top: calc(100% + 4px); }

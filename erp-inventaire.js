@@ -264,12 +264,15 @@
     if (!libelle) throw new Error('Indiquez le nom de l’article.');
     if (!ref) throw new Error('Indiquez la référence.');
     if (cb && !/^\d{8,14}$/.test(cb)) throw new Error('Code-barres attendu : 8 à 14 chiffres (EAN), ou laissez vide.');
+    // 18/12/2026 (0.4.269, demande : « faut rajouter le fournisseur avec la même barre de recherche des tiers fournisseurs ») :
+    // fournisseur obligatoire, prix d'achat à compléter (pu 0) comme une ligne « Prix d'achat » de la fiche produit.
+    if (!c.fournisseur) throw new Error('Choisissez le fournisseur dans la liste.');
     const q = D.maintenant();
     return { id: D.id('p'), ref, libelle, code_barres: cb, marque: '', categorie: '', souscat: '', soussouscat: '', en_vente: true, en_achat: true,
       description: '', utilisation: '', avantages: '', donnees_techniques: '', url: '', image: '', galerie: [], certifs: [], entrepot: 'Magasin', poids: 0, alerte: 0, optimal: 0,
-      prix: [0, 0, 0, 0], remise_max: null, remises_qte: [], prix_min: 0, pmp: 0, tva: D.TVA, tva_achat: D.TVA, stock: 0, fournisseurs: [], historique: [],
+      prix: [0, 0, 0, 0], remise_max: null, remises_qte: [], prix_min: 0, pmp: 0, tva: D.TVA, tva_achat: D.TVA, stock: 0, fournisseurs: [{ tiers: c.fournisseur, ref: String(c.ref_fourn || '').trim(), qte_min: 1, pu: 0, remise: 0, delai: 0, depuis: D.auj() }], historique: [],
       cpt_vente: '707100', cpt_achat: '607100', a_completer: 'inventaire', cree: q, modifie: q,
-      note: `Créé pendant l’inventaire du ${invNom || ''} par ${D.MOI || ''} : prix, fournisseur et famille à compléter.` };
+      note: `Créé pendant l’inventaire du ${invNom || ''} par ${D.MOI || ''} : prix d’achat, prix de vente et famille à compléter.` };
   }
 
   // Source du logiciel PC : la base du CRM en mémoire (v.db, tous les produits), enregistrée par v.sauver() (js/erp-nuage.js).
@@ -447,7 +450,7 @@
       const carte = (l, q, e, total, dep) => { const p = fiches.get(l.produit) || {};
         const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0));
         const ou = total && l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
-        const cb = p.code_barres || l.code_barres || ''; const fourn = p.marque || '';
+        const cb = p.code_barres || l.code_barres || ''; const fourn = p.marque || ((S.db().tiers || []).find((t) => t.id === ((p.fournisseurs || [])[0] || {}).tiers) || {}).nom || '';
         return `<button type="button" class="inv-carte" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || p.libelle || '')}">
           <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${q > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(l.ref)}</small><b class="inv-carte-nom">${esc(l.libelle || p.libelle || '')}</b>
@@ -558,12 +561,29 @@
         zoneChoix.innerHTML = `<form class="inv-nouveau" data-nouveau autocomplete="off"><h3>Ajouter l’article au catalogue</h3>
           <label>Nom de l’article<input name="libelle" required maxlength="140" placeholder="ex. Vis tête fraisée 12x40 inox" aria-label="Nom de l’article"></label>
           <label>Référence<input name="ref" required maxlength="60" value="${esc(estCb ? '' : q)}" placeholder="Référence fournisseur ou interne" aria-label="Référence"></label>
+          <label>Fournisseur<span class="inv-fourn"><input name="fourn_q" placeholder="Rechercher un fournisseur (nom, code, ville…)" autocomplete="off" role="combobox" aria-expanded="false" aria-label="Fournisseur"><input type="hidden" name="fournisseur"><span class="inv-sugg" data-fourn-sugg hidden role="listbox"></span></span></label>
           <label>Code-barres<input name="code_barres" inputmode="numeric" maxlength="14" value="${esc(estCb ? q.replace(/\s/g, '') : '')}" placeholder="Scanner ou taper (facultatif)" aria-label="Code-barres"></label>
-          <p class="inv-aide">La fiche est créée « à compléter » : prix, fournisseur et famille à remplir ensuite dans le CRM (Catalogue).</p>
+          <p class="inv-aide">La fiche est créée « à compléter » : prix d’achat, prix de vente et famille à remplir ensuite dans le CRM (Catalogue).</p>
           <div class="inv-actions"><button type="button" class="inv-btn-verre" data-nouveau-annuler>Annuler</button><button type="submit" class="inv-btn-metal">Ajouter et compter</button></div></form>`;
         const fn = zoneChoix.querySelector('[data-nouveau]'); setTimeout(() => fn.libelle.focus(), 0);
+        // Barre de recherche des fournisseurs (comme le choix du fournisseur d'une commande) : recherche unique, tiers fournisseurs.
+        const fq = fn.fourn_q; const fz = fn.querySelector('[data-fourn-sugg]'); let fl = []; let fa = 0;
+        const tiersF = () => (S.db().tiers || []).filter((t) => t && t.fournisseur);
+        const fDessiner = () => { fz.innerHTML = fl.length ? fl.slice(0, 30).map((t, i) => `<button type="button" role="option" data-fourn-i="${i}" class="${i === fa ? 'actif' : ''}"><span class="inv-sugg-i">${esc(String(t.nom || '?').slice(0, 2).toUpperCase())}</span><span class="inv-sugg-n"><b>${esc(t.nom)}</b><small>${esc([t.code_fourn, t.ville].filter(Boolean).join(' · '))}</small></span></button>`).join('') : '<p class="inv-aide" style="padding:8px 12px;margin:0">Aucun fournisseur trouvé.</p>'; fz.hidden = false; fq.setAttribute('aria-expanded', 'true'); };
+        const fOuvrir = () => { const v = fq.value.trim(); fl = v && D.recherche ? D.recherche.tiers(S.db(), v, (t) => t.fournisseur) : tiersF().filter((t) => !v || String(t.nom).toLowerCase().includes(v.toLowerCase()));
+          fl.sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')); fa = 0; fDessiner(); };
+        const fFermer = () => { fz.hidden = true; fq.setAttribute('aria-expanded', 'false'); };
+        const fPrendre = (t) => { if (!t) return; fn.fournisseur.value = t.id; fq.value = t.nom; fFermer(); fn.code_barres.focus(); };
+        fq.addEventListener('focus', () => { fq.select(); fOuvrir(); });
+        fq.addEventListener('input', () => { fn.fournisseur.value = ''; fOuvrir(); });
+        fq.addEventListener('keydown', (e) => { if (fz.hidden) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); fa = Math.max(0, Math.min(Math.min(fl.length, 30) - 1, fa + (e.key === 'ArrowDown' ? 1 : -1))); fDessiner(); }
+          else if (e.key === 'Enter') { e.preventDefault(); fPrendre(fl[fa]); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fFermer(); } });
+        fz.addEventListener('mousedown', (e) => e.preventDefault());
+        fz.addEventListener('click', (e) => { const b = e.target.closest('[data-fourn-i]'); if (b) fPrendre(fl[+b.dataset.fournI]); });
+        fq.addEventListener('blur', () => setTimeout(() => { fFermer(); const t = tiersF().find((x) => x.id === fn.fournisseur.value); fq.value = t ? t.nom : fq.value; }, 150));
         fn.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation(); const b = fn.querySelector('[type="submit"]'); b.disabled = true;
-          try { const r = await S.creerProduit({ libelle: fn.libelle.value, ref: fn.ref.value, code_barres: fn.code_barres.value }, x.nom);
+          try { const r = await S.creerProduit({ libelle: fn.libelle.value, ref: fn.ref.value, code_barres: fn.code_barres.value, fournisseur: fn.fournisseur.value }, x.nom);
             if (r.existe) { ctx.notifier(`Déjà dans le catalogue : ${r.existe.ref} ${r.existe.libelle || ''}.`); montrer(r.existe); return; }
             ctx.notifier(`${r.produit.ref} ajouté au catalogue (à compléter dans le CRM). Comptez-le maintenant.`); champ.value = r.produit.ref; montrer(r.produit); }
           catch (err) { b.disabled = false; ctx.notifier('Article non ajouté : ' + err.message); } });
