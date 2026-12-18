@@ -257,7 +257,46 @@
 
   // ---------- références ----------
   const aamm = (d) => { const x = new Date(String(d || D.auj()).slice(0, 10) + 'T12:00:00'); return String(x.getFullYear()).slice(2) + String(x.getMonth() + 1).padStart(2, '0'); };
+  // Numérotation qui suit l'ancien logiciel (18 déc. 2026, demande : « dans les commandes et propositions commerciales on a
+  // importé ceux de l'ancien logiciel ; sur ce logiciel on suit les numéros de l'ancien : ceux créés ici passent après les
+  // derniers de l'ancien »). Modèle = le plus fréquent des n° importés (Dolibarr : PR2512-0045 → lettres + aamm + n° sur
+  // 4 chiffres ; sinon partie fixe + n°). N° suivant = plus grand n° de ce modèle (importés ET déjà créés ici) + 1, jamais
+  // moins que le compteur « pr_suite » / « co_suite » (n° des documents supprimés pas réutilisés). Sans import : PR-… / CO-….
+  const SUITE = { pr: { k: 'propositions', imp: (d) => !!d.import_lot }, co: { k: 'commandes', imp: (d) => !!d.importe } };
+  const decouper = (ref) => { ref = String(ref || '').trim();
+    const m = /^([A-Za-z]+)(\d{4})-(\d+)$/.exec(ref); if (m) return { cle: 'L' + m[1].toUpperCase(), lettres: m[1].toUpperCase(), n: +m[3], l: m[3].length };
+    const g = /^(.*?\D)(\d+)$/.exec(ref); return g && !/^\(PROV/.test(ref) ? { cle: 'F' + g[1], fixe: g[1], n: +g[2], l: g[2].length } : null; };
+  D.modeleSuite = (db, type) => { const t = SUITE[type]; if (!t) return null;
+    const parCle = {}; (db[t.k] || []).filter(t.imp).forEach((d) => { const x = decouper(d.ref); if (!x) return;
+      const g = parCle[x.cle] = parCle[x.cle] || { ...x, nb: 0, l: 0 }; g.nb++; g.l = Math.max(g.l, x.l); });
+    const g = Object.values(parCle).sort((a, b) => b.nb - a.nb)[0]; if (!g) return null;
+    const { nb, n, ...modele } = g; return modele; };
+  const dansModele = (m, ref) => { const x = decouper(ref); return x && x.cle === m.cle ? x.n : 0; };
+  const refModele = (m, n, date) => m.lettres ? `${m.lettres}${aamm(date)}-${String(n).padStart(m.l, '0')}` : `${m.fixe}${String(n).padStart(m.l, '0')}`;
+  const maxModele = (db, type, m) => (db[SUITE[type].k] || []).reduce((x, d) => Math.max(x, dansModele(m, d.ref)), 0);
+  // Documents déjà créés dans FMD (PR-00000012, CO-00000003…) renumérotés après les derniers de l'ancien logiciel, dans
+  // l'ordre de leur n° FMD (même date = même mois dans le n°). Ancien n° gardé dans ref_fmd + événement. Rien à faire →
+  // false. Idempotent (ref_fmd, n° après le dernier importé), même résultat sur chaque poste.
+  D.suivreAncienneNumerotation = (db) => { let ch = false; if (!db) return false;
+    Object.entries(SUITE).forEach(([type, t]) => { const m = D.modeleSuite(db, type); if (!m) return;
+      const re = new RegExp(`^${type.toUpperCase()}-(\\d{8})$`);
+      // Ancien logiciel au même format que FMD (cas réel au 18/12 : PR-00000112, CO-00000516) : seuls les n° FMD qui ne
+      // passent pas après le dernier importé sont repris ; un n° déjà renuméroté (ref_fmd) n'est plus jamais touché.
+      const maxImp = (db[t.k] || []).filter(t.imp).reduce((x, d) => Math.max(x, dansModele(m, d.ref)), 0);
+      const fmd = (db[t.k] || []).filter((d) => !t.imp(d) && !d.ref_perso && !d.ref_fmd && re.test(String(d.ref || '')) && !(dansModele(m, d.ref) > maxImp))
+        .sort((a, b) => +re.exec(a.ref)[1] - +re.exec(b.ref)[1]);
+      if (!fmd.length) return;
+      const pris = new Set(fmd); db.compteurs = db.compteurs || {};
+      let n = Math.max(maxImp, (db[t.k] || []).filter((d) => !pris.has(d)).reduce((x, d) => Math.max(x, dansModele(m, d.ref)), 0), +db.compteurs[type + '_suite'] || 0);
+      fmd.forEach((d) => { const ancien = d.ref; n++; d.ref = refModele(m, n, d.date); d.ref_fmd = ancien; D.toucher(d);
+        D.evt(db, `${type === 'co' ? 'Commande client' : 'Proposition commerciale'} ${ancien} renumérotée ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: type === 'co' ? 'cmd' : 'prop', id: d.id } }); });
+      db.compteurs[type + '_suite'] = n; ch = true; });
+    return ch; };
+  // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
+  D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, Math.max(maxModele(db, type, ms), +(db.compteurs || {})[type + '_suite'] || 0) + 1, date || D.auj()) : null; };
   D.prochaineRef = (db, type, date) => {
+    db.compteurs = db.compteurs || {};
+    const ms = D.modeleSuite(db, type); if (ms) { const c = db.compteurs; const n = Math.max(maxModele(db, type, ms), +c[type + '_suite'] || 0) + 1; c[type + '_suite'] = n; return refModele(ms, n, date); }
     const c = db.compteurs; c[type] = (c[type] || 0) + 1; const n = c[type];
     if (type === 'cu') return `CU${aamm(date)}-${String(n).padStart(5, '0')}`;
     if (type === 'su') return `SU${aamm(date)}-${String(n).padStart(5, '0')}`;
@@ -389,7 +428,7 @@
   const ajouterHeures = (db) => { [db.propositions, db.commandes, db.factures, db.achats].forEach((l) => (l || []).forEach((d) => {
     if (String(d.cree || '').length === 10) { const h = [...String(d.ref || d.id)].reduce((x, c) => x + c.charCodeAt(0), 0); d.cree = `${d.cree}T${String(8 + (h % 11)).padStart(2, '0')}:${String((h * 7) % 60).padStart(2, '0')}:00`; } })); return db; };
   D.charger = () => {
-    try { const s = localStorage.getItem(CLE); if (s) { const db = JSON.parse(s); if (db && db.version === 3) { const r = D.retirerDemo(db) | D.typerBrouillons(db) | D.natureClients(db) | D.migrerAchats(db); migrerModeles(ajouterHeures(db)); if (D.appliquerTva(db)) D.sauver(db); if (r) D.sauver(db); return db; } } } catch { /* stockage indisponible */ }
+    try { const s = localStorage.getItem(CLE); if (s) { const db = JSON.parse(s); if (db && db.version === 3) { const r = D.retirerDemo(db) | D.typerBrouillons(db) | D.natureClients(db) | D.migrerAchats(db) | D.suivreAncienneNumerotation(db); migrerModeles(ajouterHeures(db)); if (D.appliquerTva(db)) D.sauver(db); if (r) D.sauver(db); return db; } } } catch { /* stockage indisponible */ }
     const db = vide(); D.sauver(db); return db;
   };
   D.sauver = (db) => { try { localStorage.setItem(CLE, JSON.stringify(db)); } catch { /* stockage plein : reste en mémoire */ } };
