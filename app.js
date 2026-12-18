@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.272"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.273"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -259,7 +259,7 @@
   }
   function commandesASuivre(toutes) {
     const db = S.crm; if (!db) return [];
-    const l = (db.commandes || []).filter((c) => ['validee', 'en_cours'].includes(c.etat)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const l = window.FMDERP.triDocs((db.commandes || []).filter((c) => ['validee', 'en_cours'].includes(c.etat)));
     return (toutes ? l : l.slice(0, 3)).map((c) => ({ ...c, nomTiers: ((db.tiers || []).find((t) => t.id === c.tiers) || {}).nom || '—', ht: htDoc(c), etat: ETAT_CMD[c.etat] || [c.etat, ''] }));
   }
 
@@ -458,7 +458,7 @@
     const repondu = (m) => S.messages.some((x) => x.de === m.a && x.a === m.de && x.lien && x.lien.reponse && x.lien.route === m.lien.route && x.created_at >= m.created_at);
     const envoyes = S.messages.filter((m) => m.de === moi() && m.lien && m.lien.controle && !repondu(m));
     const recus = S.messages.filter((m) => m.a === moi() && m.lien && m.lien.controle && !dejaControle(m));
-    const nom = (l) => { const t = new Set(l.map((m) => (m.lien.apercu || {}).type)); return t.size === 1 && t.has('prop') ? 'devis' : t.size === 1 && t.has('cmd') ? (l.length > 1 ? 'commandes' : 'commande') : (l.length > 1 ? 'documents' : 'document'); };
+    const nom = (l) => { const t = new Set(l.map((m) => (m.lien.apercu || {}).type)); return t.size === 1 && t.has('prop') ? (l.length > 1 ? 'propositions commerciales' : 'proposition commerciale') : t.size === 1 && t.has('cmd') ? (l.length > 1 ? 'commandes' : 'commande') : (l.length > 1 ? 'documents' : 'document'); };
     return { envoyes, recus, nom };
   }
   let minuteurAcc = null;
@@ -468,7 +468,7 @@
     rendre(true);
     minuteurAcc = setTimeout(async () => { try { S.accProduits = await chercherProduits(q, 8); } catch { S.accProduits = []; } if (S.route === 'accueil' && S.rechAccueil === q) rendre(true); }, 300);
   }
-  const ETAT_DOC_TXT = (d) => (d._t === 'Devis' && d.etat === 'ouvert' ? ['Devis ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
+  const ETAT_DOC_TXT = (d) => (d._k === 'propositions' && d.etat === 'ouvert' ? ['Ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
   function resultatsAccueil() {
     const q = normaliser(S.rechAccueil.trim()); const db = S.crm || {};
     // 18/12/2026 : recherche unique (recherche.js, la même que le PC) : chaque mot dans n'importe quel ordre ; devis et
@@ -476,12 +476,12 @@
     const R = window.FMDERP && window.FMDERP.recherche;
     const clients = (R ? R.tiers(db, S.rechAccueil, (t) => t.client || t.prospect) : (db.tiers || []).filter((t) => (t.client || t.prospect) && normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))).slice(0, 6);
     const ok = R ? new Set(R.documents(db, S.rechAccueil, ['prop', 'cmd']).flatMap((x) => x[2])) : null;
-    let docs = [...(db.commandes || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
+    let docs = [...(db.commandes || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' }))]
       .filter((d) => ok || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)); docs = window.FMDERP.triDocs(docs).slice(0, 6); // date puis n° (18/12/2026)
     const prods = S.accProduits || [];
     return `<div class="grille acc-resultats">
       <section class="widget"><div class="tete"><h2>Tiers</h2><small>${clients.length}</small></div>${clients.length ? `<div class="convs">${clients.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t, 44)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' ') || (t.prospect && !t.client ? 'Prospect' : 'Client'))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers.</p>'}</section>
-      <section class="widget"><div class="tete"><h2>Commandes et devis</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${esc((tiersDe(d.tiers) || {}).nom || '—')} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>
+      <section class="widget"><div class="tete"><h2>Propositions commerciales et commandes</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${esc((tiersDe(d.tiers) || {}).nom || '—')} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>
       <section class="widget"><div class="tete"><h2>Produits</h2><small>${prods.length}</small></div>${prods.length ? prods.map((p) => `<button type="button" class="ligne-produit" data-acc-produit="${esc(p.id)}">${imageProduit(p, 44)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b>${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`).join('') : '<p class="vide">Aucun produit.</p>'}</section></div>`;
   }
   function pageAccueil() {
@@ -508,7 +508,7 @@
         ${raccourciNotes()}
         <section class="widget large" aria-label="Commandes à suivre"><div class="tete"><h2>Commandes à suivre</h2>${cmds.length ? '<button type="button" class="lien-tout" data-toutes-commandes>Tout voir</button>' : ''}</div>${cmds.length ? `<div class="cartes-cmd">${cmds.slice(0, 3).map((c) => `<button type="button" class="carte-cmd" data-fiche-client="${esc(c.tiers)}">${photoDoc(c)}<span class="l1"><b>${esc(c.nomTiers)}</b><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></span><small>${esc(c.ref)} · ${euros(c.ht)} HT</small></button>`).join('')}</div>` : '<p class="vide">Aucune commande en cours.</p>'}</section>
         <section class="widget" aria-label="Actions rapides"><div class="actions">
-          <button type="button" class="action metal" data-nouveau-devis>${ico('devis', 24)}Nouveau devis</button>
+          <button type="button" class="action metal" data-nouveau-devis>${ico('devis', 24)}Nouvelle proposition commerciale</button>
           <button type="button" class="action" data-nouvelle-commande>${ico('commande', 24)}Commande</button>
           <button type="button" class="action" data-aller="clients">${ico('clientPlus', 24)}Client</button>
           <button type="button" class="action" data-scanner-accueil>${ico('codebarre', 24)}Scanner</button></div></section>
@@ -855,7 +855,7 @@
     const auteur = nomDe(profil(m.de)).split(' ')[0];
     if (a.type === 'tiers') return `<div class="controle-quoi">🔎 À contrôler · ${esc(a.titre)} — ${esc(auteur)}</div><div class="carte-controle"><div class="l1"><span class="rond carre">${esc(String(a.ref || '?').charAt(0))}</span><div><small>${esc(a.titre)}</small><b>${esc(a.ref)}</b></div></div><small>${esc([a.adresse, a.ville].filter(Boolean).join(', '))}${a.tel ? ' · ' + esc(a.tel) : ''}</small></div>${actionsControle(m)}`;
     const doc = docDeLien(m.lien); const t = doc ? tiersDe(doc.tiers) : null;
-    const e = doc ? (m.lien.route.startsWith('prop') ? ETAT_DOC_TXT({ ...doc, _t: 'Devis' }) : ETATS_DOC[doc.etat] || ['', '']) : null;
+    const e = doc ? (m.lien.route.startsWith('prop') ? ETAT_DOC_TXT({ ...doc, _k: 'propositions' }) : ETATS_DOC[doc.etat] || ['', '']) : null;
     const pieces = (a.lignes || []).reduce((s, l) => s + (+l.qte || 0), 0);
     return `<div class="controle-quoi">🔎 À contrôler · ${esc(a.titre)} — ${esc(auteur)}</div><div class="carte-controle"><div class="l1">${t ? avatarTiers(t, 42) : `<span class="rond carre">${esc(String(a.tiers || '?').charAt(0))}</span>`}<div class="qui"><small>${esc(a.ref)}</small><b>${esc(a.tiers || '—')}</b></div>${e && e[0] ? `<span class="etat ${e[1]}">${esc(e[0])}</span>` : ''}</div>
       ${doc ? photoDoc(doc, 'large') : '<span class="photo-doc large"></span>'}<div class="bas"><small>${a.nb || (a.lignes || []).length} article${(a.nb || 0) > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><b>${euros(a.ht)} HT</b></div></div>${actionsControle(m)}`;
@@ -903,9 +903,9 @@
       if (e2) throw new Error(e2.message);
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
-      const lib = `${tete === 'cmd' ? 'Commande' : 'Devis'} ${d.ref}`;
+      const lib = `${tete === 'cmd' ? 'Commande' : 'Proposition commerciale'} ${d.ref}`;
       const a = (d.accord_remise || d.accord_encours || {}).demande_par_id || m.de;
-      try { await inserer({ de: moi(), a, texte: oui ? `✅ Accord donné pour ${d.ref} : ${tete === 'cmd' ? 'la commande est validée' : 'le devis est validé'}.` : `⛔ Accord refusé pour ${d.ref}${motif ? ` : ${motif}` : ''}. Le document reste en brouillon.`, lien: { module: 'crm', route: m.lien.route, libelle: lib, reponse: true } }); } catch { /* décision enregistrée quand même */ }
+      try { await inserer({ de: moi(), a, texte: oui ? `✅ Accord donné pour ${d.ref} : ${tete === 'cmd' ? 'la commande est validée' : 'la proposition commerciale est validée'}.` : `⛔ Accord refusé pour ${d.ref}${motif ? ` : ${motif}` : ''}. Le document reste en brouillon.`, lien: { module: 'crm', route: m.lien.route, libelle: lib, reponse: true } }); } catch { /* décision enregistrée quand même */ }
       return d.ref;
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
@@ -995,8 +995,8 @@
   function pageClient() {
     const t = tiersDe(S.client); if (!t) return `${entete('CRM', 'Client', 'clients')}<section class="widget"><p class="vide">Fiche introuvable.</p></section>`;
     const db = S.crm; const an = aujISO().slice(0, 4);
-    const docs = [...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })), ...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.factures || []).map((d) => ({ ...d, _t: 'Facture', _k: 'factures', etat: d.payee ? 'payee' : 'impayee' }))]
-      .filter((d) => d.tiers === t.id && d.etat !== 'annulee').sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const docs = [...(db.propositions || []).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' })), ...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.factures || []).map((d) => ({ ...d, _t: 'Facture', _k: 'factures', etat: d.payee ? 'payee' : 'impayee' }))]
+      .filter((d) => d.tiers === t.id && d.etat !== 'annulee'); docs.splice(0, docs.length, ...window.FMDERP.triDocs(docs)); // date puis n°, comme le PC (18/12/2026)
     const vendues = (db.commandes || []).filter((c) => c.tiers === t.id && c.etat !== 'brouillon' && c.etat !== 'annulee');
     const cmdsAn = vendues.filter((c) => String(c.date).slice(0, 4) === an);
     const prods = produitsDuClient(t.id, docs);
@@ -1017,13 +1017,13 @@
     const carteDoc = (d) => { const e = ETAT_DOC_TXT(d); const l = d.lignes || []; const pieces = l.reduce((s, x) => s + (+x.qte || 0), 0);
       return `<button type="button" class="carte-doc" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${photoDoc(d)}<span class="txt"><b>${esc(d.ref)}</b><small>${esc((l[0] || {}).desc || d._t)} · ${l.length} article${l.length > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><small class="disc">${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''}${d.auteur ? ' · ' + esc(String(d.auteur).split(' ')[0]) : ''}</small></span><span class="droite"><span class="etat ${e[1]}">${esc(e[0])}</span><b>${euros(htD(d))}</b></span></button>`; };
     return `<header class="entete fiche-entete"><div class="gauche"><button type="button" class="retour" data-aller="clients" aria-label="Retour">${ico('retour', 20, 2.2)}</button><span class="avatar-carre">${avatarTiers(t, 76)}</span><div class="nom"><h1>${esc(t.nom)}</h1><div class="sous"><span class="pastille neutre">${t.prospect && !t.client ? 'Prospect' : 'Client'}</span>${esc([[t.cp, t.ville].filter(Boolean).join(' '), t.code_client].filter(Boolean).join(' · '))}</div></div></div>
-        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouveau devis</button></div></header>
+        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
       <div class="grille fiche-client">
         <section class="widget w-encours"><div class="tete"><h2>Encours</h2></div><div class="centre">${anneauSVG(plafond ? (encours / plafond) * 100 : 0, euros(encours), '', 150, 'anneau-encours')}<small>${plafond ? `Plafond ${euros(plafond)}` : 'Sans plafond'}</small></div></section>
         <section class="widget w-annee"><div class="tete"><h2>Cette année</h2></div><b class="gros">${euros(ca)}</b><small class="sous">${m && !margeCachee ? `Marge ${euros(m.ht - m.cout)}${m.cout > 0 ? ` · coef. ${(m.ht / m.cout).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}` : ''}` : 'CA HT des commandes'}</small>
           <div class="barres" role="img" aria-label="CA des 6 derniers mois">${parMois.map((x, i) => `<i class="${i === 5 ? 'actuel' : ''}" style="height:${Math.max(10, Math.round((x / mx) * 100))}%" title="${esc(new Date(mois[i] + '-15').toLocaleDateString('fr-FR', { month: 'long' }))} : ${euros(x)}"></i>`).join('')}</div></section>
-        <section class="widget w-docs"><div class="tete"><h2>Devis, commandes et factures</h2><small class="compte-docs">${docs.length}</small></div>
-          <div class="puces puces-docs" role="group" aria-label="Filtrer les documents">${[['tous', 'Tous'], ['propositions', 'Devis'], ['commandes', 'Commandes'], ['factures', 'Factures']].map(([k, n]) => { const nb = k === 'tous' ? docs.length : docs.filter((d) => d._k === k).length; return `<button type="button" data-docs-filtre="${k}" class="${filtre === k ? 'actif' : ''}">${n} · ${nb}</button>`; }).join('')}</div>
+        <section class="widget w-docs"><div class="tete"><h2>Propositions commerciales, commandes et factures</h2><small class="compte-docs">${docs.length}</small></div>
+          <div class="puces puces-docs" role="group" aria-label="Filtrer les documents">${[['tous', 'Tous'], ['propositions', 'Propositions commerciales'], ['commandes', 'Commandes'], ['factures', 'Factures']].map(([k, n]) => { const nb = k === 'tous' ? docs.length : docs.filter((d) => d._k === k).length; return `<button type="button" data-docs-filtre="${k}" class="${filtre === k ? 'actif' : ''}">${n} · ${nb}</button>`; }).join('')}</div>
           ${docsVus.length ? `<div class="docs docs-tous">${docsVus.slice(0, 200).map(carteDoc).join('')}</div>${docsVus.length > 200 ? `<p class="vide">200 plus récents affichés sur ${docsVus.length} : le reste sur le PC.</p>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>
         <section class="widget w-contact"><div class="tete"><h2>Contact</h2></div>${nomContact || tel || mail ? `${nomContact ? `<div class="contact"><span class="rond">${esc(nomContact.charAt(0).toUpperCase())}</span><div><b>${esc(nomContact)}</b>${contact.poste ? `<small>${esc(contact.poste)}</small>` : ''}</div></div>` : ''}${tel ? `<a class="lien-contact" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${esc(tel)}</a>` : ''}${mail ? `<a class="lien-contact" href="mailto:${esc(mail)}">${esc(mail)}</a>` : ''}` : '<p class="vide">Aucun contact.</p>'}</section>
         <section class="widget w-conditions"><div class="tete"><h2>Conditions</h2></div><dl class="conditions"><dt>Niveau de prix</dt><dd>${niv} · ${esc(niveaux[niv - 1] || 'Prix ' + niv)}</dd><dt>Remise</dt><dd>${+t.remise ? `${t.remise} %` : 'Aucune'}</dd><dt>Paiement</dt><dd>${esc([t.cond, t.mode].filter(Boolean).join(' · ') || '—')}</dd></dl></section>
@@ -1040,7 +1040,7 @@
   const CLE_TYPE = { prop: 'propositions', cmd: 'commandes', fact: 'factures' };
   const TYPE_CLE = { propositions: 'prop', commandes: 'cmd', factures: 'fact' };
   const docPar = (k, id) => ((S.crm && S.crm[k]) || []).find((x) => x.id === id) || null;
-  const nomType = (k, d) => (k === 'factures' ? (d && d.avoir ? 'Avoir' : 'Facture') : k === 'commandes' ? 'Commande' : 'Devis');
+  const nomType = (k, d) => (k === 'factures' ? (d && d.avoir ? 'Avoir' : 'Facture') : k === 'commandes' ? 'Commande' : 'Proposition commerciale');
   const etatDoc = (k, d) => ETAT_DOC_TXT({ ...d, _t: nomType(k, d), etat: k === 'factures' ? (d.payee ? 'payee' : 'impayee') : d.etat });
   function docsLies(k, id) {
     const db = S.crm || {}; const vus = new Set([k + ':' + id]); const file = [[k, id]]; const res = [];
@@ -1174,7 +1174,7 @@
   }
   function ligneProduitClient(x) {
     const p = S.produitsCache[x.id]; const nom = (p && (p.libelle || p.ref)) || x.desc || 'Produit';
-    const infos = [p && p.ref, x.qteCmd ? `${x.qteCmd.toLocaleString('fr-FR')} commandé${x.qteCmd > 1 ? 's' : ''}` : '', x.nbDevis ? `${x.nbDevis} devis` : '', x.dernier ? `dernier prix ${euros(x.dernier.pu)}` : ''].filter(Boolean).join(' · ');
+    const infos = [p && p.ref, x.qteCmd ? `${x.qteCmd.toLocaleString('fr-FR')} commandé${x.qteCmd > 1 ? 's' : ''}` : '', x.nbDevis ? `${x.nbDevis} proposition${x.nbDevis > 1 ? 's' : ''} commerciale${x.nbDevis > 1 ? 's' : ''}` : '', x.dernier ? `dernier prix ${euros(x.dernier.pu)}` : ''].filter(Boolean).join(' · ');
     return `<button type="button" class="conv" data-prix-client="${esc(x.id)}">${p ? imageProduit(p, 44) : `<span class="rond">${ico('stock', 18)}</span>`}<span class="txt"><b>${esc(nom)}</b><small>${esc(infos)}</small></span><span class="droite">${x.prixClient ? `<span class="etat ok">Prix client ${euros(x.prixClient.pu)}</span>` : '<small>Prix client ›</small>'}</span></button>`;
   }
   // Feuille « Prix client » : choisir le produit (si besoin), voir prix net / promo / remise max / prix minimum, saisir le prix.
@@ -1253,9 +1253,9 @@
   }
   function feuilleDocsClient() {
     const t = tiersDe(S.client); if (!t) return; const db = S.crm;
-    const docs = [...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })), ...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.factures || []).map((d) => ({ ...d, _t: 'Facture', _k: 'factures', etat: d.payee ? 'payee' : 'impayee' }))]
-      .filter((d) => d.tiers === t.id).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    ouvrirFeuille(`<h3>Documents de ${esc(t.nom)}</h3><div class="liste-feuille">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
+    const docs = [...(db.propositions || []).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' })), ...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.factures || []).map((d) => ({ ...d, _t: 'Facture', _k: 'factures', etat: d.payee ? 'payee' : 'impayee' }))]
+      .filter((d) => d.tiers === t.id); docs.splice(0, docs.length, ...window.FMDERP.triDocs(docs)); // date puis n°, comme le PC (18/12/2026)
+    ouvrirFeuille(`<h3>Documents de ${esc(t.nom)}</h3><div class="liste-feuille">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
 
   // ---------- stock (produits : table crm_produits) ----------
@@ -1559,7 +1559,7 @@
         if (i >= 0) { ca[i] += h; qte[i] += q; } if (String(c.date || '') >= an) { caAn += h; qAn += q; if (!produitId) top[l.produit] = (top[l.produit] || 0) + q; } vu = true; });
       if (produitId && vu) docs.push(c); });
     const plus = Object.entries(top).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    return { cles, ca, qte, caAn, qAn, plus, docs: docs.sort((a, b) => String(b.date).localeCompare(String(a.date))) };
+    return { cles, ca, qte, caAn, qAn, plus, docs: window.FMDERP.triDocs(docs) };
   }
   // Petit histogramme (barres en CSS) : 6 mois, valeur au survol / sous la barre du mois en cours.
   const barresMois = (cles, vals, fmt) => { const mx = Math.max(...vals, 0);
@@ -1748,23 +1748,24 @@
     const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
     // recherche unique (18/12/2026, recherche.js) : n°, client, réf. client et articles des lignes, mots dans n'importe quel ordre
     const R = window.FMDERP && window.FMDERP.recherche; const okD = q && R ? new Set(R.documents(db, S.rechCommerce, ['prop', 'cmd']).flatMap((x) => x[2].map((d) => d.id))) : null;
-    let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
+    let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
       .filter((d) => !q || (okD ? okD.has(d.id) : normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q)));
-    docs = window.FMDERP.triDocs(docs).slice(0, 80); // date puis n° (18/12/2026, erp-donnees.js)
-    const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Devis'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
+    // date puis n° (18/12/2026, erp-donnees.js) ; tout est accessible : « Voir plus » (avant : 80 au maximum, les plus anciens n'apparaissaient pas)
+    const tousDocs = window.FMDERP.triDocs(docs); docs = tousDocs.slice(0, S.comMax || 80);
+    const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Proposition commerciale'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
     const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
     return `${entete('Ventes', 'Commerce')}${enCours}
-      <div class="actions-tiers com-actions"><button type="button" class="btn-verre" data-nouveau-doc="prop">${ico('devis', 18)}Nouveau devis</button><button type="button" class="btn-verre" data-nouveau-doc="cmd">${ico('plus', 18, 2.4)}Nouvelle commande</button></div>
-      <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="commerce" value="${esc(S.rechCommerce || '')}" placeholder="Chercher un devis, une commande, un client…" aria-label="Chercher un devis ou une commande"></label>
-      <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Devis')}${pil('cmd', 'Commandes')}</div>
-      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Devis' : f === 'cmd' ? 'Commandes' : 'Devis et commandes'}</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${esc(d._t)} · ${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>`;
+      <div class="actions-tiers com-actions"><button type="button" class="btn-verre" data-nouveau-doc="prop">${ico('devis', 18)}Nouvelle proposition commerciale</button><button type="button" class="btn-verre" data-nouveau-doc="cmd">${ico('plus', 18, 2.4)}Nouvelle commande</button></div>
+      <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="commerce" value="${esc(S.rechCommerce || '')}" placeholder="Chercher une proposition commerciale, une commande, un client…" aria-label="Chercher une proposition commerciale ou une commande"></label>
+      <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Propositions commerciales')}${pil('cmd', 'Commandes')}</div>
+      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Propositions commerciales' : f === 'cmd' ? 'Commandes' : 'Propositions commerciales et commandes'}</h2><small>${tousDocs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>${tousDocs.length > docs.length ? `<button type="button" class="btn-verre plein" data-com-plus>Voir plus (${tousDocs.length - docs.length} de plus)</button>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>`;
   }
   function pageDevis() {
     const d = S.devis; if (!d) return pageAccueil();
     if (d.article && S.produitsCache[d.article]) return pageArticle(d);
     const t = tiersDe(d.tiers); const cmd = d.type === 'cmd';
     const etapes = `<ol class="etapes" aria-label="Étapes">${['Client', 'Produits', 'Envoyer'].map((n, i) => `<li class="${d.etape === i + 1 ? 'actif' : d.etape > i + 1 ? 'fait' : ''}"><i>${d.etape > i + 1 ? '✓' : i + 1}</i><span>${n}</span></li>`).join('')}</ol>`;
-    const tete = `<header class="entete devis-entete"><div class="gauche"><button type="button" class="retour" data-devis-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>${d.edite ? `Modifier ${cmd ? 'la commande' : 'le devis'} ${esc(d.edite.ref || '')}` : cmd ? 'Nouvelle commande' : 'Nouveau devis'}</h1></div>${etapes}</header>`;
+    const tete = `<header class="entete devis-entete"><div class="gauche"><button type="button" class="retour" data-devis-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>${d.edite ? `Modifier ${cmd ? 'la commande' : 'la proposition commerciale'} ${esc(d.edite.ref || '')}` : cmd ? 'Nouvelle commande' : 'Nouvelle proposition commerciale'}</h1></div>${etapes}</header>`;
     const total = { ht: htD(d), ttc: ttcD(d), marge: rond2(htD(d) - d.lignes.reduce((s, l) => s + prixRevient(S.produitsCache[l.produit]) * l.qte, 0)) };
     if (d.etape === 1) {
       const q = normaliser(S.rechClients);
@@ -1794,10 +1795,10 @@
     }
     const modif = d.edite && d.edite.etat !== 'brouillon';
     return `${tete}${recap}
-      <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'le devis'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
+      <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'la proposition commerciale'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
       <section class="widget envoi-etape"><div class="tete"><h2>Envoyer au client</h2></div>${blocClientDoc(t)}
-        <p>${cmd ? 'La confirmation de commande' : 'Le devis'} part en PDF par e-mail à <b>${esc(emailsClient(d.tiers)[0] || 'l’adresse que vous indiquerez')}</b>${patron() && patron().email !== (S.user && S.user.email) ? `, avec <b>${esc(nomDe(patron()))}</b> en copie` : ''}. Vous relisez le message et le PDF avant l’envoi.</p></section>
-      <button type="button" class="btn-metal plein" data-devis-valider data-et-envoyer>${modif ? 'Enregistrer et envoyer au client' : cmd ? 'Valider la commande et l’envoyer' : 'Valider le devis et l’envoyer'} ${ico('envoyer', 18, 2.2)}</button>
+        <p>${cmd ? 'La confirmation de commande' : 'La proposition commerciale'} part en PDF par e-mail à <b>${esc(emailsClient(d.tiers)[0] || 'l’adresse que vous indiquerez')}</b>${patron() && patron().email !== (S.user && S.user.email) ? `, avec <b>${esc(nomDe(patron()))}</b> en copie` : ''}. Vous relisez le message et le PDF avant l’envoi.</p></section>
+      <button type="button" class="btn-metal plein" data-devis-valider data-et-envoyer>${modif ? 'Enregistrer et envoyer au client' : cmd ? 'Valider la commande et l’envoyer' : 'Valider la proposition et l’envoyer'} ${ico('envoyer', 18, 2.2)}</button>
       <button type="button" class="btn-verre plein" data-devis-valider>${modif ? 'Enregistrer sans envoyer' : 'Valider sans envoyer'}</button>
       <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
   }
@@ -1884,8 +1885,8 @@
         <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${a.r > 0 && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
         <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`}</p>
         <div class="totaux"><span>Prix unitaire HT <b data-art-pu>${euros(a.pu)}</b></span><span>Total HT <b data-art-ht>${euros(a.ht)}</b></span><span class="ttc">TTC <b data-art-ttc>${euros(a.ttc)}</b></span></div>
-        ${d.tiers ? `<label class="coche-cond"><input type="checkbox" data-art-cond ${x.cond ? 'checked' : ''}><span>Enregistrer ce prix en condition client<small>${esc((tiersDe(d.tiers) || {}).nom || 'Ce client')} retrouvera ce prix sur ce produit (devis, commandes, PC et mobile)${x.auto === 'prix client' ? ' · remplace le prix client actuel' : ''}.</small></span></label>` : ''}
-        <button type="button" class="btn-metal plein" data-art-ok ${a.trop || a.invalide ? 'disabled' : ''}>${l ? 'Mettre à jour la ligne' : cmd ? 'Ajouter à la commande' : 'Ajouter au devis'}</button>
+        ${d.tiers ? `<label class="coche-cond"><input type="checkbox" data-art-cond ${x.cond ? 'checked' : ''}><span>Enregistrer ce prix en condition client<small>${esc((tiersDe(d.tiers) || {}).nom || 'Ce client')} retrouvera ce prix sur ce produit (propositions commerciales, commandes, PC et mobile)${x.auto === 'prix client' ? ' · remplace le prix client actuel' : ''}.</small></span></label>` : ''}
+        <button type="button" class="btn-metal plein" data-art-ok ${a.trop || a.invalide ? 'disabled' : ''}>${l ? 'Mettre à jour la ligne' : cmd ? 'Ajouter à la commande' : 'Ajouter à la proposition'}</button>
         ${l ? '<button type="button" class="btn-verre plein danger" data-art-retirer>Retirer cet article</button>' : ''}
         <div class="remises-qte" data-art-paliers>${blocPaliers(paliers, x.qte)}</div></section>
       <div class="article-droite">
@@ -1949,7 +1950,7 @@
       if (a.l) Object.assign(a.l, val); else d.lignes.push(val); d.article = null; d.saisie = null; rendre(); confirmer(a.l ? `Ligne mise à jour : ${val.desc}` : `Ajouté au panier : ${val.desc}`); return true; }
     if (t.closest('[data-art-retirer]') && d.saisie) { if (!(await demanderPanier('Êtes-vous sûr de supprimer ce produit du panier ?', S.produitsCache[d.saisie.produit], '', true))) return true;
       const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
-    if (t.closest('[data-devis-retour]')) { if (d.edite && d.etape <= 2) { if (window.confirm('Abandonner les modifications ?')) { const c0 = d.edite.k + ':' + d.edite.id; S.devis = null; ouvrirDoc(c0); } return true; } if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner ce devis ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
+    if (t.closest('[data-devis-retour]')) { if (d.edite && d.etape <= 2) { if (window.confirm('Abandonner les modifications ?')) { const c0 = d.edite.k + ':' + d.edite.id; S.devis = null; ouvrirDoc(c0); } return true; } if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner cette proposition commerciale ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
@@ -1967,8 +1968,8 @@
       const etEnvoyer = valider && !!t.closest('[data-et-envoyer]');
       try { const r = await enregistrerDevis(d, valider, etEnvoyer); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id);
         if (etEnvoyer) { feuilleEnvoi((r.cmd ? 'commandes:' : 'propositions:') + r.id); return true; }
-        toast(r.modif ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} modifié${r.cmd ? 'e' : ''} : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Devis'} ${r.ref} validé${r.cmd ? 'e' : ''}${r.envoye ? ' et envoyé' + (r.cmd ? 'e' : '') + ' pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
-      catch (er) { b.disabled = false; toast((d.type === 'cmd' ? 'Commande' : 'Devis') + ' non enregistré' + (d.type === 'cmd' ? 'e' : '') + ' : ' + er.message); } return true; }
+        toast(r.modif ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} modifiée : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} validée${r.envoye ? ' et envoyée pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
+      catch (er) { b.disabled = false; toast((d.type === 'cmd' ? 'Commande' : 'Proposition commerciale') + ' non enregistrée : ' + er.message); } return true; }
     return false;
   }
   // Enregistrement dans le CRM en ligne (donnees-fmd/crm/crm.json), comme un PC : lecture de la dernière version du serveur,
@@ -2124,7 +2125,7 @@
   // ---------- feuille « Envoyer par e-mail » ----------
   function htmlEnvoi() {
     const E = S.envoi; const [k, id] = E.cle.split(':'); const d = docPar(k, id); const t = d && tiersDe(d.tiers); const b = boite();
-    const typeTxt = k === 'commandes' ? 'la commande' : 'le devis'; const sugg = emailsClient(d && d.tiers);
+    const typeTxt = k === 'commandes' ? 'la commande' : 'la proposition commerciale'; const sugg = emailsClient(d && d.tiers);
     const pj = E.pdfEtat === 'ok' ? `<span>${ico('devis', 16)} <b>${esc(E.pdf.nom)}</b> · ${E.pdf.pages} page${E.pdf.pages > 1 ? 's' : ''} · ${Math.max(1, Math.round(E.pdf.blob.size / 1024))} Ko</span><button type="button" class="lien" data-env-voir>Voir le PDF</button>`
       : E.pdfEtat === 'err' ? `<span class="erreur-remise" style="margin:0">PDF impossible : ${esc(E.pdfErr || '')}</span><button type="button" class="lien" data-env-refaire>Réessayer</button>` : '<span>Préparation du PDF…</span>';
     const boiteHtml = b ? `<p class="env-boite">✉ Envoyé depuis <b>${esc(b.adresse)}</b> (IONOS) · <button type="button" class="lien" data-env-boite-changer>changer</button></p>
@@ -2197,7 +2198,7 @@
     const [k, id] = E.cle.split(':'); const auteur = nomDe(S.profil); const dest = listeMails(E.a).join(', '); const copie = listeMails(E.cc);
     try { await modifierCRM((db) => { const d = (db[k] || []).find((x) => x.id === id); if (!d) return; const m = new Date().toISOString(); d.envoye = m; d.modifie = m;
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: m, par: auteur, tiers: d.tiers, objet: { type: TYPE_CLE[k], id }, type: 'mail',
-        titre: `E-mail envoyé à ${dest || '—'} : ${k === 'commandes' ? 'confirmation de commande' : 'devis'} ${d.ref} (PDF joint)${copie.length ? ` · copie ${copie.join(', ')}` : ''} ${via} (téléphone)`, texte: 'Objet : ' + E.sujet + '\n\n' + E.corps }); });
+        titre: `E-mail envoyé à ${dest || '—'} : ${k === 'commandes' ? 'confirmation de commande' : 'proposition commerciale'} ${d.ref} (PDF joint)${copie.length ? ` · copie ${copie.join(', ')}` : ''} ${via} (téléphone)`, texte: 'Objet : ' + E.sujet + '\n\n' + E.corps }); });
       if (S.route === 'doc') { const p = app.querySelector('.panneau[data-envoi]'); if (!p) rendre(true); } }
     catch (er) { toast('Envoi fait, mais pas noté dans le CRM : ' + er.message); }
   }
@@ -2393,8 +2394,9 @@
     if (t.closest('[data-actualiser]')) { S.feuille = null; await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]); STK.stats = null; S.produitsCharges = false; rendre(); toast('À jour avec le serveur.'); return; }
     if (t.closest('[data-ajouter]')) { if (S.route === 'notes') feuilleNote(null); else if (S.route === 'agenda') feuilleRdv(); else if (S.route === 'clients' || S.route === 'client') nouveauDevis(S.route === 'client' ? S.client : null); else feuilleTache(); return; }
     if (t.closest('[data-reprendre-devis]')) { if (S.devis) { S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0); } return; }
-    const nd = t.closest('[data-nouveau-doc]'); if (nd) { if (S.devis && S.devis.lignes.length && !window.confirm(S.devis.type === 'cmd' ? 'Une commande est en cours. L\'abandonner pour en commencer une nouvelle ?' : 'Un devis est en cours. L\'abandonner pour en commencer un nouveau ?')) return; nouveauDevis(null, nd.dataset.nouveauDoc); return; }
-    const cf = t.closest('[data-com-filtre]'); if (cf) { S.comFiltre = cf.dataset.comFiltre; rendre(true); return; }
+    const nd = t.closest('[data-nouveau-doc]'); if (nd) { if (S.devis && S.devis.lignes.length && !window.confirm(S.devis.type === 'cmd' ? 'Une commande est en cours. L\'abandonner pour en commencer une nouvelle ?' : 'Une proposition commerciale est en cours. L\'abandonner pour en commencer une nouvelle ?')) return; nouveauDevis(null, nd.dataset.nouveauDoc); return; }
+    const cf = t.closest('[data-com-filtre]'); if (cf) { S.comFiltre = cf.dataset.comFiltre; S.comMax = 80; rendre(true); return; }
+    if (t.closest('[data-com-plus]')) { S.comMax = (S.comMax || 80) + 80; rendre(true); return; }
     if (clicAgenda(t, e)) return;
     const ap = t.closest('[data-acc-produit]'); if (ap) { S.rechAccueil = ''; ouvrirFicheProduit(ap.dataset.accProduit); return; }
     if (t.closest('[data-toutes-commandes]')) { feuilleCommandes(); return; }
@@ -2416,7 +2418,7 @@
     const dfl = t.closest('[data-docs-filtre]'); if (dfl) { S.docsFiltre = dfl.dataset.docsFiltre; rendre(true); return; }
     const pxb = t.closest('[data-prix-client]'); if (pxb) { feuillePrixClient(pxb.dataset.prixClient || null); return; }
     const pxch = t.closest('[data-pxc-choisir]'); if (pxch) { feuillePrixClient(pxch.dataset.pxcChoisir); return; }
-    if (t.closest('[data-pxc-supprimer]')) { const f = app.querySelector('[data-form-pxc]'); if (!f || !window.confirm('Supprimer ce prix client ? Les prochains devis reprendront le prix net (ou la promo).')) return;
+    if (t.closest('[data-pxc-supprimer]')) { const f = app.querySelector('[data-form-pxc]'); if (!f || !window.confirm('Supprimer ce prix client ? Les prochaines propositions commerciales reprendront le prix net (ou la promo).')) return;
       try { await supprimerPrixClient(S.client, f.dataset.formPxc); S.feuille = null; rendre(true); toast('Prix client supprimé (aussi sur le PC).'); } catch (er) { toast('Non supprimé : ' + er.message); } return; }
     const fc = t.closest('[data-fiche-client]'); if (fc) { S.client = fc.dataset.ficheClient; S.route = 'client'; rendre(); window.scrollTo(0, 0); return; }
     if (clicStock(t)) return;

@@ -841,3 +841,5 @@ body.clavier .dock, body.clavier .flottant { display: none !important; }
 .cat-filtre-stock small { font-weight: 500; font-size: 12px; color: var(--texte-3); }
 .cat-filtre-stock:has(input:checked) { background: rgba(247,218,197,0.14); border-color: var(--ligne-forte); }
 .connexion .info-connexion { margin: 0; padding: 10px 12px; border-radius: 14px; background: rgba(143,211,168,.12); color: #CFEBD9; font-size: 13.5px; line-height: 1.45; }
+/* 18/12/2026 : « Nouvelle proposition commerciale » (nom du PC) tient sur 2 lignes au lieu de déborder */
+.com-actions .btn-verre { white-space: normal; text-align: center; line-height: 1.15; height: auto; min-height: 48px; padding: 6px 10px; }
