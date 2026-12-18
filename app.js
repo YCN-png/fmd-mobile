@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.271"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.272"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1216,7 +1216,12 @@
       z2.innerHTML = l.length ? l.map((p) => { const x = t && prixClientDe(t.id, p.id); return `<button type="button" class="conv" data-pxc-choisir="${esc(p.id)}">${imageProduit(p, 40)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc([p.ref, `net ${euros(prixNet(p))}`, `min ${euros(plancherPrix(p))}`].filter(Boolean).join(' · '))}</small></span><span class="droite">${x ? `<span class="etat ok">${euros(x.pu)}</span>` : '›'}</span></button>`; }).join('') : '<p class="vide">Aucun produit trouvé.</p>'; }, 300);
   }
   // Écrit dans crm/crm.json comme le PC (relecture avant envoi, _rev / _parent, événement crm pour que les PC relisent).
+  // 18/12/2026 : écritures en cours comptées (S.ecritures) : la mise à jour automatique attend qu'elles soient finies.
   async function modifierCRM(maj) {
+    S.ecritures = (S.ecritures || 0) + 1;
+    try { return await modifierCRM1(maj); } finally { S.ecritures--; }
+  }
+  async function modifierCRM1(maj) {
     for (let essai = 0; essai < 4; essai++) {
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev; ['evenements', 'prixClients', 'tiers'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
@@ -2540,11 +2545,15 @@
   // jamais pendant une saisie. Au retour dans l'appli, version.json est aussi vérifié (signal manqué, téléphone en veille).
   let versionAttendue = null; let surveillance = null;
   async function versionEnLigne() { try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); return r.ok ? (await r.json()).version : null; } catch { return null; } }
-  const occupe = () => { const t = app.querySelector('[data-texte]'); return !!S.feuille || !!champActif() || !!(t && t.value.trim()); };
+  // 18/12/2026 (« les mises à jour ne doivent pas toucher à l'inventaire ») : jamais de rechargement automatique pendant un
+  // enregistrement ni quand l'inventaire est ouvert à l'écran (le bouton « Mettre à jour » reste possible, après l'envoi).
+  const inventaireOuvert = () => !!(INV.hote && INV.hote.isConnected);
+  const occupe = () => { const t = app.querySelector('[data-texte]'); return !!S.ecritures || inventaireOuvert() || !!S.feuille || !!champActif() || !!(t && t.value.trim()); };
   // Comme sur PC : alerte « Nouvelle mise à jour » (Mettre à jour / Plus tard), installée toute seule après 30 s si on ne
   // touche à rien et qu'aucune saisie n'est en cours. « Plus tard » : rappel 30 min plus tard (ou au retour dans l'appli).
   let alerteMaj = null; let reporteJusqua = 0;
   async function installerMaj(v) {
+    for (let i = 0; i < 40 && S.ecritures; i++) await new Promise((r) => setTimeout(r, 500)); // enregistrement en cours : on attend sa fin
     const b = document.getElementById('alerte-maj'); if (b) b.querySelector('[data-maj-texte]').textContent = `Installation de FMD ${v}…`;
     try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch { /* rechargement simple */ }
     setTimeout(() => location.reload(), 800);
@@ -2555,7 +2564,7 @@
     b.innerHTML = `<div><b data-maj-texte>Nouvelle mise à jour : FMD ${esc(v)}</b><small data-maj-compte>Installation automatique dans 30 s</small></div><div class="alerte-maj-boutons"><button type="button" class="btn-verre" data-maj-plus-tard>Plus tard</button><button type="button" class="btn-metal" data-maj-ok>Mettre à jour</button></div>`;
     document.body.appendChild(b);
     let reste = 30;
-    alerteMaj = setInterval(() => { reste--; const c = b.querySelector('[data-maj-compte]'); if (occupe()) { if (c) c.textContent = 'Installation à la fin de votre saisie'; reste = Math.max(reste, 5); return; }
+    alerteMaj = setInterval(() => { reste--; const c = b.querySelector('[data-maj-compte]'); if (occupe()) { if (c) c.textContent = inventaireOuvert() ? 'Installation en quittant l’inventaire (ou touchez « Mettre à jour »)' : 'Installation à la fin de votre saisie'; reste = Math.max(reste, 5); return; }
       if (c) c.textContent = `Installation automatique dans ${reste} s`; if (reste <= 0) { clearInterval(alerteMaj); installerMaj(v); } }, 1000);
     b.querySelector('[data-maj-ok]').onclick = () => { clearInterval(alerteMaj); installerMaj(v); };
     b.querySelector('[data-maj-plus-tard]').onclick = () => { clearInterval(alerteMaj); b.remove(); reporteJusqua = Date.now() + 30 * 60000; };
