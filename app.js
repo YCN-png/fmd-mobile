@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.283"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.284"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -422,7 +422,7 @@
     if (!INV.hote) { INV.hote = document.createElement('div'); INV.hote.className = 'inv-hote-mobile'; }
     place.replaceWith(INV.hote);
     window.FMDERP.MOI = nomDe(S.profil);
-    if (!INV.module) INV.module = window.FMDERP.inventaire.monter(INV.hote, { source: sourceInventaire, notifier: toast, marque: 'FMD · Stock' });
+    if (!INV.module) INV.module = window.FMDERP.inventaire.monter(INV.hote, { source: window.FMDERP.inventaire.avecTable ? window.FMDERP.inventaire.avecTable(sourceInventaire, sb) : sourceInventaire, notifier: toast, marque: 'FMD · Stock' });
     if (actif && actif.isConnected) actif.focus({ preventScroll: true });
   }
 
@@ -878,7 +878,8 @@
     const [tete, , id] = String(m.lien.route || '').split('/'); const cle = tete === 'cmd' ? 'commandes' : tete === 'prop' ? 'propositions' : '';
     if (!cle || !id) throw new Error('document inconnu');
     const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0');
-    for (let essai = 0; essai < 4; essai++) {
+    for (let essai = 0; essai < 12; essai++) {
+      if (essai) await pauseCRM(essai);
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev; db.compteurs = db.compteurs || {}; if (!Array.isArray(db.evenements)) db.evenements = [];
       const d = (db[cle] || []).find((x) => x.id === id); if (!d) throw new Error('document introuvable (supprimé ?)');
@@ -1223,6 +1224,10 @@
   // 18/12/2026 (« sur l'inventaire, quand je scanne une nouvelle réf ça supprime celle d'avant ») : deux enregistrements
   // lancés coup sur coup (douchette rapide) lisaient la même version et le 2e écrasait le 1er. Les écritures passent
   // maintenant une par une (file d'attente), et chaque envoi est vérifié après coup (verifierEnvoiCRM).
+  // 18/12/2026 (« quand on est 3 sur l'inventaire ça bug, même pas sur les mêmes rayons ») : les 3 téléphones écrivent le
+  // MÊME fichier crm.json (≈ 1,6 Mo) ; à 4 essais rapprochés, l'enregistrement abandonnait (« le CRM change en ce moment »).
+  // Maintenant 12 essais, avec une attente au hasard qui grandit (les postes ne se recroisent pas au même instant).
+  const pauseCRM = (essai) => new Promise((ok) => setTimeout(ok, 200 + Math.random() * 700 * Math.min(essai, 5)));
   let fileCRM = Promise.resolve();
   async function modifierCRM(maj) {
     S.ecritures = (S.ecritures || 0) + 1;
@@ -1237,7 +1242,8 @@
     try { const v = JSON.parse(await b3.text()); return v._rev === rev || v._parent === rev; } catch { return true; }
   }
   async function modifierCRM1(maj) {
-    for (let essai = 0; essai < 4; essai++) {
+    for (let essai = 0; essai < 12; essai++) {
+      if (essai) await pauseCRM(essai);
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev; ['evenements', 'prixClients', 'tiers'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
       const r = maj(db); if (db.evenements.length > 600) db.evenements.length = 600;
@@ -2010,7 +2016,8 @@
     // Contrôle avant validation (comme le PC) : remise au-delà de l'autorisé (ex. prix négocié trop bas) → accord de Farid sur le PC
     if (valider) { const hors = d.lignes.filter((l) => { const x = typePrix(l); return x && x.type === 'hors'; });
       if (hors.length) throw new Error(`remise au-delà de l’autorisé sur ${hors.map((l) => l.desc).join(', ')} : enregistrez en brouillon, l’accord de Farid se fait sur le PC`); }
-    for (let essai = 0; essai < 4; essai++) {
+    for (let essai = 0; essai < 12; essai++) {
+      if (essai) await pauseCRM(essai);
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev;
       ['propositions', 'commandes', 'factures', 'evenements', 'tiers'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; }); db.compteurs = db.compteurs || {};
@@ -2364,7 +2371,8 @@
       tva_num: f.tva_num.value.trim(), type: f.type.value, effectif: f.effectif.value, commercial: f.commercial.value, statut_prospect: f.statut_prospect.value, potentiel: +f.potentiel.value || 0,
       tags: f.tags.value.split(',').map((s) => s.trim()).filter(Boolean), remise: num('remise'), cond: f.cond.value, mode: f.mode.value, encours_max: num('encours_max') };
     const compta = (n) => n.normalize('NFD').replace(/[^A-Za-z]/g, '').slice(0, 5).toUpperCase();
-    for (let essai = 0; essai < 4; essai++) {
+    for (let essai = 0; essai < 12; essai++) {
+      if (essai) await pauseCRM(essai);
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev;
       ['tiers', 'evenements'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; }); db.compteurs = db.compteurs || {};
