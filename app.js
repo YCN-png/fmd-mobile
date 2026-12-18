@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.277"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.278"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1242,7 +1242,7 @@
     const auteur = nomDe(S.profil); const maintenant = new Date().toISOString();
     return modifierCRM((db) => {
       db.prixClients = db.prixClients.filter((x) => !(x.tiers === tiersId && x.produit === prodId));
-      if (pu != null) db.prixClients.push({ id: 'px' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tiers: tiersId, produit: prodId, pu: rond2(pu), depuis: aujISO(), par: auteur });
+      if (pu != null) { const pa = prixRevient(p); db.prixClients.push({ id: 'px' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tiers: tiersId, produit: prodId, pu: rond2(pu), depuis: aujISO(), par: auteur, ...(pa > 0 && pu > 0 ? { pa, coef: Math.round((rond2(pu) / pa) * 10000) / 10000 } : {}) }); } // coef : suit le prix d'achat (18/12/2026)
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: tiersId, objet: { type: 'produit', id: prodId }, titre: `Prix client ajouté pour ${(p && p.ref) || 'un produit'} : ${euros(rond2(pu))} HT (téléphone)`, texte: '', type: 'auto' });
     });
   }
@@ -1711,7 +1711,8 @@
   function prixPour(tiersId, p) { // D.prixPour : prix négocié client > prix promo en cours > prix net (+ remise client)
     const t = tiersDe(tiersId) || {}; const remise = +t.remise || 0; const j = aujISO();
     const spec = ((S.crm && S.crm.prixClients) || []).find((x) => x.tiers === tiersId && x.produit === p.id);
-    if (spec) return { pu: +spec.pu, remise, auto: 'prix client' };
+    // condition qui suit le prix d'achat (18/12/2026, comme le PC D.puClient) : coef × prix de revient s'il a augmenté
+    if (spec) { let pu = +spec.pu; if (+spec.coef > 0 && +spec.pa > 0) { const pa = prixRevient(p); if (pa > +spec.pa + 0.005) pu = Math.max(pu, rond2(+spec.coef * pa)); } return { pu, remise, auto: 'prix client' }; }
     if (+p.prix_promo > 0 && (!p.promo_du || p.promo_du <= j) && (!p.promo_au || p.promo_au >= j)) return { pu: +p.prix_promo, remise: 0, auto: 'prix promo' };
     return { pu: prixNet(p), remise, auto: 'prix net' };
   }

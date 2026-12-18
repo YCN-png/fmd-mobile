@@ -222,13 +222,23 @@
         const auto = px.source === 'client' ? 'prix client' : px.source === 'promo' ? 'prix promo' : 'prix net';
         if (Math.abs((+l.pu || 0) - px.pu) >= 0.005 || (+l.remise || 0) !== (+px.remise || 0) || l.auto !== auto) { l.pu = px.pu; l.remise = px.remise || 0; l.auto = auto; ch = true; } } });
     if (ch) D.toucher(d); return ch; };
+  // Condition client qui suit le prix d'achat (18/12/2026, demande : « condition client augmentée selon le prix d'achat : tu calcules
+  // le coef de la condition client et, quand le prix d'achat augmente, tu l'appliques »). À l'enregistrement : pa = prix de revient
+  // du produit, coef = prix client / pa. Ensuite, si le prix de revient MONTE, prix client = coef × nouveau prix de revient
+  // (jamais en dessous du prix négocié). Anciennes conditions (sans coef) : prix fixe, comme avant.
+  D.puClient = (spec, p) => { const pu = +spec.pu || 0; if (!(+spec.coef > 0) || !(+spec.pa > 0) || !p) return pu;
+    const pa = D.prixRevient(p); return pa > +spec.pa + 0.005 ? Math.max(pu, D.arrondi(+spec.coef * pa)) : pu; };
+  D.nouvelleCondition = (db, tiersId, p, pu) => { const pa = D.prixRevient(p); pu = D.arrondi(+pu || 0);
+    db.prixClients = (db.prixClients || []).filter((x) => !(x.tiers === tiersId && x.produit === p.id));
+    const o = { id: D.id('px'), tiers: tiersId, produit: p.id, pu, depuis: D.auj(), par: D.MOI, ...(pa > 0 && pu > 0 ? { pa, coef: Math.round((pu / pa) * 10000) / 10000 } : {}) };
+    db.prixClients.push(o); return o; };
   D.prixPour = (db, tiersId, produitId) => {
     const p = D.produit(db, produitId); const t = D.tiers(db, tiersId);
     if (!p) return { pu: 0, remise: 0, detail: '' };
     const remise = (t && t.remise) || 0;
     const spec = db.prixClients.find((x) => x.tiers === tiersId && x.produit === produitId);
     // 23 nov. 2026 : prix net (plus de niveaux) ; prix promo en cours → proposé tel quel (sans remise client) ; prix négocié pour ce client sinon.
-    if (spec) return { pu: spec.pu, remise, source: 'client', detail: `Prix négocié pour ce client (prix net : ${D.euros(p.prix[0])})${remise ? ` · remise client ${remise} %` : ''}` };
+    if (spec) { const pu = D.puClient(spec, p); return { pu, remise, source: 'client', detail: `Prix négocié pour ce client${+spec.coef > 0 ? ` (suit le prix d’achat : coef ${D.nombre(spec.coef)}${pu > +spec.pu + 0.005 ? `, ajusté de ${D.euros(spec.pu)} à ${D.euros(pu)}` : ''})` : ''} (prix net : ${D.euros(p.prix[0])})${remise ? ` · remise client ${remise} %` : ''}` }; }
     if (D.promoActive && D.promoActive(p)) return { pu: +p.prix_promo, remise: 0, source: 'promo', detail: `Prix promo (prix net : ${D.euros(p.prix[0])})` };
     return { pu: p.prix[0], remise, source: 'net', detail: `Prix net${remise ? ` · remise client ${remise} %` : ''}` };
   };
