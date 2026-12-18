@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.267"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.268"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -82,17 +82,35 @@
   function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.m); toast.m = setTimeout(() => { el.hidden = true; }, 3500); }
 
   // ================= connexion =================
-  function ecranConnexion(msg = '') {
+  // Demande de compte (18/12/2026, demande : « mets un truc pour créer un compte sur demande ») : même parcours que le PC
+  // (js/app.js) : prénom, nom, e-mail, mot de passe → compte « en attente », validé par l'administrateur (Paramètres ›
+  // Gestion des utilisateurs › demandes d'inscription) ; rien n'est accessible avant la validation (statut ≠ 'valide').
+  function ecranConnexion(msg = '', mode = 'connexion', info = '') {
+    const creer = mode === 'creer';
     app.innerHTML = `<div class="connexion"><form data-connexion>
-      <div class="marque">F</div><h1>FMD</h1><p>Connectez-vous avec votre compte FMD (le même que sur le PC).</p>
+      <div class="marque">F</div><h1>${creer ? 'Demander un compte' : 'FMD'}</h1><p>${creer ? 'Votre demande sera validée par l’administrateur de FMD. Ensuite, le même compte sert sur le PC et ici.' : 'Connectez-vous avec votre compte FMD (le même que sur le PC).'}</p>
+      ${creer ? `<label class="champ">Prénom<input name="prenom" autocomplete="given-name" required></label>
+      <label class="champ">Nom<input name="nom" autocomplete="family-name" required></label>` : ''}
       <label class="champ">Adresse e-mail<input name="email" type="email" autocomplete="username" required inputmode="email"></label>
-      <label class="champ">Mot de passe<input name="mdp" type="password" autocomplete="current-password" required></label>
-      <div class="erreur" data-erreur>${esc(msg)}</div>
-      <button class="btn-metal" type="submit">Se connecter</button>${blocInstaller()}</form></div>`;
+      <label class="champ">Mot de passe${creer ? ' (8 caractères minimum)' : ''}<input name="mdp" type="password" autocomplete="${creer ? 'new-password' : 'current-password'}" ${creer ? 'minlength="8" ' : ''}required></label>
+      <div class="erreur" data-erreur>${esc(msg)}</div>${info ? `<p class="info-connexion" role="status">${esc(info)}</p>` : ''}
+      <button class="btn-metal" type="submit">${creer ? 'Envoyer la demande' : 'Se connecter'}</button>
+      <button class="btn-verre" type="button" data-mode-auth="${creer ? 'connexion' : 'creer'}">${creer ? 'J’ai déjà un compte : me connecter' : 'Pas encore de compte ? Demander un compte'}</button>${blocInstaller()}</form></div>`;
+    app.querySelector('[data-mode-auth]').addEventListener('click', (e) => ecranConnexion('', e.currentTarget.dataset.modeAuth));
     app.querySelector('[data-connexion]').addEventListener('submit', async (e) => {
-      e.preventDefault(); const f = e.target; const b = f.querySelector('button'); b.disabled = true; b.textContent = 'Connexion…';
-      const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.mdp.value });
-      if (error) { b.disabled = false; b.textContent = 'Se connecter'; f.querySelector('[data-erreur]').textContent = /invalid/i.test(error.message) ? 'E-mail ou mot de passe incorrect.' : error.message; }
+      e.preventDefault(); const f = e.target; const b = f.querySelector('button[type="submit"]'); const lib = b.textContent; b.disabled = true; b.textContent = 'Patientez…';
+      const err = (m) => { b.disabled = false; b.textContent = lib; f.querySelector('[data-erreur]').textContent = m; };
+      const email = f.email.value.trim();
+      if (creer) {
+        const prenom = f.prenom.value.trim(); const nomFamille = f.nom.value.trim();
+        if (!prenom || !nomFamille || f.mdp.value.length < 8) return err('Remplissez tous les champs (mot de passe : 8 caractères minimum).');
+        const { data, error } = await sb.auth.signUp({ email, password: f.mdp.value, options: { data: { nom: `${prenom} ${nomFamille}`, prenom, nom_famille: nomFamille }, emailRedirectTo: location.origin + location.pathname } });
+        if (error) return err(/already registered/i.test(error.message) ? 'Un compte existe déjà avec cette adresse : connectez-vous.' : /Failed to fetch|NetworkError/i.test(error.message) ? 'Pas de connexion Internet.' : error.message);
+        if (!data.session) ecranConnexion('', 'connexion', 'Demande envoyée. Confirmez votre adresse avec le lien reçu par e-mail ; l’administrateur de FMD validera ensuite votre compte.');
+        return; // avec une session : l'écran « Compte en attente » s'affiche (onAuthStateChange)
+      }
+      const { error } = await sb.auth.signInWithPassword({ email, password: f.mdp.value });
+      if (error) err(/invalid/i.test(error.message) ? 'E-mail ou mot de passe incorrect.' : /not confirmed/i.test(error.message) ? 'Adresse e-mail pas encore confirmée (voir le lien reçu par e-mail).' : error.message);
     });
   }
 
@@ -100,7 +118,7 @@
     S.user = session.user;
     const { data: p } = await sb.from('profils').select('*').eq('id', S.user.id).maybeSingle();
     S.profil = p || null;
-    if (!p || p.statut !== 'valide' || p.actif === false) { app.innerHTML = `<div class="connexion"><form><div class="marque">F</div><h1>Compte en attente</h1><p>Votre compte doit être validé par l’administrateur dans le logiciel FMD.</p><button class="btn-verre" type="button" data-deco>Se déconnecter</button></form></div>`; app.querySelector('[data-deco]').onclick = () => sb.auth.signOut(); return; }
+    if (!p || p.statut !== 'valide' || p.actif === false) { app.innerHTML = `<div class="connexion"><form><div class="marque">F</div><h1>Compte en attente</h1><p>Votre demande de compte est bien reçue : elle doit être validée par l’administrateur dans le logiciel FMD (Paramètres › Gestion des utilisateurs). Revenez ensuite ici.</p><button class="btn-verre" type="button" data-deco>Se déconnecter</button></form></div>`; app.querySelector('[data-deco]').onclick = () => sb.auth.signOut(); return; }
     app.innerHTML = '<div class="chargement"><span class="spin" aria-hidden="true"></span>Chargement depuis le serveur…</div>';
     await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]);
     ecouter(); demarrerPresence();
@@ -287,7 +305,35 @@
   // fois) : la recherche directe « ilike » lisait les 84 614 fiches (16 s → « canceling statement due to statement timeout »).
   // Tant que le SQL supabase/mobile-recherche-produits.sql n'est pas exécuté (fonction absente : PGRST202), ancienne recherche.
   let rpcRechercheAbsente = false;
+  // 18/12/2026 — RECHERCHE UNIQUE (recherche.js, la même que le PC) : un nom de fournisseur tapé avec la recherche (« vis 12x40
+  // ruko ») ne garde que ses produits. Le fournisseur est reconnu ici (tiers de crm.json), puis :
+  //   • fonction serveur crm_chercher_produits_fourn (supabase/recherche-fournisseur.sql) : mots + fournisseur sur le serveur ;
+  //   • tant que ce SQL n'est pas exécuté : les 200 premiers résultats des autres mots, filtrés ici par fournisseur
+  //     (seulement le nom du fournisseur : ses produits lus directement, par pages).
+  let rpcFournAbsente = false;
   async function rechercheServeur(q, nb, cats) {
+    const R = window.FMDERP && window.FMDERP.recherche; const a = R && S.crm ? R.analyser(S.crm, q) : null;
+    if (a && a.fournisseurs.length) { try { const l = await rechercheFournisseur(a, nb || 60, cats); if (l) return l; } catch (e) { console.warn('recherche fournisseur', e); } }
+    return rechercheMots(q, nb, cats);
+  }
+  async function rechercheFournisseur(a, nb, cats) {
+    const R = window.FMDERP.recherche; const ids = a.fournisseurs.map((t) => String(t.id)); const reste = a.mots.join(' ');
+    if (!rpcFournAbsente) {
+      const { data, error } = await sb.rpc('crm_chercher_produits_fourn', { q: reste, nb, cats: cats && cats.length ? cats : null, fourn: ids });
+      if (!error) return lignesProduits(data);
+      if (error.code === 'PGRST202' || /crm_chercher_produits_fourn/.test(error.message || '')) rpcFournAbsente = true; else throw new Error(error.message);
+    }
+    if (reste.length >= 2) { const l = await rechercheMots(reste, 200, cats); return l ? l.filter((p) => R.duFournisseur(p, a.fournisseurs)).slice(0, nb) : null; }
+    // nom du fournisseur seul : ses produits (prix d'achat chez lui), lus directement
+    const tous = [];
+    for (const id of ids.slice(0, 4)) { if (tous.length >= nb) break;
+      let r = sb.from('crm_produits').select('id,data').eq('supprime', false).filter('data->fournisseurs', 'cs', JSON.stringify([{ tiers: id }]));
+      if (cats && cats.length) r = r.in('data->>categorie', cats);
+      const { data, error } = await r.limit(nb - tous.length); if (error) throw new Error(error.message);
+      lignesProduits(data).forEach((p) => { if (!tous.some((y) => y.id === p.id)) tous.push(p); }); }
+    return tous;
+  }
+  async function rechercheMots(q, nb, cats) {
     if (rpcRechercheAbsente) return null;
     const { data, error } = await sb.rpc('crm_chercher_produits_complet', { q, nb, cats: cats && cats.length ? cats : null });
     if (error) { if (error.code === 'PGRST202' || /crm_chercher_produits_complet/.test(error.message || '')) { rpcRechercheAbsente = true; return null; } throw new Error(error.message); }
@@ -340,6 +386,17 @@
       const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', p0.id); if (e2) throw e2;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.produitsCache[p0.id] = neuf; return neuf;
+    },
+    // 18/12/2026 : article introuvable ajouté au catalogue depuis l'inventaire (même fiche que le PC : D.inventaire.produitInventaire).
+    async creerProduit(c, invNom) {
+      const D = window.FMDERP; const p = D.inventaire.produitInventaire(c, invNom);
+      const { data: r1, error: er1 } = await sb.from('crm_produits').select('id,data').eq('supprime', false).eq('ref', p.ref).limit(1); if (er1) throw new Error(er1.message);
+      let ex = lignesProduits(r1)[0];
+      if (!ex && p.code_barres) { const { data: r2, error: er2 } = await sb.from('crm_produits').select('id,data').eq('supprime', false).eq('ean', p.code_barres).limit(1); if (er2) throw new Error(er2.message); ex = lignesProduits(r2)[0]; }
+      if (ex) { S.produitsCache[ex.id] = ex; return { existe: ex }; }
+      const { error } = await sb.from('crm_produits').insert({ id: String(p.id), data: p, supprime: false, poste: 'mobile-' + moi() }); if (error) throw new Error(error.message);
+      try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+      S.produitsCache[p.id] = p; return { produit: p };
     },
     // Fin : articles relus sur le serveur, inventaire terminé dans crm.json (mouvements, bilan), puis fiches articles réécrites.
     async finir(id) {
@@ -414,9 +471,13 @@
   const ETAT_DOC_TXT = (d) => (d._t === 'Devis' && d.etat === 'ouvert' ? ['Devis ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
   function resultatsAccueil() {
     const q = normaliser(S.rechAccueil.trim()); const db = S.crm || {};
-    const clients = (db.tiers || []).filter((t) => (t.client || t.prospect) && normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)).slice(0, 6);
-    let docs = [...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
-      .filter((d) => normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)); docs = window.FMDERP.triDocs(docs).slice(0, 6); // date puis n° (18/12/2026)
+    // 18/12/2026 : recherche unique (recherche.js, la même que le PC) : chaque mot dans n'importe quel ordre ; devis et
+    // commandes trouvés aussi par les articles de leurs lignes (« vis 12x40 »).
+    const R = window.FMDERP && window.FMDERP.recherche;
+    const clients = (R ? R.tiers(db, S.rechAccueil, (t) => t.client || t.prospect) : (db.tiers || []).filter((t) => (t.client || t.prospect) && normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))).slice(0, 6);
+    const ok = R ? new Set(R.documents(db, S.rechAccueil, ['prop', 'cmd']).flatMap((x) => x[2])) : null;
+    let docs = [...(db.commandes || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).filter((d) => !ok || ok.has(d)).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
+      .filter((d) => ok || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)); docs = window.FMDERP.triDocs(docs).slice(0, 6); // date puis n° (18/12/2026)
     const prods = S.accProduits || [];
     return `<div class="grille acc-resultats">
       <section class="widget"><div class="tete"><h2>Tiers</h2><small>${clients.length}</small></div>${clients.length ? `<div class="convs">${clients.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t, 44)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' ') || (t.prospect && !t.client ? 'Prospect' : 'Client'))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers.</p>'}</section>
@@ -438,7 +499,7 @@
       : ctl.envoyes.length ? `<button type="button" class="pied-widget" data-conv="${esc(ctl.envoyes[0].a)}">${ctl.envoyes.length} ${ctl.nom(ctl.envoyes)} en attente de contrôle</button>` : '';
     const recherche = S.rechAccueil.trim();
     return `<header class="entete acc-entete"><div><small>${esc(date)}</small><h1>Bonjour ${esc(prenom)}<span>.</span></h1></div>
-        <div class="entete-droite"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="accueil" value="${esc(S.rechAccueil)}" placeholder="Client, produit, commande…" aria-label="Chercher un client, un produit, une commande"></label><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></div></header>
+        <div class="entete-droite"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="accueil" value="${esc(S.rechAccueil)}" placeholder="Client, produit (+ fournisseur), commande…" aria-label="Chercher un client, un produit, une commande"></label><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></div></header>
       ${recherche ? resultatsAccueil() : `<div class="grille accueil">
         <section class="widget chaud large" aria-label="Ventes du mois"><div class="ventes">${anneauSVG(v && v.pc !== null ? v.pc : 0, v && v.pc !== null ? v.pc + ' %' : '—', v && v.pc !== null ? 'de l’objectif' : 'sans objectif')}<div class="chiffres"><span class="eti">Ventes de ${esc(new Date().toLocaleDateString('fr-FR', { month: 'long' }))}</span><span class="gros">${v ? euros(v.ca) : '—'}</span><span class="sous">${v && v.objectif ? `Objectif fixé par Farid : ${euros(v.objectif)}` : 'Aucun objectif fixé pour ce mois'}</span><div class="pastilles">${margePc !== null && !margeCachee ? `<span class="pastille">Marge ${margePc} %</span>` : ''}<span class="pastille neutre">${v ? v.nb : 0} commande${v && v.nb > 1 ? 's' : ''}</span></div></div></div></section>
         <section class="widget" aria-label="Aujourd’hui"><div class="tete"><h2>Aujourd’hui</h2><small>${evtsJour.length} rendez-vous</small></div>${evtsJour.length ? evtsJour.slice(0, 3).map(ligneEvt).join('') : '<p class="vide">Rien de prévu aujourd’hui.</p>'}</section>
@@ -921,7 +982,8 @@
     // Filtre Tous / Clients / Prospects (17/12/2026, demande : « les tri client/prospect fait sur l'appli aussi », comme CRM › Tiers sur PC).
     const nat = S.clientsNat || 'tous'; const tous = ((S.crm && S.crm.tiers) || []).filter((t) => t.client || t.prospect);
     const deNat = (t, k) => (k === 'C' ? t.client : k === 'P' ? t.prospect && !t.client : true);
-    const l = tous.filter((t) => deNat(t, nat) && (!q || normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)))
+    const R = window.FMDERP && window.FMDERP.recherche; const okT = q && R ? new Set(R.tiers(S.crm || {}, S.rechClients)) : null; // recherche unique (18/12/2026)
+    const l = tous.filter((t) => deNat(t, nat) && (!q || (okT ? okT.has(t) : normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))))
       .sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 80);
     // « Clients » renommé « Tiers » (17/12/2026, demande : « renomme client en tiers sur mobile »), comme CRM › Tiers sur PC.
     return `${entete('CRM', 'Tiers')}
@@ -1543,7 +1605,7 @@
     if (vue === 'produits') chargerListeStock();
     chargerStatsStock();
     return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Catalogue</h1></div>
-        <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit (réf., nom, code-barres)" aria-label="Chercher un produit"></label>
+        <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit (réf., nom, code-barres, + fournisseur)" aria-label="Chercher un produit"></label>
         <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
       ${ongletsCatalogue(vue)}
       ${vue === 'produits' ? listeCatalogue() : accueilCatalogue()}`;
@@ -1679,8 +1741,10 @@
   // reste proposé en haut (« Reprendre »).
   function pageCommerce() {
     const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
+    // recherche unique (18/12/2026, recherche.js) : n°, client, réf. client et articles des lignes, mots dans n'importe quel ordre
+    const R = window.FMDERP && window.FMDERP.recherche; const okD = q && R ? new Set(R.documents(db, S.rechCommerce, ['prop', 'cmd']).flatMap((x) => x[2].map((d) => d.id))) : null;
     let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
-      .filter((d) => !q || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q));
+      .filter((d) => !q || (okD ? okD.has(d.id) : normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q)));
     docs = window.FMDERP.triDocs(docs).slice(0, 80); // date puis n° (18/12/2026, erp-donnees.js)
     const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Devis'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
     const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
@@ -1699,7 +1763,8 @@
     const total = { ht: htD(d), ttc: ttcD(d), marge: rond2(htD(d) - d.lignes.reduce((s, l) => s + prixRevient(S.produitsCache[l.produit]) * l.qte, 0)) };
     if (d.etape === 1) {
       const q = normaliser(S.rechClients);
-      const l = ((S.crm && S.crm.tiers) || []).filter((x) => (x.client || x.prospect) && (!q || normaliser([x.nom, x.ville, x.code_client].join(' ')).includes(q))).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 60);
+      const R = window.FMDERP && window.FMDERP.recherche; const okT = q && R ? new Set(R.tiers(S.crm || {}, S.rechClients)) : null;
+      const l = ((S.crm && S.crm.tiers) || []).filter((x) => (x.client || x.prospect) && (!q || (okT ? okT.has(x) : normaliser([x.nom, x.ville, x.code_client].join(' ')).includes(q)))).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 60);
       return `${tete}<label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="clients" value="${esc(S.rechClients)}" placeholder="Choisir le client…" aria-label="Choisir le client"></label>${boutonsNouveauTiers(true)}
         <section class="widget"><div class="convs">${l.map((x) => `<button type="button" class="conv" data-devis-client="${esc(x.id)}">${avatarTiers(x)}<span class="txt"><b>${esc(x.nom)}</b><small>${esc([x.ville, x.remise ? `remise ${x.remise} %` : 'prix net'].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('') || '<p class="vide">Aucun client.</p>'}</div></section>`;
     }
