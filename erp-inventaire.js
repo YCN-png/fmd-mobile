@@ -38,8 +38,11 @@
   const avecProduits = (db, produits) => ({ ...db, produits });
 
   // ---------- recherche dans une liste de produits en mémoire (PC) ----------
+  // 18/12/2026 : recherche unique (js/recherche.js) : mêmes résultats que le catalogue, le stock et les documents, et un nom de
+  // fournisseur tapé avec la recherche (« vis 12x40 ruko ») ne garde que les articles de ce fournisseur.
   D.trouverArticle = (db, saisie) => {
     const q = String(saisie || '').trim(); if (!q) return [];
+    if (D.recherche) { const r = D.recherche.produits(db, q, { max: 8 }); const ex = r.filter((p) => String(p.code_barres || '').replace(/\s/g, '') === q.replace(/\s/g, '') || norm(p.ref) === q.toLowerCase()); return ex.length ? ex : r; }
     const ql = q.toLowerCase(); const chiffres = q.replace(/\s/g, '');
     const exact = db.produits.filter((p) => (p.code_barres && String(p.code_barres).replace(/\s/g, '') === chiffres) || norm(p.ref) === ql);
     if (exact.length) return exact;
@@ -64,6 +67,7 @@
   };
   D.suggestionsArticle = (db, saisie, max = 8) => {
     const q = sansAccent(saisie); if (q.length < 2) return [];
+    if (D.recherche) return D.recherche.produits(db, saisie, { max });
     const qc = q.replace(/\s/g, ''); const mots = q.split(/\s+/).filter(Boolean);
     const a = []; const b = []; const c = [];
     for (const x of indexDe(db.produits)) {
@@ -190,6 +194,42 @@
   function appliquerRayonFini(db, invId, rayon, fini) { const x = inv(db, invId); if (!x) return;
     const l = new Set(x.rayons_finis || []); if (fini) l.add(rayon); else l.delete(rayon); x.rayons_finis = [...l]; D.toucher(x); }
   function appliquerSuppression(db, invId) { const x = inv(db, invId); if (!x) return; db.inventaires = invs(db).filter((y) => y.id !== invId); D.evt(db, `Inventaire du ${x.nom} supprimé`); }
+  // Déplacer un article compté vers un autre rayon / étage (18/12/2026, demande : « sur l'inventaire mets-moi une option pour
+  // bouger les articles sur un autre rayon, et pareil pour les étages »). Toute la quantité comptée à cet endroit part à la
+  // destination (ajoutée à ce qui y est déjà compté) ; le total de l'article ne change pas. e1 = 0 : comptage « sans étage ».
+  // quand : rang de l'article à droite des autres à la destination (déplacement d'un étage entier : même ordre qu'avant).
+  function appliquerDeplacement(db, invId, produitId, r1, e1, r2, e2, quand) {
+    const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    const l = x.lignes.find((y) => y.produit === produitId); if (!l || !l.rayons || !(+l.rayons[r1] > 0)) throw new Error('Article pas compté à cet endroit (déjà déplacé ?).');
+    r2 = String(r2 || '').trim().toUpperCase(); e2 = Math.max(1, Math.round(+e2 || 1));
+    if (!tousDe(x).includes(r2)) throw new Error(`Le rayon ${r2} n’existe pas dans cet inventaire.`);
+    if (e2 > etagesDe(x, r2)) throw new Error(`Le rayon ${r2} n’a que ${etagesDe(x, r2)} étage(s).`);
+    const s1 = +e1 > 0 ? String(e1) : ''; const s2 = String(e2);
+    if (r1 === r2 && s1 === s2) throw new Error('Choisissez un autre rayon ou un autre étage.');
+    let q;
+    if (s1) { if (!(l.places && l.places[r1] && +l.places[r1][s1] > 0)) throw new Error('Article pas compté à cet étage (déjà déplacé ?).');
+      q = +l.places[r1][s1]; delete l.places[r1][s1]; if (l.pos) delete l.pos[r1 + '|' + s1];
+      l.rayons[r1] = somme(l.places[r1]); if (!(+l.rayons[r1] > 0)) { delete l.rayons[r1]; delete l.places[r1]; }
+    } else { // compté dans le rayon avant les étages
+      const dansEt = l.places && l.places[r1] ? somme(l.places[r1]) : 0; q = D.arrondi((+l.rayons[r1] || 0) - dansEt);
+      if (!(q > 0)) throw new Error('Rien à déplacer.');
+      if (dansEt > 0) l.rayons[r1] = dansEt; else { delete l.rayons[r1]; if (l.places) delete l.places[r1]; }
+    }
+    if (!l.places) l.places = {};
+    if (!l.places[r2]) l.places[r2] = +l.rayons[r2] > 0 ? { 1: +l.rayons[r2] } : {};
+    l.places[r2][s2] = D.arrondi((+l.places[r2][s2] || 0) + q);
+    if (!l.pos) l.pos = {}; if (!l.pos[r2 + '|' + s2]) l.pos[r2 + '|' + s2] = quand || D.maintenant();
+    l.rayons[r2] = somme(l.places[r2]); l.compte = somme(l.rayons);
+    D.toucher(x); return { qte: q, ligne: l };
+  }
+  // Tout un étage (ou les articles « sans étage » : e1 = 0) vers un autre rayon / étage, dans le même ordre.
+  function appliquerDeplacementEtage(db, invId, r1, e1, r2, e2) {
+    const x = inv(db, invId); if (!x) throw new Error('Inventaire introuvable.');
+    const ls = +e1 > 0 ? articlesEtage(x, r1, String(e1)) : x.lignes.filter((l) => l.rayons && +l.rayons[r1] > 0 && !(l.places && l.places[r1] && Object.values(l.places[r1]).some((q) => +q > 0)));
+    if (!ls.length) throw new Error('Rien à déplacer à cet étage.');
+    const t0 = Date.now(); ls.map((l) => l.produit).forEach((pid, i) => appliquerDeplacement(db, invId, pid, r1, e1, r2, e2, new Date(t0 + i).toISOString()));
+    return ls.length;
+  }
   // Articles d'un étage, de gauche à droite (ordre du premier comptage à cet étage).
   const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0)
     .sort((a, b) => String((a.pos || {})[r + '|' + e] || a.d).localeCompare(String((b.pos || {})[r + '|' + e] || b.d)));
@@ -216,6 +256,22 @@
     D.evt(db, `Inventaire du ${x.nom} terminé : pertes ${D.euros(b.val_pertes)}, surplus ${D.euros(b.val_surplus)}`, { objet: { type: 'inventaire', id: x.id } });
   }
 
+  // Article introuvable pendant l'inventaire → ajouté au catalogue (18/12/2026, demande : « dans l'inventaire si on trouve pas un
+  // produit, mets une option de rajouter cette référence au catalogue, avec son nom, réf, code-barres »). Fiche minimale, notée
+  // « à compléter » (prix, fournisseur, famille) ; même fiche sur PC et tablette (source.creerProduit).
+  function produitInventaire(c, invNom) {
+    const ref = String(c.ref || '').trim(); const libelle = String(c.libelle || '').trim(); const cb = String(c.code_barres || '').replace(/\s/g, '');
+    if (!libelle) throw new Error('Indiquez le nom de l’article.');
+    if (!ref) throw new Error('Indiquez la référence.');
+    if (cb && !/^\d{8,14}$/.test(cb)) throw new Error('Code-barres attendu : 8 à 14 chiffres (EAN), ou laissez vide.');
+    const q = D.maintenant();
+    return { id: D.id('p'), ref, libelle, code_barres: cb, marque: '', categorie: '', souscat: '', soussouscat: '', en_vente: true, en_achat: true,
+      description: '', utilisation: '', avantages: '', donnees_techniques: '', url: '', image: '', galerie: [], certifs: [], entrepot: 'Magasin', poids: 0, alerte: 0, optimal: 0,
+      prix: [0, 0, 0, 0], remise_max: null, remises_qte: [], prix_min: 0, pmp: 0, tva: D.TVA, tva_achat: D.TVA, stock: 0, fournisseurs: [], historique: [],
+      cpt_vente: '707100', cpt_achat: '607100', a_completer: 'inventaire', cree: q, modifie: q,
+      note: `Créé pendant l’inventaire du ${invNom || ''} par ${D.MOI || ''} : prix, fournisseur et famille à compléter.` };
+  }
+
   // Source du logiciel PC : la base du CRM en mémoire (v.db, tous les produits), enregistrée par v.sauver() (js/erp-nuage.js).
   function sourcePC(v) {
     return {
@@ -225,6 +281,14 @@
       suggestions: async (q) => D.suggestionsArticle(v.db, q),
       modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
       finir: async (id) => { const x = inv(v.db, id); finir(v.db, x); v.sauver(); return x; },
+      // 18/12/2026 : article ajouté au catalogue depuis l'inventaire ; s'il existe déjà (même réf. ou code-barres) : { existe: p }
+      creerProduit: async (c, invNom) => {
+        const p = produitInventaire(c, invNom);
+        const existe = v.db.produits.find((y) => norm(y.ref) === norm(p.ref) || (p.code_barres && String(y.code_barres || '').replace(/\s/g, '') === p.code_barres));
+        if (existe) return { existe };
+        D.toucher(p); v.db.produits.push(p);
+        D.evt(v.db, `Produit ${p.ref} créé depuis l’inventaire du ${invNom || ''} (à compléter)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return { produit: p };
+      },
       // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
       // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres d'une carte ou de l'article).
       codeBarres: async (p0, code, opt = {}) => {
@@ -246,6 +310,21 @@
     const fermer = () => f.remove();
     f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('[data-non]')) fermer(); else if (e.target.closest('[data-oui]')) { fermer(); ok(); } });
     el.appendChild(f); f.querySelector('[data-oui]').focus();
+  }
+  // Choix de la destination d'un déplacement : rayon (par groupe) puis étage. ok(rayon, étage) ; renvoie false = rester ouvert.
+  function fenetreDeplacer(el, x, titre, texte, r0, e0, ok) {
+    const f = document.createElement('div'); f.className = 'inv-modale';
+    const opts = groupesDe(x).map(([g, rs]) => `<optgroup label="${esc(g)}">${rs.map((r) => `<option value="${esc(r)}"${r === r0 ? ' selected' : ''}>${esc(r)}</option>`).join('')}</optgroup>`).join('');
+    f.innerHTML = `<div class="inv-modale-boite" role="dialog" aria-modal="true"><h2>${esc(titre)}</h2><p>${texte}</p>
+      <div class="inv-dep"><label>Rayon<select data-dep-r data-sans-recherche aria-label="Rayon de destination">${opts}</select></label><label>Étage<select data-dep-et data-sans-recherche aria-label="Étage de destination"></select></label></div>
+      <div class="inv-actions"><button type="button" class="inv-btn-verre" data-non>Annuler</button><button type="button" class="inv-btn-metal" data-oui>⇄ Déplacer</button></div></div>`;
+    const sr = f.querySelector('[data-dep-r]'); const se = f.querySelector('[data-dep-et]');
+    const majE = (garde) => { const N = etagesDe(x, sr.value); se.innerHTML = Array.from({ length: N }, (_, k) => k + 1).map((e) => `<option value="${e}"${e === garde ? ' selected' : ''}>Étage ${e}${e === 1 && N > 1 ? ' (haut)' : e === N && N > 1 ? ' (bas)' : ''}</option>`).join(''); };
+    majE(+e0 || 1); sr.addEventListener('change', () => majE(1));
+    const fermer = () => f.remove();
+    f.addEventListener('click', async (e) => { if (e.target === f || e.target.closest('[data-non]')) fermer();
+      else if (e.target.closest('[data-oui]')) { const b = e.target.closest('[data-oui]'); b.disabled = true; const r = await ok(sr.value, +se.value); if (r === false) b.disabled = false; else fermer(); } });
+    el.appendChild(f); sr.focus();
   }
   const retour = (dest = 'liste') => `<button type="button" class="inv-retour" data-inv-aller="${dest}" aria-label="Retour aux inventaires">‹</button>`;
   const pageVide = (t) => `<div class="inv"><div class="inv-entete">${retour()}<div><h1>Inventaire</h1></div></div><p class="inv-vide">${esc(t)}</p></div>`;
@@ -364,7 +443,8 @@
       // Articles comptés en CARTES (17/12/2026, demande : « que ça affiche les produits comme sur les fiches produits, en plus
       // petit : image, nom, référence, code-barres, fournisseur et la quantité, pour que ce soit plus visuel »).
       // q = quantité comptée à cet endroit (étage) ou au total (vue « Voir tout », avec l'écart avec le logiciel).
-      const carte = (l, q, e, total) => { const p = fiches.get(l.produit) || {};
+      // dep (18/12/2026) : bouton « ⇄ Déplacer » (vue par étage ; e = 0 : compté sans étage)
+      const carte = (l, q, e, total, dep) => { const p = fiches.get(l.produit) || {};
         const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0));
         const ou = total && l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
         const cb = p.code_barres || l.code_barres || ''; const fourn = p.marque || '';
@@ -372,6 +452,7 @@
           <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${q > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(l.ref)}</small><b class="inv-carte-nom">${esc(l.libelle || p.libelle || '')}</b>
             <span class="inv-carte-i"><span><i>Fournisseur</i>${fourn ? esc(fourn) : '—'}</span>${S.codeBarres ? `<span class="inv-carte-cb" role="button" tabindex="0" data-cb-modif="${esc(l.produit)}" title="Toucher pour ${cb ? 'corriger' : 'ajouter'} le code-barres"><i>Code-barres ✎</i>${cb ? esc(cb) : 'Ajouter'}</span>` : `<span><i>Code-barres</i>${cb ? esc(cb) : '—'}</span>`}</span>
+            ${dep ? `<span class="inv-carte-dep" role="button" tabindex="0" data-dep="${esc(l.produit)}" data-dep-e="${+e || 0}" title="Déplacer vers un autre rayon ou un autre étage">⇄ Déplacer</span>` : ''}
             ${total ? `<span class="inv-carte-p"><span>Logiciel ${nb(l.theo)}</span><span class="inv-ecart ${ecart < 0 ? 'moins' : ecart > 0 ? 'plus' : 'juste'}">${ecart ? signe(ecart) : '='}</span></span><small class="inv-carte-d">${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small>` : ''}</span></button>`; };
 
       const dessinerComptes = () => {
@@ -385,11 +466,11 @@
         if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
         if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
           const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && l.places[rayon] && Object.values(l.places[rayon]).some((q) => +q > 0)));
-          const tuile = (l, q, e) => carte(l, q, e);
+          const tuile = (l, q, e) => carte(l, q, e, false, true);
           el.querySelector('[data-comptes]').innerHTML = `<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
-            return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small></h4>
+            return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small>${a.length ? `<button type="button" class="inv-lien inv-dep-tout" data-dep-tout="${e}" title="Déplacer tous les articles de cet étage">⇄ Déplacer l’étage</button>` : ''}</h4>
               <div class="inv-etage-l inv-cartes">${a.map((l) => tuile(l, l.places[rayon][e], e)).join('') || '<span class="inv-etage-vide">—</span>'}</div></section>`; }).join('')}
-            ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small></h4><div class="inv-etage-l inv-cartes">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
+            ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small><button type="button" class="inv-lien inv-dep-tout" data-dep-tout="0" title="Ranger ces articles dans un étage">⇄ Déplacer</button></h4><div class="inv-etage-l inv-cartes">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
           return;
         }
         el.querySelector('[data-comptes]').innerHTML = ls.length ? `<div class="inv-cartes">${ls.map((l) => carte(l, l.compte, 0, true)).join('')}</div>`
@@ -423,7 +504,7 @@
             <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(ici) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
             <div class="inv-actions">${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
               <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
-            ${l ? `<button type="button" class="inv-lien danger" data-retirer>Retirer cet article (${esc(ou)})</button>` : ''}
+            ${l ? `<button type="button" class="inv-lien" data-deplacer>⇄ Déplacer vers un autre rayon / étage</button><button type="button" class="inv-lien danger" data-retirer>Retirer cet article (${esc(ou)})</button>` : ''}
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         const fcb = zoneArt.querySelector('[data-cb]');
@@ -454,6 +535,7 @@
         };
         f.addEventListener('submit', (e) => { e.preventDefault(); enregistrer(false); });
         const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
+        const dp = f.querySelector('[data-deplacer]'); if (dp) dp.addEventListener('click', () => deplacer(p.id, parEt ? etage : 0, `${p.ref} ${p.libelle || ''}`));
         const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
           occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon, parEt ? etage : null)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
       };
@@ -463,10 +545,29 @@
         let r = []; try { r = await S.chercher(q); } catch (err) { zoneChoix.innerHTML = `<div class="inv-choix vide"><p>${esc(err.message)}</p></div>`; return; }
         if (r.length === 1) return montrer(r[0]);
         cache = r;
-        zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}</div>`
-          : `<div class="inv-choix vide"><p>Aucun article pour « ${esc(q)} ». Vérifiez le code ou créez l’article dans le CRM (Catalogue › Nouveau produit).</p></div>`;
-        if (!r.length) focus();
+        dernierQ = q;
+        const ajout = S.creerProduit ? `<button type="button" class="inv-btn-metal" data-nouveau-ouvrir>＋ Ajouter cette référence au catalogue</button>` : '';
+        zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}${S.creerProduit ? '<button type="button" class="inv-lien" data-nouveau-ouvrir>Pas dans la liste ? Ajouter l’article au catalogue</button>' : ''}</div>`
+          : `<div class="inv-choix vide"><p>Aucun article pour « ${esc(q)} ». ${S.creerProduit ? 'Ajoutez-le au catalogue (nom, référence, code-barres) pour le compter :' : 'Vérifiez le code ou créez l’article dans le CRM (Catalogue › Nouveau produit).'}</p>${ajout}</div>`;
+        if (!r.length && !S.creerProduit) focus();
       };
+      // Ajouter au catalogue un article introuvable (18/12/2026) : nom, référence, code-barres ; puis il s'ouvre pour être compté.
+      let dernierQ = '';
+      const formNouveau = () => { const q = String(dernierQ || champ.value || '').trim(); const estCb = /^\d{8,14}$/.test(q.replace(/\s/g, ''));
+        zoneArt.innerHTML = '';
+        zoneChoix.innerHTML = `<form class="inv-nouveau" data-nouveau autocomplete="off"><h3>Ajouter l’article au catalogue</h3>
+          <label>Nom de l’article<input name="libelle" required maxlength="140" placeholder="ex. Vis tête fraisée 12x40 inox" aria-label="Nom de l’article"></label>
+          <label>Référence<input name="ref" required maxlength="60" value="${esc(estCb ? '' : q)}" placeholder="Référence fournisseur ou interne" aria-label="Référence"></label>
+          <label>Code-barres<input name="code_barres" inputmode="numeric" maxlength="14" value="${esc(estCb ? q.replace(/\s/g, '') : '')}" placeholder="Scanner ou taper (facultatif)" aria-label="Code-barres"></label>
+          <p class="inv-aide">La fiche est créée « à compléter » : prix, fournisseur et famille à remplir ensuite dans le CRM (Catalogue).</p>
+          <div class="inv-actions"><button type="button" class="inv-btn-verre" data-nouveau-annuler>Annuler</button><button type="submit" class="inv-btn-metal">Ajouter et compter</button></div></form>`;
+        const fn = zoneChoix.querySelector('[data-nouveau]'); setTimeout(() => fn.libelle.focus(), 0);
+        fn.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation(); const b = fn.querySelector('[type="submit"]'); b.disabled = true;
+          try { const r = await S.creerProduit({ libelle: fn.libelle.value, ref: fn.ref.value, code_barres: fn.code_barres.value }, x.nom);
+            if (r.existe) { ctx.notifier(`Déjà dans le catalogue : ${r.existe.ref} ${r.existe.libelle || ''}.`); montrer(r.existe); return; }
+            ctx.notifier(`${r.produit.ref} ajouté au catalogue (à compléter dans le CRM). Comptez-le maintenant.`); champ.value = r.produit.ref; montrer(r.produit); }
+          catch (err) { b.disabled = false; ctx.notifier('Article non ajouté : ' + err.message); } });
+        fn.querySelector('[data-nouveau-annuler]').addEventListener('click', () => { zoneChoix.innerHTML = ''; focus(); }); };
       let cache = [];
 
       // Menu déroulant des suggestions : flèches haut / bas + Entrée, ou clic. Entrée sans flèche (douchette) = recherche exacte.
@@ -498,13 +599,25 @@
       sugg.addEventListener('click', (e) => { const b = e.target.closest('[data-sugg-i]'); if (b) prendre(+b.dataset.suggI); });
       champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
       form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
-      zoneChoix.addEventListener('click', (e) => { const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
+      zoneChoix.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) { formNouveau(); return; } const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
       // Code-barres d'une carte touché (17/12/2026, demande : « quand j'appuie sur le code-barres j'aimerais pouvoir le modifier ») :
       // l'article s'ouvre avec le champ du code-barres prêt à être rescanné (douchette) ou tapé.
       const ouvrirCb = async (pid) => { const [p] = await S.produits([pid]); if (p) { montrer(p, { cb: true }); zoneArt.scrollIntoView({ block: 'nearest' }); } };
-      el.querySelector('[data-comptes]').addEventListener('keydown', (e) => { const c = e.target.closest && e.target.closest('[data-cb-modif]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); ouvrirCb(c.dataset.cbModif); } });
+      // Déplacer (18/12/2026) : un article (carte ou fiche ouverte) ou tout un étage, vers un autre rayon / étage.
+      const deplacer = (pid, e1, nom) => { relire(); fenetreDeplacer(el, x, 'Déplacer l’article', `<b>${esc(nom)}</b><br>compté dans le rayon ${esc(rayon)}${+e1 ? `, étage ${+e1}` : ' (sans étage)'}. Où le ranger ?`, rayon, +e1 || etage, async (r2, e2) => {
+        try { const res = await S.modifier((d) => appliquerDeplacement(d, id, pid, rayon, +e1, r2, e2)); relire();
+          ctx.notifier(`${nb(res.qte)} pièce${res.qte > 1 ? 's' : ''} déplacée${res.qte > 1 ? 's' : ''} vers ${r2}, étage ${e2}.`); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
+        catch (err) { ctx.notifier(err.message); return false; } }); };
+      const deplacerEtage = (e1) => { relire(); const n0 = +e1 > 0 ? articlesEtage(x, rayon, String(e1)).length : x.lignes.filter((l) => l.rayons && +l.rayons[rayon] > 0 && !(l.places && l.places[rayon])).length;
+        fenetreDeplacer(el, x, +e1 ? `Déplacer l’étage ${+e1}` : 'Ranger les articles sans étage', `Les <b>${nb(n0)}</b> article(s) ${+e1 ? `de l’étage ${+e1}` : 'sans étage'} du rayon ${esc(rayon)} vont à la destination choisie, dans le même ordre.`, rayon, +e1 ? (+e1 < etagesDe(x, rayon) ? +e1 + 1 : 1) : etage, async (r2, e2) => {
+          try { const n = await S.modifier((d) => appliquerDeplacementEtage(d, id, rayon, +e1, r2, e2)); relire(); ctx.notifier(`${nb(n)} article(s) déplacé(s) vers ${r2}, étage ${e2}.`); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
+          catch (err) { ctx.notifier(err.message); return false; } }); };
+      el.querySelector('[data-comptes]').addEventListener('keydown', (e) => { const dk = e.target.closest && e.target.closest('[data-dep]'); if (dk && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); const l0 = x.lignes.find((y) => y.produit === dk.dataset.dep) || {}; deplacer(dk.dataset.dep, +dk.dataset.depE, `${l0.ref || ''} ${l0.libelle || ''}`); return; }
+        const c = e.target.closest && e.target.closest('[data-cb-modif]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); ouvrirCb(c.dataset.cbModif); } });
       el.querySelector('[data-comptes]').addEventListener('click', async (e) => { const ev = e.target.closest('[data-etage-vue]'); if (ev) return choisirEtage(ev.dataset.etageVue);
         const cbm = e.target.closest('[data-cb-modif]'); if (cbm) { e.preventDefault(); return ouvrirCb(cbm.dataset.cbModif); }
+        const dk = e.target.closest('[data-dep]'); if (dk) { e.preventDefault(); const l0 = x.lignes.find((y) => y.produit === dk.dataset.dep) || {}; return deplacer(dk.dataset.dep, +dk.dataset.depE, `${l0.ref || ''} ${l0.libelle || ''}`); }
+        const dt = e.target.closest('[data-dep-tout]'); if (dt) { e.preventDefault(); return deplacerEtage(+dt.dataset.depTout); }
         const b = e.target.closest('[data-voir]'); if (!b) return; if (b.dataset.voirEtage && +b.dataset.voirEtage !== etage) { etage = +b.dataset.voirEtage; try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } dessinerRayons(); dessinerComptes(); }
         const [p] = await S.produits([b.dataset.voir]); if (p) { montrer(p); zoneArt.scrollIntoView({ block: 'nearest' }); } });
 
@@ -599,5 +712,5 @@
     } };
   };
 
-  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, sourcePC, monter };
+  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, sourcePC, monter };
 })();

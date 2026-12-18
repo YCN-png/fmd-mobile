@@ -213,3 +213,18 @@
 .inv-cb-lien { padding: 0; border: 0; background: none; color: var(--champagne); font: inherit; cursor: pointer; text-decoration: underline dotted rgba(247,218,197,.6); text-underline-offset: 3px; }
 .inv-cb-l .inv-btn-verre { flex: none; }
 .inv-cb-l { flex-wrap: wrap; } .inv-cb-l input { flex: 1 1 200px; } .inv-cb-l button { flex: 1 0 auto; }
+
+/* 18/12/2026 : déplacer un article / un étage vers un autre rayon ou étage ; ajouter au catalogue un article introuvable */
+.inv-carte-dep { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(247,218,197,.35); background: rgba(247,218,197,.08); color: var(--champagne, #F7DAC5); font-size: 12px; font-weight: 600; cursor: pointer; align-self: flex-start; }
+.inv-carte-dep:hover, .inv-carte-dep:focus-visible { background: rgba(247,218,197,.18); outline: none; }
+.inv-dep-tout { margin-left: auto; font-size: 12.5px; }
+.inv-dep { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 18px; }
+.inv-dep label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: #E6D6CC; }
+.inv-dep select { height: 46px; padding: 0 12px; border-radius: 14px; border: 1px solid rgba(247,218,197,.3); background: #1d1715; color: #F5EFEA; font: inherit; font-size: 16px; }
+.inv-nouveau { margin: 0 0 14px; padding: 16px; border-radius: 20px; border: 1px dashed rgba(247,218,197,.45); background: rgba(247,218,197,.06); display: grid; gap: 10px; }
+.inv-nouveau h3 { margin: 0; font: 700 17px 'Montserrat Alternates', Montserrat, sans-serif; }
+.inv-nouveau label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--champagne, #F7DAC5); }
+.inv-nouveau input { height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--ligne, rgba(247,218,197,.24)); background: rgba(0,0,0,.25); color: var(--texte, #F5EFEA); font: inherit; font-size: 16px; }
+.inv-nouveau .inv-actions { justify-content: flex-end; }
+.inv-choix.vide .inv-btn-metal { margin-top: 4px; }
+@media (max-width: 520px) { .inv-dep { grid-template-columns: 1fr; } }
