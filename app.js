@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.266"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.267"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -415,8 +415,8 @@
   function resultatsAccueil() {
     const q = normaliser(S.rechAccueil.trim()); const db = S.crm || {};
     const clients = (db.tiers || []).filter((t) => (t.client || t.prospect) && normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q)).slice(0, 6);
-    const docs = [...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
-      .filter((d) => normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+    let docs = [...(db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })), ...(db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' }))]
+      .filter((d) => normaliser([d.ref, (tiersDe(d.tiers) || {}).nom].join(' ')).includes(q)); docs = window.FMDERP.triDocs(docs).slice(0, 6); // date puis n° (18/12/2026)
     const prods = S.accProduits || [];
     return `<div class="grille acc-resultats">
       <section class="widget"><div class="tete"><h2>Tiers</h2><small>${clients.length}</small></div>${clients.length ? `<div class="convs">${clients.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t, 44)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' ') || (t.prospect && !t.client ? 'Prospect' : 'Client'))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers.</p>'}</section>
@@ -827,7 +827,7 @@
       const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
       const evts = [`Accord ${oui ? 'donné' : 'refusé'} par ${auteur} pour ${ancien}${!oui && motif ? ` : ${motif}` : ''} (téléphone)`];
       if (oui) {
-        if (/^\(PROV/.test(d.ref || '')) d.ref = D.prochaineRef(db, tete === 'cmd' ? 'co' : 'pr', d.date || aujISO()); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+        if (/^\(PROV/.test(d.ref || '')) d.ref = window.FMDERP.prochaineRef(db, tete === 'cmd' ? 'co' : 'pr', d.date || aujISO()); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
         if (tete === 'cmd') { d.etat = 'validee'; if (t.id && !t.client) { t.client = true; t.prospect = false; t.statut_prospect = 'fait'; t.modifie = maintenant; } }
         else { const f = new Date((d.date || aujISO()) + 'T12:00:00'); f.setDate(f.getDate() + (+d.validite || 15)); d.etat = 'ouvert'; d.fin = jourISO(f); }
         evts.push(`${tete === 'cmd' ? 'Commande client' : 'Proposition commerciale'} ${d.ref} validée avec l’accord de ${auteur}${ancien !== d.ref ? ` (brouillon ${ancien})` : ''}`);
@@ -1679,9 +1679,9 @@
   // reste proposé en haut (« Reprendre »).
   function pageCommerce() {
     const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
-    const docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
-      .filter((d) => !q || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q))
-      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.ref || '').localeCompare(String(a.ref || ''))).slice(0, 80);
+    let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Devis', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
+      .filter((d) => !q || normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q));
+    docs = window.FMDERP.triDocs(docs).slice(0, 80); // date puis n° (18/12/2026, erp-donnees.js)
     const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Devis'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
     const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
     return `${entete('Ventes', 'Commerce')}${enCours}
@@ -1919,8 +1919,8 @@
       const ancien = d.edite ? (cmd ? db.commandes : db.propositions).find((x) => x.id === d.edite.id) : null;
       if (d.edite && !modifiable(cmd ? 'commandes' : 'propositions', ancien)) throw new Error('le document a changé sur le PC (commande ou facture faite, ou supprimé) : modification impossible');
       if (ancien && (ancien.etat !== 'brouillon' || !valider)) ref = ancien.ref; // modification : le document garde son numéro
-      else if (valider) ref = D.prochaineRef(db, cle, date); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
-      else ref = D.refBrouillon(db, cmd ? 'cmd' : 'prop'); // brouillon : (PROV-CO…) à la suite des brouillons de l'ancien logiciel
+      else if (valider) ref = window.FMDERP.prochaineRef(db, cle, date); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+      else ref = window.FMDERP.refBrouillon(db, cmd ? 'cmd' : 'prop'); // brouillon : (PROV-CO…) à la suite des brouillons de l'ancien logiciel
       const t = db.tiers.find((x) => x.id === d.tiers) || {};
       // Encours client (commande validée, comme le PC js/erp-encours.js) : > +5 % du maximum = accord de Farid sur le PC
       if (cmd && valider && +t.encours_max > 0) {
