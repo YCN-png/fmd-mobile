@@ -86,6 +86,8 @@
     // Misengrain, 49520 Segré-en-Anjou Bleu ») : adresse de l'atelier pare-brise sur les devis / factures bris de glace.
     const t = D.tiers(db, d.tiers) || {}; const k = contactDe(db, d.tiers);
     const S = d.parebrise && (type === 'prop' || type === 'fact') ? { ...D.SOCIETE, ...D.ADRESSE_PAREBRISE, horaires: '' } : D.SOCIETE;
+    // 18/12/2026 (demande : « mettre en évidence le montant HT, pas le TTC, sur les devis et factures ») : encadré noir = Total HT
+    // (FM'PAREBRISE, clients particuliers : Total TTC en évidence comme avant).
     const ht = D.ht(d), tva = D.tva(d), ttc = D.ttc(d);
     // FM'PAREBRISE (25/11/2026) : devis / facture « bris de glace » — même numérotation que FM Distrib, visuel différent
     // qui met en avant l'immatriculation (grande plaque, véhicule, assurance, franchise / part de l'assurance).
@@ -192,7 +194,7 @@ ${brouillon ? '<div class="filigrane">BROUILLON</div>' : ''}
 <div class="lieu">À ${esc(S.lieu || 'Angers')}, le ${dateLongue(d.date)}</div></div></div>
 ${blocPb}<h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="sous">${esc(sousTitre)}</div>
 <table class="lignes"><thead><tr><th style="width:52%">${type === 'achat' ? 'Articles commandés' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
-<div class="bas">${detailTva}<div class="tot"><div><span>Total HT</span><b>${D.euros(ht)}</b></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div class="ttc"><span>Total TTC</span><span>${D.euros(ttc)}</span></div>${pb && pb.payeur === 'assurance' ? `<div class="part"><span>Part ${esc(pb.assurance || 'assurance')}</span><span>${D.euros(D.arrondi(ttc - frPb))}</span></div><div class="fr"><span>Franchise à votre charge</span><span>${D.euros(frPb)}</span></div>` : ''}</div></div>
+<div class="bas">${detailTva}<div class="tot">${pb ? `<div><span>Total HT</span><b>${D.euros(ht)}</b></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div class="ttc"><span>Total TTC</span><span>${D.euros(ttc)}</span></div>` : `<div class="ttc"><span>Total HT</span><span>${D.euros(ht)}</span></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div><span>Total TTC</span><b>${D.euros(ttc)}</b></div>`}${pb && pb.payeur === 'assurance' ? `<div class="part"><span>Part ${esc(pb.assurance || 'assurance')}</span><span>${D.euros(D.arrondi(ttc - frPb))}</span></div><div class="fr"><span>Franchise à votre charge</span><span>${D.euros(frPb)}</span></div>` : ''}</div></div>
 <p class="perso">${perso}</p>
 ${d.note_pub ? `<p class="note">${esc(d.note_pub).replace(/\n/g, '<br>')}</p>` : ''}
 ${type === 'prop' ? `<div class="accord"><div><b>Bon pour accord</b><br>Date :<br><br>Nom et qualité du signataire :</div><div><b>Signature et cachet de l’entreprise</b></div></div>` : ''}
