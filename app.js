@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.265"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.266"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -1919,7 +1919,8 @@
       const ancien = d.edite ? (cmd ? db.commandes : db.propositions).find((x) => x.id === d.edite.id) : null;
       if (d.edite && !modifiable(cmd ? 'commandes' : 'propositions', ancien)) throw new Error('le document a changé sur le PC (commande ou facture faite, ou supprimé) : modification impossible');
       if (ancien && (ancien.etat !== 'brouillon' || !valider)) ref = ancien.ref; // modification : le document garde son numéro
-      else if (valider) ref = D.prochaineRef(db, cle, date); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js) else { db.compteurs.prov = prov; ref = `(PROV-${pre}${prov})`; }
+      else if (valider) ref = D.prochaineRef(db, cle, date); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+      else ref = D.refBrouillon(db, cmd ? 'cmd' : 'prop'); // brouillon : (PROV-CO…) à la suite des brouillons de l'ancien logiciel
       const t = db.tiers.find((x) => x.id === d.tiers) || {};
       // Encours client (commande validée, comme le PC js/erp-encours.js) : > +5 % du maximum = accord de Farid sur le PC
       if (cmd && valider && +t.encours_max > 0) {

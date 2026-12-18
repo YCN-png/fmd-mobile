@@ -291,7 +291,7 @@
       fmd.forEach((d) => { const ancien = d.ref; n++; d.ref = refModele(m, n, d.date); d.ref_fmd = ancien; D.toucher(d);
         D.evt(db, `${type === 'co' ? 'Commande client' : 'Proposition commerciale'} ${ancien} renumérotée ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: type === 'co' ? 'cmd' : 'prop', id: d.id } }); });
       db.compteurs[type + '_suite'] = n; ch = true; });
-    return ch; };
+    return D.suivreBrouillonsAnciens(db) || ch; };
   // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
   D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, Math.max(maxModele(db, type, ms), +(db.compteurs || {})[type + '_suite'] || 0) + 1, date || D.auj()) : null; };
   D.prochaineRef = (db, type, date) => {
@@ -312,7 +312,28 @@
   // et commande ») → (PROV-PR3) proposition, (PROV-CO3) commande client, (PROV-PO3) commande fournisseur. Même compteur
   // « prov » qu'avant (aucun numéro réutilisé) ; remplacée par PR-… / CO-… / PO… à la validation.
   const PREFIXE_BROUILLON = { prop: 'PR', propositions: 'PR', cmd: 'CO', commandes: 'CO', achat: 'PO', achats: 'PO', retour: 'RF', retours: 'RF' };
-  D.refBrouillon = (db, type) => { const r = D.prochaineRef(db, 'prov'); const p = PREFIXE_BROUILLON[type]; return p ? r.replace('(PROV', `(PROV-${p}`) : r; };
+  // Brouillons de devis / commandes à la suite des brouillons de l'ancien logiciel (18 déc. 2026, demande : « bah si les
+  // brouillons devis et tout ») : importés PROV130, PROV620… → prochain brouillon (PROV-CO621) (n° par type de document).
+  const BR_SUITE = { prop: 'propositions', propositions: 'propositions', cmd: 'commandes', commandes: 'commandes' };
+  const numBrouillon = (ref) => { const m = /^\(?PROV-?(?:[A-Z]{2})?(\d+)\)?$/.exec(String(ref || '').trim()); return m ? +m[1] : 0; };
+  const impK = (k) => (k === 'commandes' ? (d) => !!d.importe : (d) => !!d.import_lot);
+  const maxBrImp = (db, k) => (db[k] || []).filter(impK(k)).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0);
+  D.refBrouillon = (db, type) => { const p = PREFIXE_BROUILLON[type]; const k = BR_SUITE[type];
+    if (k && maxBrImp(db, k)) { db.compteurs = db.compteurs || {}; const cle = 'prov_' + k;
+      const n = Math.max((db[k] || []).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0), +db.compteurs[cle] || 0) + 1;
+      db.compteurs[cle] = n; return `(PROV-${p}${n})`; }
+    const r = D.prochaineRef(db, 'prov'); return p ? r.replace('(PROV', `(PROV-${p}`) : r; };
+  // Brouillons déjà créés dans FMD avec un n° qui ne passe pas après le dernier brouillon importé : renumérotés une fois.
+  D.suivreBrouillonsAnciens = (db) => { let ch = false; if (!db) return false;
+    [['propositions', 'PR'], ['commandes', 'CO']].forEach(([k, p]) => { const maxImp = maxBrImp(db, k); if (!maxImp) return;
+      const re = new RegExp(`^\\(PROV-${p}(\\d+)\\)$`);
+      const fmd = (db[k] || []).filter((d) => !impK(k)(d) && !d.ref_fmd && re.test(String(d.ref || '')) && +re.exec(d.ref)[1] <= maxImp).sort((a, b) => +re.exec(a.ref)[1] - +re.exec(b.ref)[1]);
+      if (!fmd.length) return; const pris = new Set(fmd); db.compteurs = db.compteurs || {};
+      let n = Math.max(maxImp, (db[k] || []).filter((d) => !pris.has(d)).reduce((x, d) => Math.max(x, numBrouillon(d.ref)), 0), +db.compteurs['prov_' + k] || 0);
+      fmd.forEach((d) => { const ancien = d.ref; n++; d.ref = `(PROV-${p}${n})`; d.ref_fmd = ancien; D.toucher(d);
+        D.evt(db, `Brouillon ${ancien} renuméroté ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: k === 'commandes' ? 'cmd' : 'prop', id: d.id } }); });
+      db.compteurs['prov_' + k] = n; ch = true; });
+    return ch; };
   // Anciens brouillons « (PROV12) » : renommés une fois selon leur type (même numéro). Renvoie true si la base a changé.
   // Prospect → client (19 nov. 2026, demande : « quand un prospect fait sa première commande il devient client et sort des
   // prospects ; enlever des prospects ceux qui sont déjà clients »). Un tiers n'est JAMAIS prospect et client à la fois.
