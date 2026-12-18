@@ -292,6 +292,14 @@
         D.evt(db, `${type === 'co' ? 'Commande client' : 'Proposition commerciale'} ${ancien} renumérotée ${d.ref} (suite des n° de l'ancien logiciel)`, { tiers: d.tiers, objet: { type: type === 'co' ? 'cmd' : 'prop', id: d.id } }); });
       db.compteurs[type + '_suite'] = n; ch = true; });
     return D.suivreBrouillonsAnciens(db) || ch; };
+  // Tri des documents, du plus récent au plus ancien (18 déc. 2026, demande : « range-les par date, y a rien dans l'ordre ») :
+  // date (aussi lue en JJ/MM/AAAA), puis n° le plus grand d'abord (plusieurs documents le même jour : avant, ordre de
+  // l'import = au hasard), brouillons après les validés du même jour, puis heure de création.
+  const cleDate = (v) => { const s = String(v || '').trim(); const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(s);
+    return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s.slice(0, 10); };
+  const numTri = (ref) => { const s = String(ref || ''); if (/PROV/i.test(s)) return -1; const m = /(\d+)\)?$/.exec(s); return m ? +m[1] : 0; };
+  D.triDocs = (l) => [...(l || [])].sort((a, b) => cleDate(b.date).localeCompare(cleDate(a.date)) || (numTri(b.ref) - numTri(a.ref))
+    || String(b.cree || '').localeCompare(String(a.cree || '')) || String(b.ref || '').localeCompare(String(a.ref || '')));
   // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
   D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, Math.max(maxModele(db, type, ms), +(db.compteurs || {})[type + '_suite'] || 0) + 1, date || D.auj()) : null; };
   D.prochaineRef = (db, type, date) => {
