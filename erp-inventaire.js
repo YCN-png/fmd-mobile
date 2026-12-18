@@ -165,7 +165,9 @@
       if (etage) { // par étage : le total du rayon = somme de ses étages
         if (!l.places) l.places = {}; if (!l.places[rayon]) l.places[rayon] = l.rayons[rayon] != null && +l.rayons[rayon] > 0 ? { 1: +l.rayons[rayon] } : {};
         const e = String(etage); l.places[rayon][e] = ajout ? D.arrondi((+l.places[rayon][e] || 0) + n) : D.arrondi(n);
-        if (!l.pos) l.pos = {}; if (!l.pos[rayon + '|' + e]) l.pos[rayon + '|' + e] = quand;
+        // 18/12/2026 (demande : « mets les articles dans l'ordre de saisie, le dernier fait doit être à la fin ») : rang = DERNIÈRE
+        // saisie à cet étage (avant : la première ; un article recompté restait à sa place d'origine).
+        if (!l.pos) l.pos = {}; l.pos[rayon + '|' + e] = quand;
         l.rayons[rayon] = somme(l.places[rayon]);
       } else l.rayons[rayon] = ajout ? D.arrondi((+l.rayons[rayon] || 0) + n) : D.arrondi(n);
       l.compte = somme(l.rayons);
@@ -218,7 +220,7 @@
     if (!l.places) l.places = {};
     if (!l.places[r2]) l.places[r2] = +l.rayons[r2] > 0 ? { 1: +l.rayons[r2] } : {};
     l.places[r2][s2] = D.arrondi((+l.places[r2][s2] || 0) + q);
-    if (!l.pos) l.pos = {}; if (!l.pos[r2 + '|' + s2]) l.pos[r2 + '|' + s2] = quand || D.maintenant();
+    if (!l.pos) l.pos = {}; l.pos[r2 + '|' + s2] = quand || D.maintenant(); // déplacé = posé à droite des autres
     l.rayons[r2] = somme(l.places[r2]); l.compte = somme(l.rayons);
     D.toucher(x); return { qte: q, ligne: l };
   }
@@ -230,9 +232,13 @@
     const t0 = Date.now(); ls.map((l) => l.produit).forEach((pid, i) => appliquerDeplacement(db, invId, pid, r1, e1, r2, e2, new Date(t0 + i).toISOString()));
     return ls.length;
   }
-  // Articles d'un étage, de gauche à droite (ordre du premier comptage à cet étage).
+  // Articles d'un étage, de gauche à droite (ordre de saisie à cet étage : la dernière saisie à la fin, 18/12/2026).
   const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0)
-    .sort((a, b) => String((a.pos || {})[r + '|' + e] || a.d).localeCompare(String((b.pos || {})[r + '|' + e] || b.d)));
+    .sort((a, b) => rangSaisie(a, r, e).localeCompare(rangSaisie(b, r, e)));
+  // Article compté à un seul endroit : sa dernière saisie (l.d) — corrige aussi les comptages faits avant le 18/12/2026, rangés
+  // à leur 1re saisie. Sinon : dernière saisie à cet étage (l.pos).
+  const rangSaisie = (l, r, e) => { const seul = Object.keys(l.rayons || {}).filter((k) => +l.rayons[k] > 0).length === 1 && Object.keys((l.places || {})[r] || {}).filter((k) => +l.places[r][k] > 0).length === 1;
+    const p = (l.pos || {})[r + '|' + e]; return String(seul ? (p && p > (l.d || '') ? p : l.d || p || '') : p || l.d || ''); };
   const casePos = (x, r, e, pid) => Math.max(1, articlesEtage(x, r, String(e)).findIndex((l) => l.produit === pid) + 1);
   // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
   function finir(db, x) {
@@ -464,7 +470,7 @@
         dessinerRayons();
         el.querySelector('[data-titre-comptes]').textContent = tout ? 'Tous les articles comptés' : `Articles comptés dans le rayon ${rayon}`;
         el.querySelector('[data-filtre-rayon]').textContent = tout ? `Voir le rayon ${rayon}` : `Voir tout (${nb(x.lignes.length)})`;
-        const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(b.d).localeCompare(String(a.d)));
+        const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(a.d).localeCompare(String(b.d))); // ordre de saisie : le dernier à la fin (18/12/2026)
         const manque = ls.map((l) => l.produit).filter((pid) => pid && !fiches.has(pid) && !demandees.has(pid)).slice(0, 150);
         if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
         if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
