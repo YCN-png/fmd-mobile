@@ -286,8 +286,129 @@
       note: `Créé pendant l’inventaire du ${invNom || ''} par ${D.MOI || ''} : prix d’achat, prix de vente et famille à compléter.` };
   }
 
+
+  // ---------- comptages dans la table inventaire_lignes (18/12/2026) ----------
+  // Demande : « quand on est 3 sur l'inventaire ça bug, on n'est même pas sur les mêmes rayons » puis « tant qu'on n'enregistre
+  // pas la même chose ça passe ; c'est un seul inventaire commun à tous ». Avant : chaque scan relisait et renvoyait TOUT le CRM
+  // (crm.json ≈ 1,6 Mo) → à plusieurs, les envois se croisaient. Maintenant (inventaire en cours avec x.table = true) chaque
+  // article compté = UNE ligne de public.inventaire_lignes (supabase/inventaire-lignes.sql) : un scan n'envoie que cette ligne.
+  // Deux personnes sur des articles différents : rien ne se croise. Sur le même article au même instant : n° de version →
+  // le second relit la ligne et refait son comptage par-dessus (rien de perdu). crm.json garde l'inventaire lui-même (nom,
+  // rayons, étages…), avec lignes: [] ; à « Finir », les lignes y sont recopiées (x.table = false) et l'analyse reste la même.
+  // Un inventaire en cours créé avant est passé dans la table au 1er enregistrement (lignes recopiées, aucune perdue).
+  // avecTable(source, sb) enveloppe la source (PC ou téléphone) : mêmes écrans, mêmes fonctions « appliquer ».
+  const TL = { cache: new Map(), ecoutes: new Set(), canal: null, sb: null, minuterie: null };
+  const enTable = (x) => !!(x && x.etat === 'en_cours' && x.table === true);
+  const aMigrer = (x) => !!(x && x.etat === 'en_cours' && x.table == null);
+  const cacheDe = (id) => { let c = TL.cache.get(id); if (!c) TL.cache.set(id, (c = { l: new Map(), depuis: null, pret: false })); return c; };
+  const prevenir = () => TL.ecoutes.forEach((f) => { try { if (f() === false) TL.ecoutes.delete(f); } catch { TL.ecoutes.delete(f); } });
+  const poser = (id, row) => { const c = cacheDe(id), cur = c.l.get(row.produit); if (cur && cur.version > row.version) return false;
+    if (row.supprime) c.l.delete(row.produit); else c.l.set(row.produit, { data: row.data, version: row.version }); return true; };
+  // Lignes de la table + lignes encore dans crm.json (écrites par un téléphone pas encore mis à jour) pour un article absent.
+  const lignesDe = (x) => { const c = cacheDe(x.id), out = [...c.l.values()].map((r) => r.data);
+    (x.lignes || []).forEach((l) => { if (l && !c.l.has(l.produit)) out.push(l); }); return out; };
+  async function lireTable(sb, id, tout) {
+    const c = cacheDe(id); const depuis = tout ? null : c.depuis; let max = c.depuis, n = 0;
+    for (let de = 0; ; de += 1000) {
+      let q = sb.from('inventaire_lignes').select('produit,data,version,supprime,modifie').eq('inv_id', id);
+      if (depuis) q = q.gte('modifie', depuis);
+      const { data, error } = await q.order('modifie').range(de, de + 999); if (error) throw new Error(error.message);
+      (data || []).forEach((r) => { if (poser(id, r)) n++; if (!max || r.modifie > max) max = r.modifie; });
+      if (!data || data.length < 1000) break;
+    }
+    if (max) c.depuis = new Date(new Date(max).getTime() - 5000).toISOString(); c.pret = true; return n;
+  }
+  function ecouterTable(sb) {
+    if (TL.canal || !sb || !sb.channel) return;
+    try { TL.canal = sb.channel('inventaire-lignes').on('postgres_changes', { event: '*', schema: 'public', table: 'inventaire_lignes' }, (m) => {
+      const r = m && m.new; if (r && r.inv_id && r.produit && poser(r.inv_id, r)) prevenir(); }).subscribe(); } catch { TL.canal = null; }
+  }
+  function avecTable(src, sb) {
+    if (!sb || !sb.from) return src;
+    TL.sb = sb; ecouterTable(sb);
+    const vue = () => { const db = src.db(); if (!db || !Array.isArray(db.inventaires) || !db.inventaires.some(enTable)) return db;
+      db.inventaires.filter(enTable).forEach((x) => { const c = cacheDe(x.id); if (!c.pret && !c.charge) { c.charge = lireTable(sb, x.id, true).then(() => prevenir(), () => {}).finally(() => { c.charge = null; }); } });
+      return { ...db, inventaires: db.inventaires.map((x) => (enTable(x) ? { ...x, lignes: lignesDe(x) } : x)) }; };
+    // Écrit les lignes changées (n° de version) ; false = une ligne a changé entre-temps sur un autre poste.
+    const ecrire = async (id, avant, apres) => { const moi = D.MOI || ''; let ok = true;
+      const pids = new Set([...avant.keys(), ...apres.keys()]);
+      await Promise.all([...pids].map(async (pid) => {
+        const a = avant.get(pid), b = apres.get(pid); if (a && b && a.json === b.json) return;
+        const cur = cacheDe(id).l.get(pid); const v = cur ? cur.version : 0;
+        if (!b && !cur) return;
+        let r;
+        if (cur) r = await sb.from('inventaire_lignes').update({ data: b ? b.data : cur.data, supprime: !b, version: v + 1, par: moi }).eq('inv_id', id).eq('produit', pid).eq('version', v).select('produit,data,version,supprime,modifie');
+        else r = await sb.from('inventaire_lignes').insert({ inv_id: id, produit: pid, data: b.data, version: 1, par: moi }).select('produit,data,version,supprime,modifie');
+        if (r.error) { if (r.error.code === '23505') { ok = false; return; } throw new Error(r.error.message); }
+        if (!r.data || !r.data.length) { ok = false; return; }
+        poser(id, r.data[0]);
+      }));
+      return ok; };
+    const carte = (ls) => new Map((ls || []).filter((l) => l && l.produit).map((l) => [l.produit, { data: l, json: JSON.stringify(l) }]));
+    const sansLignes = (x) => { const { lignes, modifie, ...m } = x || {}; return JSON.stringify(m); };
+    // Inventaire en cours d'avant : ses lignes passent dans la table, puis crm.json le marque table = true (lignes: []).
+    async function migrer() {
+      const db0 = src.db(); const xs = (db0 && db0.inventaires || []).filter(aMigrer); if (!xs.length) return;
+      const copier = async (x, ls) => { const rows = (ls || []).filter((l) => l && l.produit).map((l) => ({ inv_id: x.id, produit: l.produit, data: l, version: 1, par: D.MOI || '' }));
+        for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from('inventaire_lignes').upsert(rows.slice(i, i + 500), { onConflict: 'inv_id,produit', ignoreDuplicates: true }); if (error) throw new Error(error.message); } };
+      for (const x of xs) await copier(x, x.lignes);
+      const vues = {};
+      await src.modifier((db) => { (db.inventaires || []).filter(aMigrer).forEach((x) => { vues[x.id] = x.lignes || []; x.table = true; x.lignes = []; D.toucher(x); }); });
+      for (const x of xs) { if (vues[x.id]) await copier(x, vues[x.id]); await lireTable(sb, x.id, true); }
+    }
+    // Lignes laissées dans crm.json par un téléphone pas encore mis à jour : recopiées dans la table (si l'article n'y est pas).
+    async function absorber() {
+      const db0 = src.db(); const xs = (db0 && db0.inventaires || []).filter((x) => enTable(x) && (x.lignes || []).length); if (!xs.length) return;
+      for (const x of xs) { const rows = x.lignes.filter((l) => l && l.produit).map((l) => ({ inv_id: x.id, produit: l.produit, data: l, version: 1, par: l.par || '' }));
+        const { error } = await sb.from('inventaire_lignes').upsert(rows, { onConflict: 'inv_id,produit', ignoreDuplicates: true }); if (error) throw new Error(error.message); }
+      const pris = {}; await src.modifier((db) => { (db.inventaires || []).filter(enTable).forEach((x) => { if ((x.lignes || []).length) { pris[x.id] = x.lignes; x.lignes = []; D.toucher(x); } }); });
+      for (const id of Object.keys(pris)) { const rows = pris[id].filter((l) => l && l.produit).map((l) => ({ inv_id: id, produit: l.produit, data: l, version: 1, par: l.par || '' }));
+        if (rows.length) await sb.from('inventaire_lignes').upsert(rows, { onConflict: 'inv_id,produit', ignoreDuplicates: true }); await lireTable(sb, id); }
+    }
+    const modifier = async (fn) => {
+      await migrer(); await absorber();
+      for (let essai = 0; essai < 10; essai++) {
+        if (essai) await new Promise((ok) => setTimeout(ok, 100 + Math.random() * 300 * essai));
+        const db = src.db(); const xs = (db && db.inventaires || []).filter(enTable);
+        await Promise.all(xs.map((x) => lireTable(sb, x.id)));
+        const copies = new Map(); const avant = new Map();
+        const leger = { ...db, evenements: [], mouvements: [], inventaires: db.inventaires.map((x) => { if (!enTable(x)) return x;
+          const c = JSON.parse(JSON.stringify({ ...x, lignes: lignesDe(x) })); copies.set(x.id, { c, meta: sansLignes(x) }); avant.set(x.id, carte(c.lignes)); return c; }) };
+        const ids0 = db.inventaires.map((x) => x.id).join();
+        const r = fn(leger);
+        const seulLignes = leger.inventaires.map((x) => x.id).join() === ids0 && !leger.evenements.length && !leger.mouvements.length
+          && [...copies.values()].every(({ c, meta }) => sansLignes(c) === meta);
+        if (!seulLignes) { // l'inventaire lui-même change (rayons, étages, suppression…) : crm.json comme avant, lignes à part
+          const lignesAvant = new Map(); let res;
+          res = await src.modifier((d) => { (d.inventaires || []).filter(enTable).forEach((x) => { const ls = JSON.parse(JSON.stringify(lignesDe(x))); lignesAvant.set(x.id, carte(ls)); x.lignes = ls; });
+            const avantIds = new Set((d.inventaires || []).map((x) => x.id)); const r2 = fn(d);
+            (d.inventaires || []).forEach((x) => { if (!avantIds.has(x.id) && x.etat === 'en_cours' && !(x.lignes || []).length && x.table == null) x.table = true; });
+            (d.inventaires || []).filter(enTable).forEach((x) => { const ap = carte(x.lignes); lignesAvant.set(x.id, { av: lignesAvant.get(x.id) || new Map(), ap }); x.lignes = []; });
+            return r2; });
+          for (const [id, o] of lignesAvant) if (o && o.ap) await ecrire(id, o.av, o.ap);
+          prevenir(); return res;
+        }
+        let ok = true; for (const [id, { c }] of copies) if (!(await ecrire(id, avant.get(id), carte(c.lignes)))) ok = false;
+        if (ok) { prevenir(); return r; }
+      }
+      throw new Error('un autre poste modifie le même article en ce moment, réessayez');
+    };
+    return { ...src, db: vue, modifier,
+      // Fin : les lignes de la table sont recopiées dans crm.json (table = false), puis la fin habituelle.
+      finir: async (id) => { const x0 = (src.db().inventaires || []).find((y) => y.id === id);
+        if (enTable(x0)) { await lireTable(sb, id, true); await src.modifier((d) => { const x = (d.inventaires || []).find((y) => y.id === id); if (enTable(x)) { x.lignes = JSON.parse(JSON.stringify(lignesDe(x))); x.table = false; D.toucher(x); } }); }
+        return src.finir(id); },
+      ecouter: (f) => { TL.ecoutes.add(f);
+        if (!TL.minuterie) TL.minuterie = setInterval(async () => { if (!TL.ecoutes.size) { clearInterval(TL.minuterie); TL.minuterie = null; return; }
+          try { const db = src.db(); let n = 0; for (const x of (db && db.inventaires || []).filter(enTable)) n += await lireTable(sb, x.id); if (n) prevenir(); } catch { /* réseau */ } }, 8000); },
+    };
+  }
+
   // Source du logiciel PC : la base du CRM en mémoire (v.db, tous les produits), enregistrée par v.sauver() (js/erp-nuage.js).
   function sourcePC(v) {
+    return avecTable(sourcePCBrute(v), D.inventaire && D.inventaire.sb);
+  }
+  function sourcePCBrute(v) {
     return {
       db: () => v.db,
       produits: async (ids) => ids.map((id) => D.produit(v.db, id)).filter(Boolean),
@@ -396,6 +517,8 @@
       const zoneArt = el.querySelector('[data-article]'); const zoneChoix = el.querySelector('[data-choix]');
       const focus = () => setTimeout(() => { if (el.isConnected) { champ.focus(); champ.select(); } }, 0);
       const relire = () => { x = inv(S.db(), id) || x; };
+      // Comptages des autres (table inventaire_lignes) : l'écran se redessine dès qu'ils arrivent (18/12/2026).
+      if (S.ecouter) S.ecouter(() => { if (!el.isConnected) return false; relire(); dessinerComptes(); });
       // Photos (15/12/2026, demande : « que dans l'inventaire ça affiche la photo ») : fiches des articles comptés relues une fois.
       const fiches = new Map(); const demandees = new Set();
       const photo = (p, cl = '') => (p && p.image && /^(data:image|https?:)/.test(p.image) ? `<img class="${cl}" src="${esc(p.image)}" alt="">` : `<span class="inv-article-i ${cl}">▣</span>`);
@@ -745,5 +868,5 @@
     } };
   };
 
-  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, sourcePC, monter };
+  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();
