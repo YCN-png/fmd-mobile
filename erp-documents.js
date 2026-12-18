@@ -47,9 +47,10 @@
   D.mailDoc = (db, type, d) => {
     const t = D.tiers(db, d.tiers) || {}; const k = contactDe(db, d.tiers);
     const bonjour = 'Bonjour ' + (nomContact(k) || 'Madame, Monsieur') + ',';
-    const ht = D.euros(D.ht(d)), ttc = D.euros(D.ttc(d)); const eco = type === 'achat' ? 0 : economie(db, d);
+    const ht = D.euros(D.ht(d)), ttc = D.euros(D.ttc(d));
     const niv = D.NIVEAUX[(t.niveau || 1) - 1];
-    const cond = eco > 0.5 ? `Vos conditions tarifaires${t.remise ? ` et votre remise de ${t.remise} %` : ''} sont appliquées : vous économisez ${D.euros(eco)} HT par rapport au prix net.` : '';
+    // 18/12/2026 (demande : « le texte "conditions tarifaires sont appliquées…" tu l'enlèves ») : plus de phrase sur les remises.
+    const cond = '';
     const chantier = d.ref_client ? ` (votre référence : ${d.ref_client})` : '';
     let sujet, corps;
     if (type === 'prop') {
@@ -85,7 +86,7 @@
     // Misengrain, 49520 Segré-en-Anjou Bleu ») : adresse de l'atelier pare-brise sur les devis / factures bris de glace.
     const t = D.tiers(db, d.tiers) || {}; const k = contactDe(db, d.tiers);
     const S = d.parebrise && (type === 'prop' || type === 'fact') ? { ...D.SOCIETE, ...D.ADRESSE_PAREBRISE, horaires: '' } : D.SOCIETE;
-    const ht = D.ht(d), tva = D.tva(d), ttc = D.ttc(d); const eco = type === 'achat' || type === 'litige' || d.avoir ? 0 : economie(db, d);
+    const ht = D.ht(d), tva = D.tva(d), ttc = D.ttc(d);
     // FM'PAREBRISE (25/11/2026) : devis / facture « bris de glace » — même numérotation que FM Distrib, visuel différent
     // qui met en avant l'immatriculation (grande plaque, véhicule, assurance, franchise / part de l'assurance).
     // 10/12/2026 (demande : « mettre sur la facture marque et modèle, immatriculation, VIN, 1re mise en circulation,
@@ -117,12 +118,16 @@
       if (!parCle[cle]) { parCle[cle] = { titre: p ? D.categorie(p.categorie) : 'Prestations et divers', lignes: [] }; groupes.push(parCle[cle]); } parCle[cle].lignes.push(l); });
     if (parCommande) d.lignes.forEach((l) => { const g = parCle[l.cmd] || parCle.autres || (parCle.autres = groupes[groupes.push({ titre: 'Autres lignes', cmd: true, lignes: [] }) - 1]); g.lignes.push(l); });
     const plusieurs = groupes.length > 1 || parCommande;
+    // 18/12/2026 (demande : « sur le PDF des devis et factures n'affiche pas les remises ») : documents clients = prix unitaire
+    // APRÈS remise, sans colonne Remise. Les commandes fournisseurs (achat, litige) gardent la colonne Remise.
+    const avecRemise = type === 'achat' || type === 'litige'; const NC = avecRemise ? 7 : 6;
+    const puAff = (l) => (avecRemise ? l.pu : D.arrondi((+l.pu || 0) * (1 - (+l.remise || 0) / 100)));
     const stCmd = (g) => { const h = g.lignes.reduce((s, l) => s + D.htLigne(l), 0); const tv = g.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0);
-      return `<tr class="st stc"><td colspan="4">Sous-total commande (${g.lignes.length} ligne${g.lignes.length > 1 ? 's' : ''})</td><td class="nb" colspan="2">HT ${D.euros(h)} · TVA ${D.euros(tv)}</td><td class="nb">${D.euros(h + tv)} TTC</td></tr><tr class="sep"><td colspan="7"></td></tr>`; };
-    const corpsTable = groupes.filter((g) => g.lignes.length).map((g) => `${plusieurs ? `<tr class="rub${g.cmd ? ' rubc' : ''}"><td colspan="7">${esc(g.titre)}</td></tr>` : ''}
+      return `<tr class="st stc"><td colspan="${NC - 3}">Sous-total commande (${g.lignes.length} ligne${g.lignes.length > 1 ? 's' : ''})</td><td class="nb" colspan="2">HT ${D.euros(h)} · TVA ${D.euros(tv)}</td><td class="nb">${D.euros(h + tv)} TTC</td></tr><tr class="sep"><td colspan="${NC}"></td></tr>`; };
+    const corpsTable = groupes.filter((g) => g.lignes.length).map((g) => `${plusieurs ? `<tr class="rub${g.cmd ? ' rubc' : ''}"><td colspan="${NC}">${esc(g.titre)}</td></tr>` : ''}
       ${g.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
-        return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(l.pu)}</td><td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td><td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
-      ${g.cmd ? stCmd(g) : plusieurs ? `<tr class="st"><td colspan="6">Sous-total HT</td><td class="nb">${D.euros(g.lignes.reduce((s, l) => s + D.htLigne(l), 0))}</td></tr>` : ''}`).join('');
+        return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(puAff(l))}</td>${avecRemise ? `<td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td>` : ''}<td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
+      ${g.cmd ? stCmd(g) : plusieurs ? `<tr class="st"><td colspan="${NC - 1}">Sous-total HT</td><td class="nb">${D.euros(g.lignes.reduce((s, l) => s + D.htLigne(l), 0))}</td></tr>` : ''}`).join('');
     // Détail de la TVA par taux
     const taux = [...new Set(d.lignes.map((l) => l.tva ?? D.TVA))].sort((a, b) => b - a);
     const base = (x) => D.arrondi(d.lignes.filter((l) => (l.tva ?? D.TVA) === x).reduce((s, l) => s + D.htLigne(l), 0));
@@ -136,8 +141,8 @@
           : [d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.livraison && `Livraison souhaitée le ${D.jour(d.livraison)}`].filter(Boolean).join(' · '));
     const persoPb = pb ? (type === 'prop' ? `Devis pour le remplacement ${/^[aeiouyéè]/i.test(pb.vitrage || 'pare') ? 'de l’' : 'du '}${esc((pb.vitrage || 'pare-brise').toLowerCase())} du véhicule ${esc(pb.immat || '')}. ${pb.payeur === 'assurance' ? `Pris en charge par ${esc(pb.assurance || 'votre assurance')} selon votre contrat${frPb ? ` : franchise de ${D.euros(frPb)} à votre charge` : ''}. ` : ''}Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
       : d.payee ? `Facture acquittée le ${D.jour(d.paiement)} : merci pour votre confiance.` : pb.payeur === 'assurance' ? `Intervention sur le véhicule ${esc(pb.immat || '')} : ${D.euros(D.arrondi(ttc - frPb))} réglés directement par ${esc(pb.assurance || 'votre assurance')}${frPb ? `, franchise de ${D.euros(frPb)} à régler par vous` : ''}.` : `Intervention sur le véhicule ${esc(pb.immat || '')} : règlement à réception, au plus tard le ${D.jour(d.echeance)}.`) : '';
-    const perso = pb ? persoPb : type === 'prop' ? `${eco > 0.5 ? `Vos conditions tarifaires${t.remise ? ` et votre remise de ${t.remise} %` : ''} sont appliquées : vous économisez ${D.euros(eco)} HT par rapport au prix net. ` : ''}Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
-      : type === 'cmd' ? `${eco > 0.5 ? `Vos conditions tarifaires sont appliquées : vous économisez ${D.euros(eco)} HT. ` : ''}Merci pour votre commande${d.expedition ? ` · ${esc(d.expedition)}` : ''}.`
+    const perso = pb ? persoPb : type === 'prop' ? `Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
+      : type === 'cmd' ? `Merci pour votre commande${d.expedition ? ` · ${esc(d.expedition)}` : ''}.`
         : type === 'fact' && d.avoir ? `Avoir sur la facture N° ${esc(d.origine_ref || '')} : ce montant vient en déduction de vos prochains règlements ou vous est remboursé.`
         : type === 'fact' ? (d.payee ? `Facture acquittée le ${D.jour(d.paiement)} : merci pour votre règlement.` : `Règlement ${esc((d.cond || '').toLowerCase())} : à régler au plus tard le ${D.jour(d.echeance)}${d.mode ? ` par ${esc(d.mode.toLowerCase())}` : ''}.`)
           : type === 'litige' ? `Les articles ci-dessus, facturés ou commandés sur la commande ${esc(d.commande_ref)}, ne nous ont pas été livrés (${esc(d.motif || 'articles manquants')}). Merci de nous les livrer au ${esc(D.BOUTIQUE.adresse)}, ${esc(D.BOUTIQUE.ville)}, ou de nous adresser un avoir du montant correspondant, et de nous confirmer la suite donnée à cette réclamation.`
@@ -151,6 +156,7 @@ ${res.police ? `@font-face{font-family:'Montserrat';src:url(${res.police}) forma
 .haut{display:flex;justify-content:space-between;align-items:flex-start;gap:10mm}
 .emet img{height:17mm;display:block;margin:-1mm 0 2mm -1.5mm}.emet .lettrage{font-size:28px;font-weight:800;color:#A3735C;letter-spacing:.06em}
 .emet b{font-size:13px}.emet .act{color:#A3735C;font-size:8.5px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;margin-bottom:1.5mm}
+.agence{margin-top:2.5mm;border:1.4px solid #C9987D;border-radius:3mm;padding:2mm 3mm;font-size:9px;line-height:1.4;max-width:70mm}.agence b{display:block;color:#A3735C;font-size:9.5px;letter-spacing:.04em}
 .client{width:84mm;border:1.4px solid #C9987D;border-radius:5mm;padding:4mm 5mm;min-height:32mm;margin-top:14mm;display:flex;gap:4mm;align-items:flex-start}
 .client img{width:14mm;height:14mm;object-fit:contain;border-radius:2mm;flex:none}.client b{font-size:11.5px}
 .lieu{text-align:right;margin-top:5mm;font-style:italic;color:#4f433b}
@@ -181,11 +187,11 @@ table.tva{border-collapse:collapse;font-size:9px}.tva th,.tva td{border:1px soli
 .tot .part{color:#2f7a4d;font-weight:700}.tot .fr{font-weight:800;border-top:1px dashed #C9987D;margin-top:1mm}
 </style></head><body><div class="filet"></div><div class="page${pb ? ' pb-doc' : ''}">
 ${brouillon ? '<div class="filigrane">BROUILLON</div>' : ''}
-<div class="haut"><div class="emet">${res.logo ? `<img src="${res.logo}" alt="FMD">` : '<div class="lettrage">FMD</div>'}<div class="act">${pb ? 'FM’PAREBRISE · Bris de glace' : esc(S.activite)}</div><b>${esc(S.nom)}</b><br>${esc(S.adresse)}<br>${esc(S.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>
+<div class="haut"><div class="emet">${res.logo ? `<img src="${res.logo}" alt="FMD">` : '<div class="lettrage">FMD</div>'}<div class="act">${pb ? 'FM’PAREBRISE · Bris de glace' : esc(S.activite)}</div><b>${esc(S.nom)}</b><br>${esc(S.adresse)}<br>${esc(S.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}${pb ? '' : `<div class="agence"><b>Notre Agence à Angers</b>${esc(D.BOUTIQUE.adresse.replace(/^3 quai/, '3 Quai'))}, ${esc(D.BOUTIQUE.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>`}</div>
 <div><div class="client">${t.logo ? `<img src="${t.logo}" alt="">` : ''}<div><b>${esc(t.nom || '')}</b>${k ? `<br>${esc(nomContact(k))}` : ''}<br>${esc(t.adresse || '')}<br>${esc([t.cp, t.ville].filter(Boolean).join(' '))}${t.code_client && type !== 'achat' ? `<br><span class="ref">Code client ${esc(t.code_client)}</span>` : ''}</div></div>
 <div class="lieu">À ${esc(S.lieu || 'Angers')}, le ${dateLongue(d.date)}</div></div></div>
 ${blocPb}<h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="sous">${esc(sousTitre)}</div>
-<table class="lignes"><thead><tr><th style="width:52%">${type === 'achat' ? 'Articles commandés' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th><th class="nb">Remise</th><th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
+<table class="lignes"><thead><tr><th style="width:52%">${type === 'achat' ? 'Articles commandés' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
 <div class="bas">${detailTva}<div class="tot"><div><span>Total HT</span><b>${D.euros(ht)}</b></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div class="ttc"><span>Total TTC</span><span>${D.euros(ttc)}</span></div>${pb && pb.payeur === 'assurance' ? `<div class="part"><span>Part ${esc(pb.assurance || 'assurance')}</span><span>${D.euros(D.arrondi(ttc - frPb))}</span></div><div class="fr"><span>Franchise à votre charge</span><span>${D.euros(frPb)}</span></div>` : ''}</div></div>
 <p class="perso">${perso}</p>
 ${d.note_pub ? `<p class="note">${esc(d.note_pub).replace(/\n/g, '<br>')}</p>` : ''}
