@@ -118,6 +118,10 @@
   const groupesDe = (x) => (x && Array.isArray(x.rayons_liste) && x.rayons_liste.length ? x.rayons_liste : D.RAYONS_INVENTAIRE);
   const tousDe = (x) => groupesDe(x).flatMap((g) => g[1]);
   const groupeDansX = (x, r) => (groupesDe(x).find((g) => g[1].includes(r)) || ['Autre'])[0];
+  // 18/12/2026 (« je veux qu'on puisse mettre quantité 0 pour voir quel article on a et quel on n'a pas ») : une quantité saisie,
+  // MÊME 0, est un comptage (article cherché, absent du rayon) : il reste affiché et n'est plus traité comme « pas compté ».
+  const vu = (v) => v != null && v !== '' && Number.isFinite(+v);
+  const aCles = (o) => !!(o && Object.keys(o).length);
   const somme = (o) => D.arrondi(Object.values(o || {}).reduce((t, n) => t + (+n || 0), 0));
   // ---------- étages (15/12/2026) ----------
   // Demande : « on va faire les rayons dans l'ordre, et les articles pareil : du haut vers le bas et de gauche à droite ;
@@ -132,7 +136,7 @@
   function appliquerEtages(db, invId, rayon, delta) {
     const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
     const n = etagesDe(x, rayon); const m = n + delta; if (m < 1) throw new Error('Un rayon a au moins un étage.'); if (m > 30) throw new Error('30 étages au maximum.');
-    if (delta < 0 && x.lignes.some((l) => l.places && l.places[rayon] && +l.places[rayon][n] > 0)) throw new Error(`Des articles sont comptés à l’étage ${n} du rayon ${rayon} : retirez-les d’abord.`);
+    if (delta < 0 && x.lignes.some((l) => l.places && l.places[rayon] && vu(l.places[rayon][n]))) throw new Error(`Des articles sont comptés à l’étage ${n} du rayon ${rayon} : retirez-les d’abord.`);
     x.etages = { ...(x.etages || {}), [rayon]: m }; D.toucher(x); return m;
   }
 
@@ -157,8 +161,8 @@
     let l = x.lignes.find((y) => y.produit === p.id);
     if (!l) { l = { id: 'l' + p.id, produit: p.id, ref: p.ref, libelle: p.libelle || '' }; x.lignes.push(l); }
     // Avec un rayon : « Remplacer » ne change que ce rayon ; le stock du logiciel est noté au 1er comptage de l'article.
-    const autres = (rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0) : false)
-      || !!(etage && l.places && l.places[rayon] && Object.keys(l.places[rayon]).some((k) => k !== String(etage) && +l.places[rayon][k] > 0));
+    const autres = (rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && vu(l.rayons[r])) : false)
+      || !!(etage && l.places && l.places[rayon] && Object.keys(l.places[rayon]).some((k) => k !== String(etage) && vu(l.places[rayon][k])));
     if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
     if (rayon) {
       if (!l.rayons) l.rayons = l.compte != null ? { '—': +l.compte || 0 } : {};
@@ -178,9 +182,9 @@
   function appliquerRetrait(db, invId, produitId, rayon, etage) { const x = inv(db, invId); if (!x) return;
     const l = x.lignes.find((y) => y.produit === produitId);
     if (etage && l && l.places && l.places[rayon]) { const e = String(etage); // retrait d'un seul étage
-      const reste = Object.keys(l.places[rayon]).some((k) => k !== e && +l.places[rayon][k] > 0) || Object.keys(l.rayons || {}).some((r) => r !== rayon && +l.rayons[r] > 0);
-      if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; l.rayons[rayon] = somme(l.places[rayon]); if (!(+l.rayons[rayon] > 0)) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
-    if (rayon && l && l.rayons && Object.keys(l.rayons).some((r) => r !== rayon && +l.rayons[r] > 0)) { delete l.rayons[rayon]; l.compte = somme(l.rayons); }
+      const reste = Object.keys(l.places[rayon]).some((k) => k !== e && vu(l.places[rayon][k])) || Object.keys(l.rayons || {}).some((r) => r !== rayon && vu(l.rayons[r]));
+      if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; l.rayons[rayon] = somme(l.places[rayon]); if (!aCles(l.places[rayon])) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
+    if (rayon && l && l.rayons && Object.keys(l.rayons).some((r) => r !== rayon && vu(l.rayons[r]))) { delete l.rayons[rayon]; l.compte = somme(l.rayons); }
     else x.lignes = x.lignes.filter((y) => y.produit !== produitId);
     D.toucher(x); }
   // Ajout / retrait d'un rayon dans un groupe (Muraux, Centraux…). Retrait refusé si des articles y sont comptés.
@@ -189,7 +193,7 @@
     const g = JSON.parse(JSON.stringify(groupesDe(x))); const nom = String(rayon || '').trim().toUpperCase();
     if (!nom) throw new Error('Nom du rayon vide.');
     if (ajout) { if (g.some((y) => y[1].includes(nom))) throw new Error(`Le rayon ${nom} existe déjà.`); let gr = g.find((y) => y[0] === groupe); if (!gr) { gr = [groupe || 'Autre', []]; g.push(gr); } gr[1].push(nom); }
-    else { if (x.lignes.some((l) => l.rayons && +l.rayons[nom] > 0)) throw new Error(`Des articles sont comptés dans le rayon ${nom} : retirez-les d’abord.`);
+    else { if (x.lignes.some((l) => l.rayons && vu(l.rayons[nom]))) throw new Error(`Des articles sont comptés dans le rayon ${nom} : retirez-les d’abord.`);
       g.forEach((y) => { y[1] = y[1].filter((r) => r !== nom); }); x.rayons_finis = (x.rayons_finis || []).filter((r) => r !== nom); }
     x.rayons_liste = g.filter((y) => y[1].length || y[0] === groupe); D.toucher(x);
   }
@@ -202,20 +206,21 @@
   // quand : rang de l'article à droite des autres à la destination (déplacement d'un étage entier : même ordre qu'avant).
   function appliquerDeplacement(db, invId, produitId, r1, e1, r2, e2, quand) {
     const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
-    const l = x.lignes.find((y) => y.produit === produitId); if (!l || !l.rayons || !(+l.rayons[r1] > 0)) throw new Error('Article pas compté à cet endroit (déjà déplacé ?).');
+    const l = x.lignes.find((y) => y.produit === produitId); if (!l || !l.rayons || !vu(l.rayons[r1])) throw new Error('Article pas compté à cet endroit (déjà déplacé ?).');
     r2 = String(r2 || '').trim().toUpperCase(); e2 = Math.max(1, Math.round(+e2 || 1));
     if (!tousDe(x).includes(r2)) throw new Error(`Le rayon ${r2} n’existe pas dans cet inventaire.`);
     if (e2 > etagesDe(x, r2)) throw new Error(`Le rayon ${r2} n’a que ${etagesDe(x, r2)} étage(s).`);
     const s1 = +e1 > 0 ? String(e1) : ''; const s2 = String(e2);
     if (r1 === r2 && s1 === s2) throw new Error('Choisissez un autre rayon ou un autre étage.');
     let q;
-    if (s1) { if (!(l.places && l.places[r1] && +l.places[r1][s1] > 0)) throw new Error('Article pas compté à cet étage (déjà déplacé ?).');
+    if (s1) { if (!(l.places && l.places[r1] && vu(l.places[r1][s1]))) throw new Error('Article pas compté à cet étage (déjà déplacé ?).');
       q = +l.places[r1][s1]; delete l.places[r1][s1]; if (l.pos) delete l.pos[r1 + '|' + s1];
-      l.rayons[r1] = somme(l.places[r1]); if (!(+l.rayons[r1] > 0)) { delete l.rayons[r1]; delete l.places[r1]; }
+      l.rayons[r1] = somme(l.places[r1]); if (!aCles(l.places[r1])) { delete l.rayons[r1]; delete l.places[r1]; }
     } else { // compté dans le rayon avant les étages
       const dansEt = l.places && l.places[r1] ? somme(l.places[r1]) : 0; q = D.arrondi((+l.rayons[r1] || 0) - dansEt);
-      if (!(q > 0)) throw new Error('Rien à déplacer.');
-      if (dansEt > 0) l.rayons[r1] = dansEt; else { delete l.rayons[r1]; if (l.places) delete l.places[r1]; }
+      const aEt = !!(l.places && aCles(l.places[r1]));
+      if (aEt && !(q > 0)) throw new Error('Rien à déplacer.'); if (q < 0) q = 0;
+      if (aEt) l.rayons[r1] = dansEt; else { delete l.rayons[r1]; if (l.places) delete l.places[r1]; }
     }
     if (!l.places) l.places = {};
     if (!l.places[r2]) l.places[r2] = +l.rayons[r2] > 0 ? { 1: +l.rayons[r2] } : {};
@@ -227,17 +232,17 @@
   // Tout un étage (ou les articles « sans étage » : e1 = 0) vers un autre rayon / étage, dans le même ordre.
   function appliquerDeplacementEtage(db, invId, r1, e1, r2, e2) {
     const x = inv(db, invId); if (!x) throw new Error('Inventaire introuvable.');
-    const ls = +e1 > 0 ? articlesEtage(x, r1, String(e1)) : x.lignes.filter((l) => l.rayons && +l.rayons[r1] > 0 && !(l.places && l.places[r1] && Object.values(l.places[r1]).some((q) => +q > 0)));
+    const ls = +e1 > 0 ? articlesEtage(x, r1, String(e1)) : x.lignes.filter((l) => l.rayons && vu(l.rayons[r1]) && !(l.places && aCles(l.places[r1])));
     if (!ls.length) throw new Error('Rien à déplacer à cet étage.');
     const t0 = Date.now(); ls.map((l) => l.produit).forEach((pid, i) => appliquerDeplacement(db, invId, pid, r1, e1, r2, e2, new Date(t0 + i).toISOString()));
     return ls.length;
   }
   // Articles d'un étage, de gauche à droite (ordre de saisie à cet étage : la dernière saisie à la fin, 18/12/2026).
-  const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0)
+  const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && vu(l.places[r][e]))
     .sort((a, b) => rangSaisie(a, r, e).localeCompare(rangSaisie(b, r, e)));
   // Article compté à un seul endroit : sa dernière saisie (l.d) — corrige aussi les comptages faits avant le 18/12/2026, rangés
   // à leur 1re saisie. Sinon : dernière saisie à cet étage (l.pos).
-  const rangSaisie = (l, r, e) => { const seul = Object.keys(l.rayons || {}).filter((k) => +l.rayons[k] > 0).length === 1 && Object.keys((l.places || {})[r] || {}).filter((k) => +l.places[r][k] > 0).length === 1;
+  const rangSaisie = (l, r, e) => { const seul = Object.keys(l.rayons || {}).filter((k) => vu(l.rayons[k])).length === 1 && Object.keys((l.places || {})[r] || {}).filter((k) => vu(l.places[r][k])).length === 1;
     const p = (l.pos || {})[r + '|' + e]; return String(seul ? (p && p > (l.d || '') ? p : l.d || p || '') : p || l.d || ''); };
   const casePos = (x, r, e, pid) => Math.max(1, articlesEtage(x, r, String(e)).findIndex((l) => l.produit === pid) + 1);
   // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
@@ -405,9 +410,9 @@
       const lireEtage = (r) => { let e = 1; try { e = +localStorage.getItem(cleE(r)) || 1; } catch { /* */ } return Math.min(Math.max(1, e), etagesDe(x, r)); };
       let etage = lireEtage(rayon);
       const choisirEtage = (e) => { etage = Math.min(Math.max(1, +e || 1), etagesDe(x, rayon)); try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
-      const nbEtage = (r, e) => x.lignes.filter((l) => l.places && l.places[r] && +l.places[r][e] > 0).length;
+      const nbEtage = (r, e) => x.lignes.filter((l) => l.places && l.places[r] && vu(l.places[r][e])).length;
       const choisirRayon = (r) => { rayon = r; etage = lireEtage(r); try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
-      const nbDans = (r) => x.lignes.filter((l) => l.rayons && +l.rayons[r] > 0).length;
+      const nbDans = (r) => x.lignes.filter((l) => l.rayons && vu(l.rayons[r])).length;
       const dessinerRayons = () => {
         relire(); const f = finis(); const liste = tousDe(x); const i = liste.indexOf(rayon); const fait = f.has(rayon);
         el.querySelector('[data-rayon-zone]').innerHTML = `
@@ -455,10 +460,11 @@
       // dep (18/12/2026) : bouton « ⇄ Déplacer » (vue par étage ; e = 0 : compté sans étage)
       const carte = (l, q, e, total, dep) => { const p = fiches.get(l.produit) || {};
         const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0));
-        const ou = total && l.rayons ? Object.entries(l.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
+        const ou = total && l.rayons ? Object.entries(l.rayons).filter(([, n]) => vu(n)).map(([r, n]) => `${r} : ${nb(n)}`).join(' · ') : '';
         const cb = p.code_barres || l.code_barres || ''; const fourn = p.marque || ((S.db().tiers || []).find((t) => t.id === ((p.fournisseurs || [])[0] || {}).tiers) || {}).nom || '';
-        return `<button type="button" class="inv-carte" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || p.libelle || '')}">
-          <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${q > 1 ? 'pièces' : 'pièce'}</small></span></span>
+        const zero = !(+q > 0); // quantité 0 = article cherché mais absent (18/12/2026)
+        return `<button type="button" class="inv-carte${zero ? ' zero' : ''}" data-voir="${esc(l.produit)}"${e ? ` data-voir-etage="${e}"` : ''} title="${esc(l.ref)} ${esc(l.libelle || p.libelle || '')}">
+          <span class="inv-carte-img">${photo(p, 'inv-carte-ph')}<span class="inv-carte-q"><b>${nb(q)}</b><small>${zero ? 'absent' : q > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(l.ref)}</small><b class="inv-carte-nom">${esc(l.libelle || p.libelle || '')}</b>
             <span class="inv-carte-i"><span><i>Fournisseur</i>${fourn ? esc(fourn) : '—'}</span>${S.codeBarres ? `<span class="inv-carte-cb" role="button" tabindex="0" data-cb-modif="${esc(l.produit)}" title="Toucher pour ${cb ? 'corriger' : 'ajouter'} le code-barres"><i>Code-barres ✎</i>${cb ? esc(cb) : 'Ajouter'}</span>` : `<span><i>Code-barres</i>${cb ? esc(cb) : '—'}</span>`}</span>
             ${dep ? `<span class="inv-carte-dep" role="button" tabindex="0" data-dep="${esc(l.produit)}" data-dep-e="${+e || 0}" title="Déplacer vers un autre rayon ou un autre étage">⇄ Déplacer</span>` : ''}
@@ -470,11 +476,11 @@
         dessinerRayons();
         el.querySelector('[data-titre-comptes]').textContent = tout ? 'Tous les articles comptés' : `Articles comptés dans le rayon ${rayon}`;
         el.querySelector('[data-filtre-rayon]').textContent = tout ? `Voir le rayon ${rayon}` : `Voir tout (${nb(x.lignes.length)})`;
-        const ls = [...x.lignes].filter((l) => tout || (l.rayons && +l.rayons[rayon] > 0)).sort((a, b) => String(a.d).localeCompare(String(b.d))); // ordre de saisie : le dernier à la fin (18/12/2026)
+        const ls = [...x.lignes].filter((l) => tout || (l.rayons && vu(l.rayons[rayon]))).sort((a, b) => String(a.d).localeCompare(String(b.d))); // ordre de saisie : le dernier à la fin (18/12/2026)
         const manque = ls.map((l) => l.produit).filter((pid) => pid && !fiches.has(pid) && !demandees.has(pid)).slice(0, 150);
         if (manque.length) { manque.forEach((pid) => demandees.add(pid)); Promise.resolve(S.produits(manque)).then((l2) => { (l2 || []).forEach((q) => fiches.set(q.id, q)); if (el.isConnected) dessinerComptes(); }, () => {}); }
         if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
-          const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && l.places[rayon] && Object.values(l.places[rayon]).some((q) => +q > 0)));
+          const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && aCles(l.places[rayon])));
           const tuile = (l, q, e) => carte(l, q, e, false, true);
           el.querySelector('[data-comptes]').innerHTML = `<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
             return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small>${a.length ? `<button type="button" class="inv-lien inv-dep-tout" data-dep-tout="${e}" title="Déplacer tous les articles de cet étage">⇄ Déplacer l’étage</button>` : ''}</h4>
@@ -507,15 +513,16 @@
           ${(!p.code_barres || opt.cb) && S.codeBarres ? `<form class="inv-cb" data-cb autocomplete="off"><label for="inv-cb-${esc(p.id)}">${p.code_barres ? `Corriger le code-barres (actuel : ${esc(p.code_barres)}) : scannez le bon code ou tapez-le, il remplacera l’ancien sur la fiche` : 'Cet article n’a pas de code-barres : scannez-le pour l’enregistrer sur sa fiche'}</label>
             <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" value="${esc(p.code_barres || '')}" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button>${p.code_barres ? '<button type="button" class="inv-btn-verre" data-cb-annuler>Annuler</button>' : ''}</div></form>` : ''}
           ${l ? `<p class="inv-deja">Déjà compté (${esc(ou)}) : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
-          ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => +n > 0).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
+          ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => vu(n)).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
           <form class="inv-compte" data-compte>
             <label>Quantité comptée · ${esc(ou)}</label>
             <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(ici) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
-            <div class="inv-actions">${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
+            <div class="inv-actions"><button type="button" class="inv-btn-verre" data-absent title="Article cherché mais pas trouvé ici : compté à 0, il reste dans la liste">Absent (0)</button>${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
               <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
             ${l ? `<button type="button" class="inv-lien" data-deplacer>⇄ Déplacer vers un autre rayon / étage</button><button type="button" class="inv-lien danger" data-retirer>Retirer cet article (${esc(ou)})</button>` : ''}
           </form></div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
+        f.querySelector('[data-absent]').addEventListener('click', () => { q.value = '0'; f.requestSubmit(); }); // 18/12/2026 : quantité 0 en un geste
         const fcb = zoneArt.querySelector('[data-cb]');
         setTimeout(() => { if (fcb) { fcb.cb.focus(); fcb.cb.select(); } else { q.focus(); q.select(); } }, 0); // code sélectionné : le rescan le remplace
         const cbo = zoneArt.querySelector('[data-cb-ouvrir]'); if (cbo) cbo.addEventListener('click', () => montrer(p, { cb: true }));
@@ -634,7 +641,7 @@
         try { const res = await S.modifier((d) => appliquerDeplacement(d, id, pid, rayon, +e1, r2, e2)); relire();
           ctx.notifier(`${nb(res.qte)} pièce${res.qte > 1 ? 's' : ''} déplacée${res.qte > 1 ? 's' : ''} vers ${r2}, étage ${e2}.`); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
         catch (err) { ctx.notifier(err.message); return false; } }); };
-      const deplacerEtage = (e1) => { relire(); const n0 = +e1 > 0 ? articlesEtage(x, rayon, String(e1)).length : x.lignes.filter((l) => l.rayons && +l.rayons[rayon] > 0 && !(l.places && l.places[rayon])).length;
+      const deplacerEtage = (e1) => { relire(); const n0 = +e1 > 0 ? articlesEtage(x, rayon, String(e1)).length : x.lignes.filter((l) => l.rayons && vu(l.rayons[rayon]) && !(l.places && aCles(l.places[rayon]))).length;
         fenetreDeplacer(el, x, +e1 ? `Déplacer l’étage ${+e1}` : 'Ranger les articles sans étage', `Les <b>${nb(n0)}</b> article(s) ${+e1 ? `de l’étage ${+e1}` : 'sans étage'} du rayon ${esc(rayon)} vont à la destination choisie, dans le même ordre.`, rayon, +e1 ? (+e1 < etagesDe(x, rayon) ? +e1 + 1 : 1) : etage, async (r2, e2) => {
           try { const n = await S.modifier((d) => appliquerDeplacementEtage(d, id, rayon, +e1, r2, e2)); relire(); ctx.notifier(`${nb(n)} article(s) déplacé(s) vers ${r2}, étage ${e2}.`); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
           catch (err) { ctx.notifier(err.message); return false; } }); };

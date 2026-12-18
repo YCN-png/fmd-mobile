@@ -230,3 +230,6 @@
 @media (max-width: 520px) { .inv-dep { grid-template-columns: 1fr; } }
 .inv-fourn { position: relative; display: block; } .inv-fourn > input:not([type=hidden]) { width: 100%; box-sizing: border-box; }
 .inv-nouveau .inv-sugg { top: calc(100% + 4px); }
+/* 18/12/2026 : article compté à 0 (cherché, absent du rayon) — reste visible, carte atténuée + pastille sombre « 0 absent » */
+.inv-carte.zero .inv-carte-img img, .inv-carte.zero .inv-carte-img .inv-carte-ph { opacity: .45; filter: grayscale(.8); }
+.inv-carte.zero .inv-carte-q { background: #080808; color: #F7DAC5; border: 1px solid rgba(247,218,197,.55); }
