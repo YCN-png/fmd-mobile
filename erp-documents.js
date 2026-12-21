@@ -297,6 +297,33 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
 
   // ---------- fenêtre « Envoyer par e-mail » (comme le Radar) ----------
   // o (25/11/2026, relances) : { mail: message déjà préparé, titre, apresEnvoi(via, adresse, texte) } — sinon envoi normal du document
+  // Destinataires (21/12/2026, demande : « ajoute la possibilité de mettre plusieurs personnes et de faire du CC et CCI ») :
+  // À, Cc, Cci acceptent plusieurs adresses séparées par une virgule ; les adresses du tiers et de ses contacts en pastilles
+  // (clic = ajoutée au dernier champ utilisé, À par défaut). Utilisé aussi par la fenêtre des relances (erp-relances.js).
+  const listeMails = (x) => String(x || '').split(/[,;]/).map((y) => y.trim()).filter(Boolean);
+  const mailValide = (x) => /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(x);
+  D.champsDestinataires = (m, emails, cls = 'erp-mail-l') => `
+        <label class="${cls}">À<input name="a" value="${esc(m.a || '')}" placeholder="adresse@entreprise.fr, autre@entreprise.fr" autocomplete="off" data-dest></label>
+        ${emails.length ? `<div class="erp-mail-contacts" aria-label="Adresses du tiers et de ses contacts">${emails.map((x) => `<button type="button" class="erp-mail-puce" data-ajout-mail="${esc(x)}" title="Ajouter ${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+        <label class="${cls}">Cc<input name="cc" value="${esc(m.cc || '')}" placeholder="Copie (facultatif)" autocomplete="off" data-dest></label>
+        <label class="${cls}">Cci<input name="cci" value="${esc(m.cci || '')}" placeholder="Copie cachée (facultatif)" autocomplete="off" data-dest></label>`;
+  // Lit et vérifie les destinataires ; renvoie { a, cc, cci, tous, erreur }.
+  D.lireDestinataires = (f) => {
+    const val = (n) => listeMails(f[n] && f[n].value); const a = val('a'), cc = val('cc'), cci = val('cci');
+    const fausse = [...a, ...cc, ...cci].find((x) => !mailValide(x));
+    return { a: a.join(', '), cc: cc.join(', '), cci: cci.join(', '), tous: [...a, ...cc, ...cci],
+      erreur: !a.length ? 'Indiquez au moins un destinataire dans « À ».' : fausse ? `Adresse invalide : ${fausse}` : '' };
+  };
+  // Pastilles « + adresse » : ajoutée au dernier champ À / Cc / Cci touché (À par défaut), sans doublon.
+  D.brancherDestinataires = (b, f) => {
+    let cible = f.a;
+    b.querySelectorAll('[data-dest]').forEach((i) => i.addEventListener('focus', () => { cible = i; }));
+    b.querySelectorAll('[data-ajout-mail]').forEach((x) => x.addEventListener('click', () => {
+      const l = listeMails(cible.value); const m = x.dataset.ajoutMail;
+      if (!l.some((y) => y.toLowerCase() === m.toLowerCase())) l.push(m);
+      cible.value = l.join(', '); cible.dispatchEvent(new Event('change', { bubbles: true })); cible.focus();
+    }));
+  };
   D.envoyerDoc = (v, type, d, o = {}) => {
     const db = v.db; const m = o.mail || D.mailDoc(db, type, d); const t = D.tiers(db, d.tiers) || {};
     const emails = [...new Set([t.email, ...db.contacts.filter((k) => k.tiers === d.tiers).map((k) => k.email)].filter(Boolean))];
@@ -305,7 +332,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
       <div class="erp-mail-fiche">${m.fiche.map((x) => `<span>${esc(x)}</span>`).join('')}</div>
       <div class="erp-mail-boite" data-boite></div>
       <form id="erp-mail" class="erp-form-fen">
-        <label class="erp-mail-l">À<input name="a" type="email" value="${esc(m.a)}" list="erp-mails" placeholder="adresse@entreprise.fr"><datalist id="erp-mails">${emails.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+        ${D.champsDestinataires(m, emails)}
         <label class="erp-mail-l">Objet<input name="sujet" value="${esc(m.sujet)}"></label>
         <label class="erp-mail-l">Message<textarea name="corps" rows="12">${esc(m.corps)}</textarea></label>
         <div class="erp-mail-pj"><span>📎</span><span data-pj>Préparation du PDF…</span><button type="button" class="erp-lien" data-voir hidden>Aperçu</button><button type="button" class="erp-lien" data-dossier hidden>Ouvrir le dossier</button></div>
@@ -315,6 +342,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
      <label class="erp-coche" data-copie-l hidden><input type="checkbox" data-copie checked> M’envoyer une copie</label><button type="button" class="btn btn-metal" data-envoyer-fmd hidden disabled>Envoyer depuis FMD</button>`,
     async (b) => {
       const f = b.querySelector('#erp-mail'); const info = b.querySelector('[data-info]'); const pj = b.querySelector('[data-pj]');
+      D.brancherDestinataires(b, f);
       try { chemin = await D.produirePdf(v, type, d); pj.textContent = chemin ? chemin.split(/[\\/]/).pop() + ' (joint automatiquement)' : 'PDF disponible uniquement dans le logiciel installé'; if (chemin) { b.querySelector('[data-voir]').hidden = false; b.querySelector('[data-dossier]').hidden = false; } }
       catch (e) { pj.textContent = 'PDF impossible : ' + e.message; }
       b.querySelector('[data-ouvrir]').disabled = false;
@@ -326,33 +354,36 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
           zoneBoite.querySelector('[data-changer-boite]').addEventListener('click', () => { zoneBoite.innerHTML = ''; D.reglageMail(zoneBoite, v.notifier, majBoite); }); }
         else { zoneBoite.innerHTML = '<p class="erp-gris">Connectez votre boîte IONOS une fois pour envoyer directement depuis FMD :</p><div data-reglage></div>'; D.reglageMail(zoneBoite.querySelector('[data-reglage]'), v.notifier, majBoite); } };
       majBoite();
-      btnEnv.addEventListener('click', async () => { const a = f.a.value.trim(); if (!a) { info.textContent = 'Indiquez l’adresse du destinataire.'; f.a.focus(); return; }
+      btnEnv.addEventListener('click', async () => { const dest = D.lireDestinataires(f); if (dest.erreur) { info.textContent = dest.erreur; f.a.focus(); return; }
+        const a = dest.a;
         btnEnv.disabled = true; info.textContent = 'Envoi en cours…';
-        const r = await window.lanceur.mailEnvoyer({ compte: D.compte(), a, sujet: f.sujet.value, corps: f.corps.value, chemin, copieMoi: b.querySelector('[data-copie]').checked }).catch((x) => ({ ok: false, erreur: x.message }));
+        const r = await window.lanceur.mailEnvoyer({ compte: D.compte(), a, cc: dest.cc, cci: dest.cci, sujet: f.sujet.value, corps: f.corps.value, chemin, copieMoi: b.querySelector('[data-copie]').checked }).catch((x) => ({ ok: false, erreur: x.message }));
         btnEnv.disabled = false;
         if (!r.ok) { info.textContent = 'Non envoyé : ' + (r.erreur || 'erreur inconnue'); return; }
         noterEnvoi(`depuis ${r.de}`); b.querySelector('[data-envoye]').checked = true;
-        info.textContent = `✓ E-mail envoyé à ${a}${chemin ? ' avec le PDF' : ''}.`; v.notifier(`${d.ref} envoyé par e-mail à ${a}.`); });
+        info.textContent = `✓ E-mail envoyé à ${a}${dest.cc ? ` (Cc : ${dest.cc})` : ''}${dest.cci ? ` (Cci : ${dest.cci})` : ''}${chemin ? ' avec le PDF' : ''}.`; v.notifier(`${d.ref} envoyé par e-mail à ${a}.`); });
       b.querySelector('[data-voir]').addEventListener('click', () => chemin && window.lanceur.docAfficher(chemin));
       b.querySelector('[data-dossier]').addEventListener('click', () => chemin && window.lanceur.docDossier(chemin));
-      f.a.addEventListener('change', () => { const x = f.a.value.trim(); if (x && !t.email) { t.email = x; D.toucher(t); v.sauver(); info.textContent = 'Adresse enregistrée dans la fiche du tiers.'; } });
+      f.a.addEventListener('change', () => { const x = listeMails(f.a.value)[0] || ''; if (x && mailValide(x) && !t.email) { t.email = x; D.toucher(t); v.sauver(); info.textContent = 'Adresse enregistrée dans la fiche du tiers.'; } });
       b.querySelector('[data-copier]').addEventListener('click', () => { const txt = 'Objet : ' + f.sujet.value + NL + NL + f.corps.value;
         (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => { info.textContent = 'Message copié : collez-le dans votre messagerie (Ctrl+V).'; }).catch(() => { f.corps.select(); info.textContent = 'Copie impossible : le texte est sélectionné, faites Ctrl+C.'; }); });
       b.querySelector('[data-ouvrir]').addEventListener('click', async () => {
-        const o = { a: f.a.value.trim(), sujet: f.sujet.value, corps: f.corps.value, chemin };
+        const dest = D.lireDestinataires(f);
+        const o = { a: dest.a, cc: dest.cc, cci: dest.cci, sujet: f.sujet.value, corps: f.corps.value, chemin };
         if (chemin && window.lanceur && window.lanceur.docEmail) {
           const r = await window.lanceur.docEmail(o).catch((e) => ({ ok: false, erreur: e.message }));
           if (r.ok) { info.textContent = 'Votre messagerie s’ouvre avec le message et le PDF joint. Cochez « E-mail envoyé » une fois envoyé.'; return; }
         }
-        const url = 'mailto:' + encodeURIComponent(o.a) + '?subject=' + encodeURIComponent(o.sujet) + '&body=' + encodeURIComponent(o.corps);
+        const url = 'mailto:' + encodeURIComponent(o.a).replace(/%2C/gi, ',') + '?subject=' + encodeURIComponent(o.sujet) + (o.cc ? '&cc=' + encodeURIComponent(o.cc) : '') + (o.cci ? '&bcc=' + encodeURIComponent(o.cci) : '') + '&body=' + encodeURIComponent(o.corps);
         if (window.lanceur && window.lanceur.docMailto) await window.lanceur.docMailto(url); else window.open(url);
         if (chemin) await window.lanceur.docDossier(chemin);
         info.textContent = chemin ? 'Votre messagerie s’ouvre : joignez le PDF depuis le dossier qui vient de s’ouvrir.' : 'Votre messagerie s’ouvre avec le message prêt.';
       });
       let note = false;
       const noterEnvoi = (via) => { if (note) return; note = true;
-        if (o.apresEnvoi) { o.apresEnvoi(via, f.a.value.trim(), 'Objet : ' + f.sujet.value + NL + NL + f.corps.value); return; }
-        D.evt(db, `E-mail envoyé à ${f.a.value.trim() || t.nom} : ${TITRES[type].toLowerCase()} ${d.ref}${chemin ? ' (PDF joint)' : ''}${via ? ' ' + via : ''}`, { tiers: d.tiers, objet: { type, id: d.id }, type: 'mail', texte: 'Objet : ' + f.sujet.value + NL + NL + f.corps.value });
+        const dest = D.lireDestinataires(f); const qui = [dest.a, dest.cc && `Cc ${dest.cc}`, dest.cci && `Cci ${dest.cci}`].filter(Boolean).join(' · ');
+        if (o.apresEnvoi) { o.apresEnvoi(via, dest.a, 'Objet : ' + f.sujet.value + NL + NL + f.corps.value); return; }
+        D.evt(db, `E-mail envoyé à ${qui || t.nom} : ${TITRES[type].toLowerCase()} ${d.ref}${chemin ? ' (PDF joint)' : ''}${via ? ' ' + via : ''}`, { tiers: d.tiers, objet: { type, id: d.id }, type: 'mail', texte: 'Objet : ' + f.sujet.value + NL + NL + f.corps.value });
         d.envoye = D.maintenant(); D.toucher(d); v.sauver(); };
       b.querySelector('[data-envoye]').addEventListener('change', (e) => { if (!e.target.checked) return; noterEnvoi(''); info.textContent = 'Envoi noté dans les événements.'; });
     });
