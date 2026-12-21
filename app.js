@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.284"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.286"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -166,14 +166,19 @@
     }
     return [a0, b0, c0, d0].map((v) => [0, 8, 16, 24].map((s) => ((v >>> s) & 255).toString(16).padStart(2, '0')).join('')).join('');
   }
-  const CACHE_CRM = 'fmd-mobile-crm-texte';
+  const CACHE_CRM = 'fmd-mobile-crm-texte'; let infoCrmOk = true;
   async function lireCrmEconome() {
     let connu = null; try { connu = localStorage.getItem(CACHE_CRM); } catch { /* stockage indisponible */ }
     if (connu) {
       try {
-        const { data } = await sb.storage.from('donnees-fmd').list('crm', { search: 'crm.json', limit: 20 });
-        const f = (data || []).find((x) => x && x.name === 'crm.json');
-        const e = f && f.metadata && String(f.metadata.eTag || '').replace(/"/g, '').toLowerCase();
+        // 21/12/2026 : fiche du fichier (info) d'abord, bien plus légère pour le serveur que la liste du dossier
+        let e = '';
+        if (infoCrmOk) { try { const { data: i } = await sb.storage.from('donnees-fmd').info('crm/crm.json'); e = i ? String(i.etag || i.eTag || (i.metadata && (i.metadata.eTag || i.metadata.etag)) || '').replace(/"/g, '').toLowerCase() : ''; } catch { e = ''; } }
+        if (!/^[0-9a-f]{32}$/.test(e)) { infoCrmOk = false; // pas d'empreinte par la fiche : la liste pour la suite
+          const { data } = await sb.storage.from('donnees-fmd').list('crm', { search: 'crm.json', limit: 20 });
+          const f = (data || []).find((x) => x && x.name === 'crm.json');
+          e = f && f.metadata && String(f.metadata.eTag || '').replace(/"/g, '').toLowerCase();
+        }
         if (e && e === md5(connu)) return JSON.parse(connu); // identique : pas de téléchargement
       } catch { /* empreinte illisible : on télécharge */ }
     }
@@ -278,9 +283,9 @@
     const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
     const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'notes' ? 'Nouvelle note' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
-    const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart } : null;
+    const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart, v: champRech.value } : null;
     app.innerHTML = `<div class="coquille">${page}</div>${dock()}${fl ? `<button type="button" class="flottant" data-ajouter aria-label="${fl}">${ico('plus', 26, 2.4)}</button>` : ''}${S.feuille ? S.feuille : ''}`;
-    if (rech) { const c = app.querySelector(`[data-recherche="${rech.n}"]`); if (c) { c.focus(); try { c.setSelectionRange(rech.pos, rech.pos); } catch { /* */ } } }
+    if (rech) { const c = app.querySelector(`[data-recherche="${rech.n}"]`); if (c) { if (c.value !== rech.v) c.value = rech.v; /* lettres pas encore prises en compte (attente de 250 ms) */ c.focus(); try { c.setSelectionRange(rech.pos, rech.pos); } catch { /* */ } } }
     const t = app.querySelector('[data-texte]'); if (t) { t.value = brouillon; if (focus) t.focus(); }
     if (S.feuille) champsFeuille.forEach(([k, v]) => { const el = app.querySelector('.feuille ' + k); if (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; } });
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
@@ -461,11 +466,13 @@
     const nom = (l) => { const t = new Set(l.map((m) => (m.lien.apercu || {}).type)); return t.size === 1 && t.has('prop') ? (l.length > 1 ? 'propositions commerciales' : 'proposition commerciale') : t.size === 1 && t.has('cmd') ? (l.length > 1 ? 'commandes' : 'commande') : (l.length > 1 ? 'documents' : 'document'); };
     return { envoyes, recus, nom };
   }
-  let minuteurAcc = null;
+  let minuteurAcc = null; let minuteurAccLocal = null; let minuteurSaisie = null;
   function rechercheAccueil(q) {
-    S.rechAccueil = q; clearTimeout(minuteurAcc);
-    if (!q.trim()) { S.accProduits = []; rendre(true); return; }
-    rendre(true);
+    clearTimeout(minuteurAcc); clearTimeout(minuteurAccLocal);
+    if (!q.trim()) { S.rechAccueil = q; S.accProduits = []; rendre(true); return; }
+    // 21/12/2026 : tiers / documents redessinés 250 ms après la dernière lettre ; produits (serveur) : 2 caractères minimum
+    minuteurAccLocal = setTimeout(() => { S.rechAccueil = q; rendre(true); }, 250);
+    if (q.trim().length < 2) { S.accProduits = []; return; }
     minuteurAcc = setTimeout(async () => { try { S.accProduits = await chercherProduits(q, 8); } catch { S.accProduits = []; } if (S.route === 'accueil' && S.rechAccueil === q) rendre(true); }, 300);
   }
   const ETAT_DOC_TXT = (d) => (d._k === 'propositions' && d.etat === 'ouvert' ? ['Ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
@@ -1212,10 +1219,13 @@
     const i = f.querySelector('[data-pxc-info]'); if (i && net) i.textContent = ok ? `Remise sur le prix net : ${pc(Math.max(0, (1 - v / net) * 100))}${v > net ? ' (au-dessus du prix net)' : ''}` : 'Remise sur le prix net : —';
   }
   let minuteurPxc = null;
+  let numPxc = 0;
   function chercherPrixClient(q) {
     clearTimeout(minuteurPxc); const z = app.querySelector('[data-pxc-res]'); if (!z) return;
     if (String(q).trim().length < 2) { z.innerHTML = '<p class="vide">Tapez au moins 2 caractères.</p>'; return; }
-    minuteurPxc = setTimeout(async () => { let l = []; try { l = await chercherProduits(q, 30); } catch (e) { z.innerHTML = `<p class="vide">${esc(e.message)}</p>`; return; }
+    const num = ++numPxc;
+    minuteurPxc = setTimeout(async () => { let l = []; try { l = await chercherProduits(q, 30); } catch (e) { if (num === numPxc) z.innerHTML = `<p class="vide">${esc(e.message)}</p>`; return; }
+      if (num !== numPxc) return; // réponse d'une recherche déjà dépassée
       const z2 = app.querySelector('[data-pxc-res]'); if (!z2) return; const t = tiersDe(S.client);
       z2.innerHTML = l.length ? l.map((p) => { const x = t && prixClientDe(t.id, p.id); return `<button type="button" class="conv" data-pxc-choisir="${esc(p.id)}">${imageProduit(p, 40)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc([p.ref, `net ${euros(prixNet(p))}`, `min ${euros(plancherPrix(p))}`].filter(Boolean).join(' · '))}</small></span><span class="droite">${x ? `<span class="etat ok">${euros(x.pu)}</span>` : '›'}</span></button>`; }).join('') : '<p class="vide">Aucun produit trouvé.</p>'; }, 300);
   }
@@ -1441,9 +1451,12 @@
     if (S.route === 'stock') rendre(true);
   }
   let minuteurStock = null;
+  // 21/12/2026 : n° de recherche : une réponse arrivée après une recherche plus récente est ignorée (plus de liste qui
+  // « revient en arrière » quand le serveur répond dans le désordre).
+  let numRechStock = 0;
   function lancerRechercheStock() {
-    clearTimeout(minuteurStock);
-    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : S.route === 'stock' ? (S.stkCat || 'tout') : 'tout'; S.produits = await chercherProduits(S.rechStock, S.rechStock ? 60 : 400, fam); S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
+    clearTimeout(minuteurStock); const num = ++numRechStock;
+    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : S.route === 'stock' ? (S.stkCat || 'tout') : 'tout'; const res = await chercherProduits(S.rechStock, S.rechStock ? 60 : 400, fam); if (num !== numRechStock) return; S.produits = res; S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
   }
   // ---------- page Stock (25/11/2026) : même écran que la maquette tablette — chiffres, magasin 3D / plan, à réapprovisionner,
   // derniers mouvements, puis tout le catalogue. Données : crm_produits (stock, pmp, alerte, emplacements3d) + crm.json
@@ -2517,11 +2530,13 @@
     if (e.target.matches('[data-pxc-prix]')) { majPrixClient(); return; }
     if (e.target.matches('[data-pxc-recherche]')) { chercherPrixClient(e.target.value); return; }
     const r = e.target.closest('[data-recherche]'); if (!r) return;
-    if (r.dataset.recherche === 'clients') { S.rechClients = r.value; rendre(true); }
-    if (r.dataset.recherche === 'commerce') { S.rechCommerce = r.value; rendre(true); }
+    // 21/12/2026 (« à chaque lettre tapée… ça bug ») : la page est redessinée 250 ms après la dernière lettre, plus à chaque lettre
+    const plusTard = (fn) => { clearTimeout(minuteurSaisie); minuteurSaisie = setTimeout(fn, 250); };
+    if (r.dataset.recherche === 'clients') { const v = r.value; plusTard(() => { S.rechClients = v; rendre(true); }); }
+    if (r.dataset.recherche === 'commerce') { const v = r.value; plusTard(() => { S.rechCommerce = v; rendre(true); }); }
     if (r.dataset.recherche === 'accueil') rechercheAccueil(r.value);
-    if (r.dataset.recherche === 'collegues') { S.rechCollegues = r.value; rendre(true); }
-    if (r.dataset.recherche === 'notes') { S.notesRech = r.value; rendre(true); }
+    if (r.dataset.recherche === 'collegues') { const v = r.value; plusTard(() => { S.rechCollegues = v; rendre(true); }); }
+    if (r.dataset.recherche === 'notes') { const v = r.value; plusTard(() => { S.notesRech = v; rendre(true); }); }
     if (r.dataset.recherche === 'stock') { S.stkPage = 0; S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
   });
   app.addEventListener('change', (e) => {
