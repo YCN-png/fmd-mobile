@@ -401,7 +401,12 @@
     D.toucher(t); D.evt(db, `${t.nom} est maintenant client (première commande)`, { tiers: t.id }); return true; };
   // Remise en ordre (à chaque chargement et synchronisation) : client + prospect → client seulement ; prospect qui a déjà
   // une commande (validée, en cours, livrée), une facture ou une proposition signée → client. Renvoie true si la base a changé.
-  D.natureClients = (db) => { let ch = false; if (!db || !Array.isArray(db.tiers)) return false;
+  // 21/12/2026 (« le serveur bug ») : cette règle contredisait D.recalerNatures (0.4.283 : client = a une commande, sinon
+  // prospect). Un prospect avec une proposition signée ou une facture mais sans commande passait client ici (à chaque
+  // synchronisation), puis prospect à l'affichage du CRM → crm.json réécrit chaque seconde par les PC. Une seule règle
+  // désormais : celle de D.recalerNatures.
+  D.natureClients = (db) => { if (!db || !Array.isArray(db.tiers)) return false; if (D.recalerNatures) return D.recalerNatures(db) > 0;
+    let ch = false;
     const achete = new Set([...(db.commandes || []).filter((c) => ['validee', 'en_cours', 'livree'].includes(c.etat)), ...(db.factures || []), ...(db.propositions || []).filter((p) => ['signee', 'facturee'].includes(p.etat))].map((d) => d.tiers));
     db.tiers.forEach((t) => { if (t.client && t.prospect) { t.prospect = false; D.toucher(t); ch = true; } else if (t.prospect && achete.has(t.id)) ch = D.devenirClient(db, t.id) || ch; });
     return ch; };

@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.286"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.290"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session' } });
   const app = document.getElementById('app');
@@ -195,7 +195,18 @@
     try { const { data, error } = await sb.from('reglages_crm').select('valeur').eq('cle', 'objectifs').maybeSingle(); S.objectifs = !error && data ? data.valeur : null; } catch { S.objectifs = null; }
     // Commandes fournisseurs : fichier à part achats/achats.json (lecture seulement si ce compte a le droit Achats).
     if (S.crm && S.crm.sections_migrees && S.crm.sections_migrees.achats) {
-      try { const { data, error } = await sb.storage.from('donnees-fmd').download('achats/achats.json'); const a = !error && data ? JSON.parse(await data.text()) : null; S.crm.achats = (a && a.achats) || []; } catch { S.crm.achats = []; }
+      // 21/12/2026 : un compte sans droit Achats essayait à chaque signal (3 700 refus en une matinée) : refus retenu
+      // jusqu'au prochain démarrage, et fichier relu seulement s'il a changé (empreinte par la fiche, comme crm.json).
+      if (S.achatsRefuse) S.crm.achats = [];
+      else try {
+        let e = ''; try { const { data: i } = await sb.storage.from('donnees-fmd').info('achats/achats.json'); e = i ? String(i.etag || i.eTag || (i.metadata && (i.metadata.eTag || i.metadata.etag)) || '').replace(/"/g, '') : ''; } catch { e = ''; }
+        if (e && S.achatsCache && S.achatsCache.e === e) S.crm.achats = S.achatsCache.achats;
+        else {
+          const { data, error } = await sb.storage.from('donnees-fmd').download('achats/achats.json');
+          if (error) { if (/40[0134]|not.?found|denied|unauthori|row-level/i.test(`${error.message || ''} ${error.statusCode || error.status || ''}`)) S.achatsRefuse = true; S.crm.achats = []; }
+          else { const a = data ? JSON.parse(await data.text()) : null; S.crm.achats = (a && a.achats) || []; if (e) S.achatsCache = { e, achats: S.crm.achats }; }
+        }
+      } catch { S.crm.achats = []; }
     }
   }
   function ecouter() {
@@ -212,7 +223,8 @@
         // 04/12/2026 : produit modifié ailleurs → seules les fiches changées sont relues et l'écran ouvert est mis à jour
         // (avant : crm.json entier relu, produits déjà affichés restés anciens jusqu'à une nouvelle recherche).
         if (p.new.cle === 'produits') { majProduitsDirect(); return; }
-        chargerCRM().then(() => { if (S.route === 'accueil') rendre(true); }); })
+        // 21/12/2026 : signaux groupés (1,5 s) : une rafale d'enregistrements = une seule relecture
+        clearTimeout(S.minuteurCRM); S.minuteurCRM = setTimeout(() => chargerCRM().then(() => { if (S.route === 'accueil') rendre(true); }), 1500); })
       .subscribe((statut) => { if (statut === 'SUBSCRIBED') majProduitsDirect(); });
   }
   // Produits modifiés depuis la dernière lecture (heure du serveur, 2 min de marge) : fiches gardées en mémoire et listes
