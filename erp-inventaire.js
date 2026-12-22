@@ -302,11 +302,13 @@
   const aMigrer = (x) => !!(x && x.etat === 'en_cours' && x.table == null);
   const cacheDe = (id) => { let c = TL.cache.get(id); if (!c) TL.cache.set(id, (c = { l: new Map(), depuis: null, pret: false })); return c; };
   const prevenir = () => TL.ecoutes.forEach((f) => { try { if (f() === false) TL.ecoutes.delete(f); } catch { TL.ecoutes.delete(f); } });
+  // Un article retiré RESTE dans la table (supprime = true) : on garde son n° de version, sinon le recompter essayait de créer
+  // une ligne déjà existante et finissait toujours par « un autre poste modifie le même article » (22/12/2026).
   const poser = (id, row) => { const c = cacheDe(id), cur = c.l.get(row.produit); if (cur && cur.version > row.version) return false;
-    if (row.supprime) c.l.delete(row.produit); else c.l.set(row.produit, { data: row.data, version: row.version }); return true; };
+    c.l.set(row.produit, { data: row.data, version: row.version, supprime: !!row.supprime }); return true; };
   // Lignes de la table + lignes encore dans crm.json (écrites par un téléphone pas encore mis à jour) pour un article absent.
-  const lignesDe = (x) => { const c = cacheDe(x.id), out = [...c.l.values()].map((r) => r.data);
-    (x.lignes || []).forEach((l) => { if (l && !c.l.has(l.produit)) out.push(l); }); return out; };
+  const lignesDe = (x) => { const c = cacheDe(x.id), out = [...c.l.values()].filter((r) => !r.supprime).map((r) => r.data);
+    (x.lignes || []).forEach((l) => { const r = l && c.l.get(l.produit); if (l && (!r || r.supprime)) out.push(l); }); return out; };
   async function lireTable(sb, id, tout) {
     const c = cacheDe(id); const depuis = tout ? null : c.depuis; let max = c.depuis, n = 0;
     for (let de = 0; ; de += 1000) {
@@ -329,18 +331,21 @@
     const vue = () => { const db = src.db(); if (!db || !Array.isArray(db.inventaires) || !db.inventaires.some(enTable)) return db;
       db.inventaires.filter(enTable).forEach((x) => { const c = cacheDe(x.id); if (!c.pret && !c.charge) { c.charge = lireTable(sb, x.id, true).then(() => prevenir(), () => {}).finally(() => { c.charge = null; }); } });
       return { ...db, inventaires: db.inventaires.map((x) => (enTable(x) ? { ...x, lignes: lignesDe(x) } : x)) }; };
+    // Ligne refusée : relue telle qu'elle est sur le serveur, même si ce poste croyait avoir une version plus récente.
+    const relireLigne = async (id, pid) => { const { data, error } = await sb.from('inventaire_lignes').select('produit,data,version,supprime,modifie').eq('inv_id', id).eq('produit', pid).range(0, 0);
+      if (error) throw new Error(error.message); cacheDe(id).l.delete(pid); if (data && data.length) poser(id, data[0]); };
     // Écrit les lignes changées (n° de version) ; false = une ligne a changé entre-temps sur un autre poste.
     const ecrire = async (id, avant, apres) => { const moi = D.MOI || ''; let ok = true;
       const pids = new Set([...avant.keys(), ...apres.keys()]);
       await Promise.all([...pids].map(async (pid) => {
         const a = avant.get(pid), b = apres.get(pid); if (a && b && a.json === b.json) return;
         const cur = cacheDe(id).l.get(pid); const v = cur ? cur.version : 0;
-        if (!b && !cur) return;
+        if (!b && (!cur || cur.supprime)) return;
         let r;
         if (cur) r = await sb.from('inventaire_lignes').update({ data: b ? b.data : cur.data, supprime: !b, version: v + 1, par: moi }).eq('inv_id', id).eq('produit', pid).eq('version', v).select('produit,data,version,supprime,modifie');
         else r = await sb.from('inventaire_lignes').insert({ inv_id: id, produit: pid, data: b.data, version: 1, par: moi }).select('produit,data,version,supprime,modifie');
-        if (r.error) { if (r.error.code === '23505') { ok = false; return; } throw new Error(r.error.message); }
-        if (!r.data || !r.data.length) { ok = false; return; }
+        if (r.error) { if (r.error.code === '23505') { await relireLigne(id, pid); ok = false; return; } throw new Error(r.error.message); }
+        if (!r.data || !r.data.length) { await relireLigne(id, pid); ok = false; return; }
         poser(id, r.data[0]);
       }));
       return ok; };
