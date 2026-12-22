@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.301"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.302"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1880,7 +1880,7 @@
       const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
-        <div class="produits-widgets">${prods || `<p class="vide">${S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : 'Aucun produit dans cette famille.'}</p>`}</div></div>
+        <div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : 'Aucun produit dans cette famille.'}</p>`}</div>${boutonCreerProduit(liste)}</div>
         <div class="colonne-panier">${recap}</div></div>`;
     }
     const modif = d.edite && d.edite.etat !== 'brouillon';
@@ -1928,6 +1928,45 @@
   // article qui n'est pas en stock, ni plus que le stock physique (quantité totale de l'article sur le document).
   const qteDoc = (d, id, sauf) => d.lignes.reduce((a, x) => a + (x !== sauf && x.produit === id ? +x.qte || 0 : 0), 0);
   const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte) : '');
+  // Créer un produit introuvable (22/12/2026, comme le PC : FMDERP.devinerSaisie, FMDERP.produitRapide) : bouton sous les résultats,
+  // sauf si la référence ou le code-barres tapé existe déjà à l'identique.
+  function boutonCreerProduit(liste) {
+    const q = S.rechStock.trim(); if (!q || S.produitsCharges !== true || ['historique', 'vendus'].includes(S.devisCat)) return '';
+    const qn = q.toLowerCase(); const cb = q.replace(/\s/g, '');
+    if (liste.some((p) => String(p.ref || '').trim().toLowerCase() === qn || String(p.code_barres || '').replace(/\s/g, '') === cb)) return '';
+    return `<button type="button" class="btn-verre creer-produit" data-creer-produit>${ico('plus', 18, 2.4)}<span>Créer un produit<small>${window.FMDERP.devinerSaisie(q).nom} : ${esc(q)}</small></span></button>`;
+  }
+  function feuilleProduit(q) {
+    const s = window.FMDERP.devinerSaisie(q); const val = (k) => (s.champ === k ? esc(s.texte) : '');
+    const fourns = ((S.crm && S.crm.tiers) || []).filter((t) => t.fournisseur).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr'));
+    ouvrirFeuille(`<h3>Créer un produit</h3><form class="form-tiers" data-form-produit autocomplete="off">
+      <label class="champ">Nom *<input name="libelle" value="${val('libelle')}" required maxlength="140"></label>
+      <label class="champ">Référence *<input name="ref" value="${val('ref')}" required maxlength="60"></label>
+      <label class="champ">Fournisseur *<input name="fourn_nom" list="liste-fourn" required placeholder="Tapez son nom" autocomplete="off"><datalist id="liste-fourn">${fourns.map((t) => `<option value="${esc(t.nom)}"></option>`).join('')}</datalist></label>
+      <div class="deux"><label class="champ">Prix d’achat HT *<input name="pa" inputmode="decimal" required></label><label class="champ">Prix de vente HT<input name="pv" inputmode="decimal"></label></div>
+      <label class="champ">Code-barres<input name="code_barres" value="${val('code_barres')}" inputmode="numeric" maxlength="20"></label>
+      <label class="champ">Quantité en stock<input name="stock" inputmode="numeric" placeholder="0"></label><p class="aide">Un produit à 0 est créé, mais ne peut pas être ajouté au document.</p>
+      <button class="btn-metal" type="submit">Créer le produit</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
+  }
+  async function creerProduitDevis(f) {
+    const D = window.FMDERP; const nomF = normNom(f.fourn_nom.value); D.MOI = nomDe(S.profil);
+    const fo = ((S.crm && S.crm.tiers) || []).filter((t) => t.fournisseur && normNom(t.nom) === nomF)[0]; if (!fo) throw new Error('choisissez le fournisseur dans la liste proposée');
+    const p = D.produitRapide({ libelle: f.libelle.value, ref: f.ref.value, fournisseur: fo.id, pa: f.pa.value, pv: f.pv.value, code_barres: f.code_barres.value });
+    // Déjà au catalogue (même référence ou même code-barres) : pas de doublon, la fiche existante n'est pas modifiée.
+    const lire = async (k, l) => { const { data, error } = await sb.from('crm_produits').select('id,data').eq('supprime', false).in(k, l).limit(1); if (error) throw new Error(error.message); return lignesProduits(data)[0]; };
+    const ex = (await lire('ref', [...new Set([p.ref, p.ref.toUpperCase(), p.ref.toLowerCase()])])) || (p.code_barres ? await lire('ean', [p.code_barres]) : null);
+    if (ex) { S.produitsCache[ex.id] = ex; return { p: ex, existe: true }; }
+    const st = Math.floor(parseFloat(String(f.stock.value).replace(',', '.')) || 0); let mvt = null;
+    if (st > 0) { const tmp = { produits: [p], mouvements: [] }; D.mouvement(tmp, p.id, st, 'Stock initial'); mvt = tmp.mouvements[0]; }
+    const { error } = await sb.from('crm_produits').insert({ id: String(p.id), data: p, supprime: false, poste: 'mobile-' + moi() }); if (error) throw new Error(error.message);
+    try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+    S.produitsCache[p.id] = p;
+    // Journal du CRM (mouvement « Stock initial » + événement) en arrière-plan : le produit est déjà enregistré.
+    const ev = { id: 'ev' + Date.now().toString(36), d: p.cree, par: D.MOI, objet: { type: 'produit', id: p.id }, titre: `Produit ${p.ref} créé (téléphone)`, texte: '', type: 'auto' };
+    modifierCRM((db) => { if (!db.evenements.some((x) => x.id === ev.id)) db.evenements.unshift(ev);
+      if (mvt) { if (!Array.isArray(db.mouvements)) db.mouvements = []; if (!db.mouvements.some((x) => x.id === mvt.id)) db.mouvements.unshift(mvt); if (db.mouvements.length > 500) db.mouvements.length = 500; } }).catch((e) => console.warn('journal du produit', e));
+    return { p, existe: false };
+  }
   function ajouterAuDevis(d, p) {
     const m = manqueStock(p, qteDoc(d, p.id) + 1); if (m) { toast(m); return 0; }
     const l = d.lignes.find((x) => x.produit === p.id);
@@ -2054,6 +2093,7 @@
       const i = d.lignes.findIndex((x) => x.produit === d.saisie.produit); const desc = i >= 0 ? d.lignes[i].desc : ''; if (i >= 0) d.lignes.splice(i, 1); d.article = null; d.saisie = null; rendre(); confirmer(`Retiré du panier : ${desc}`, true); return true; }
     if (t.closest('[data-devis-retour]')) { if (d.edite && d.etape <= 2) { if (window.confirm('Abandonner les modifications ?')) { const c0 = d.edite.k + ':' + d.edite.id; S.devis = null; ouvrirDoc(c0); } return true; } if (d.etape > 1) d.etape -= 1; else if (!d.lignes.length || window.confirm(d.type === 'cmd' ? 'Abandonner cette commande ?' : 'Abandonner cette proposition commerciale ?')) { S.devis = null; S.route = 'commerce'; } else S.route = 'commerce'; rendre(); return true; }
     const c = t.closest('[data-devis-client]'); if (c) { d.tiers = c.dataset.devisClient; d.lignes.forEach((l) => { const p = S.produitsCache[l.produit]; if (p) Object.assign(l, prixPour(d.tiers, p)); }); d.etape = 2; S.rechStock = ''; lancerRechercheStock(); rendre(); return true; }
+    if (t.closest('[data-creer-produit]')) { feuilleProduit(S.rechStock.trim()); return true; }
     const e = t.closest('[data-devis-etape]'); if (e) { d.etape = +e.dataset.devisEtape; rendre(); window.scrollTo(0, 0); return true; }
     const a = t.closest('[data-ajout-produit]');
     if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true;
@@ -2607,6 +2647,15 @@
     if (f.matches('[data-envoi]')) {
       const t = f.querySelector('[data-texte]'); const texte = t.value.trim(); if (!texte || !S.conv) return;
       t.value = ''; try { await inserer({ de: moi(), a: S.conv, texte }); } catch (er) { t.value = texte; toast('Non envoyé : ' + er.message); } return;
+    }
+    if (f.matches('[data-form-produit]')) {
+      const b = f.querySelector('[type="submit"]'); if (b.disabled) return; b.disabled = true;
+      try { const { p, existe } = await creerProduitDevis(f); const d = S.devis; S.feuille = null; S.rechStock = p.ref; lancerRechercheStock();
+        // Ajouté tout de suite s'il a un prix de vente et du stock ; sinon la recherche montre sa fiche.
+        const pret = d && d.etape === 2 && !existe && prixNet(p) > 0 && +p.stock > 0; const n = pret ? ajouterAuDevis(d, p) : 0; rendre();
+        if (n) confirmer(`Créé et ajouté au panier : ${p.libelle}`);
+        else toast(existe ? `Déjà au catalogue : ${p.ref} ${p.libelle || ''}.` : `Produit ${p.ref} créé.${prixNet(p) > 0 ? '' : ' Prix de vente à compléter sur le PC.'}${+p.stock > 0 ? '' : ' Pas de stock : il ne peut pas encore être ajouté.'}`); }
+      catch (er) { b.disabled = false; toast('Produit non créé : ' + er.message); } return;
     }
     if (f.matches('[data-form-rdv]')) {
       const debut = new Date(`${f.date.value}T${f.debut.value}`); let fin = new Date(`${f.date.value}T${f.fin.value}`); if (fin <= debut) fin = new Date(debut.getTime() + 3600000);

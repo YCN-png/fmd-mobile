@@ -458,6 +458,32 @@
     if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une proposition commerciale ou à une commande.`;
     if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}.`;
     return ''; };
+  // ---------- créer un produit depuis la recherche (22/12/2026) ----------
+  // Ce qui a été tapé dans la recherche : code-barres (8, 12, 13 ou 14 chiffres avec une clé de contrôle juste ; une référence
+  // tout en chiffres comme 10216504 n'en est pas un), référence (un seul mot avec un chiffre), sinon nom.
+  const cleEan = (c) => { const n = [...c].map(Number); const k = n.pop(); return (10 - (n.reverse().reduce((a, x, i) => a + x * (i % 2 ? 1 : 3), 0) % 10)) % 10 === k; };
+  D.devinerSaisie = (saisie) => { const texte = String(saisie || '').trim().replace(/\s+/g, ' '); const c = texte.replace(/\s/g, '');
+    if (/^(\d{8}|\d{12,14})$/.test(c) && cleEan(c)) return { champ: 'code_barres', nom: 'Code-barres', texte: c };
+    return /\d/.test(texte) && !texte.includes(' ') ? { champ: 'ref', nom: 'Référence', texte } : { champ: 'libelle', nom: 'Nom', texte }; };
+  const nombreSaisi = (x) => { const n = parseFloat(String(x == null ? '' : x).replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+  // FMD Mobile (mobile/app.js) : fiche complète à partir du petit formulaire, mêmes règles et mêmes champs que D.creerProduitRapide
+  // (PC, erp-catalogue.js). Erreur = message pour l'utilisateur. Stock à part (D.mouvement).
+  D.produitRapide = (c) => {
+    const ref = String(c.ref || '').trim(); const libelle = String(c.libelle || '').trim(); const cb = String(c.code_barres || '').replace(/\s/g, '');
+    const pa = D.arrondi(nombreSaisi(c.pa)); const pv = D.arrondi(nombreSaisi(c.pv));
+    if (!libelle) throw new Error('Indiquez le nom du produit.');
+    if (!ref) throw new Error('Indiquez la référence.');
+    if (!c.fournisseur) throw new Error('Choisissez le fournisseur dans la liste.');
+    if (!(pa > 0)) throw new Error('Indiquez le prix d’achat HT.');
+    if (cb && !/^\d{8,14}$/.test(cb)) throw new Error('Code-barres attendu : 8 à 14 chiffres, ou laissez vide.');
+    if (pv < 0) throw new Error('Prix de vente invalide.');
+    const q = D.maintenant();
+    return { id: D.id('p'), ref, libelle, code_barres: cb, marque: '', categorie: '', souscat: '', soussouscat: '', en_vente: true, en_achat: true,
+      description: '', utilisation: '', avantages: '', donnees_techniques: '', url: '', image: '', galerie: [], certifs: [], entrepot: 'Magasin', poids: 0, alerte: 0, optimal: 0,
+      prix: [pv, pv, pv, pv], remise_max: null, remises_qte: [], prix_min: 0, pmp: pa, tva: D.TVA, tva_achat: D.TVA, stock: 0,
+      fournisseurs: [{ tiers: c.fournisseur, ref: '', qte_min: 1, pu: pa, remise: 0, delai: 0, depuis: D.auj() }], historique: pv > 0 ? [{ d: q, niveau: 1, pu: pv, par: D.MOI }] : [],
+      cpt_vente: '707100', cpt_achat: '607100', cree: q, modifie: q, note: '', ...(pv > 0 ? {} : { a_completer: 'document' }) };
+  };
   // Nature d'un mouvement (20 nov. 2026, demande : « différencier les mouvements manuels, les entrées dues à une commande,
   // les retours au fournisseur, l'inventaire, et le nom de la personne ») : enregistrée dans m.nature ; pour les anciens
   // mouvements (et ceux du magasin 3D), déduite du motif. [id, libellé, couleur de pastille]
