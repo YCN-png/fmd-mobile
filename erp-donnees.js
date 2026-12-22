@@ -104,7 +104,7 @@
   D.tiers = (db, id) => db.tiers.find((t) => t.id === id);
   D.produit = (db, id) => db.produits.find((p) => p.id === id);
   D.nature = (t) => (t.client ? 'C' : t.prospect ? 'P' : '') + (t.fournisseur ? 'F' : '');
-  // ---------- Site web (js/site.js) : rayon du site et variantes (10 nov. 2026) ----------
+  // ---------- Boutique en ligne (à part depuis le 22/12/2026 : infra/vps/boutique) : rayon du site et variantes (10 nov. 2026) ----------
   // Chaque produit du CRM peut être publié sur le site (p.web_publie, oui par défaut) dans un rayon choisi (p.web_rayon ;
   // vide = automatique selon la catégorie). Les références qui ont le même « modèle » (p.modele) forment UNE page sur le
   // site, avec le choix de la couleur (p.couleur) et de la taille (p.taille) : chaque variante garde sa propre référence,

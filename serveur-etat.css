@@ -51,3 +51,6 @@
 .srv-point { width: 8px; height: 8px; border-radius: 50%; background: var(--srv-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--srv-ok) 25%, transparent); }
 .srv[data-niveau="alerte"] .srv-point { background: var(--srv-alerte); } .srv[data-niveau="danger"] .srv-point { background: var(--srv-danger); }
 @media (prefers-reduced-motion: reduce) { .srv-barre i, .srv-carte { transition: none; } }
+.srv-tete { cursor: grab; touch-action: none; user-select: none; }
+.srv-glisse .srv-tete { cursor: grabbing; } .srv-glisse .srv-carte { box-shadow: 0 26px 70px rgba(0,0,0,.65), 0 0 0 1px rgba(234,194,169,.35); }
+.srv-glisse, .srv-glisse * { transition: none !important; }
