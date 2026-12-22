@@ -190,7 +190,7 @@ table.tva{border-collapse:collapse;font-size:9px}.tva th,.tva td{border:1px soli
 </style></head><body><div class="filet"></div><div class="page${pb ? ' pb-doc' : ''}">
 ${brouillon ? '<div class="filigrane">BROUILLON</div>' : ''}
 <div class="haut"><div class="emet">${res.logo ? `<img src="${res.logo}" alt="FMD">` : '<div class="lettrage">FMD</div>'}<div class="act">${pb ? 'FM’PAREBRISE · Bris de glace' : esc(S.activite)}</div><b>${esc(S.nom)}</b><br>${esc(S.adresse)}<br>${esc(S.ville)}${pb ? `<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}` : `<div class="agence"><b>Notre Agence à Angers</b>${esc(D.BOUTIQUE.adresse.replace(/^3 quai/, '3 Quai'))}, ${esc(D.BOUTIQUE.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>`}</div>
-<div><div class="client">${t.logo ? `<img src="${t.logo}" alt="">` : ''}<div><b>${esc(t.nom || '')}</b>${k ? `<br>${esc(nomContact(k))}` : ''}<br>${esc(t.adresse || '')}<br>${esc([t.cp, t.ville].filter(Boolean).join(' '))}${t.code_client && type !== 'achat' ? `<br><span class="ref">Code client ${esc(t.code_client)}</span>` : ''}</div></div>
+<div><div class="client">${D.estParticulier && D.estParticulier(t) ? '<div><b>Client particulier</b></div>' : `${t.logo ? `<img src="${t.logo}" alt="">` : ''}<div><b>${esc(t.nom || '')}</b>${k ? `<br>${esc(nomContact(k))}` : ''}<br>${esc(t.adresse || '')}<br>${esc([t.cp, t.ville].filter(Boolean).join(' '))}${t.code_client && type !== 'achat' ? `<br><span class="ref">Code client ${esc(t.code_client)}</span>` : ''}</div>`}</div>
 <div class="lieu">À ${esc(S.lieu || 'Angers')}, le ${dateLongue(d.date)}</div></div></div>
 ${blocPb}<h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="sous">${esc(sousTitre)}</div>
 <table class="lignes"><thead><tr><th style="width:52%">${type === 'achat' ? 'Articles commandés' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
@@ -205,7 +205,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
   };
 
   // ---------- fabrication du PDF ----------
-  const nomFichier = (db, d) => `${String(d.ref).replace(/[()]/g, '')} - ${(D.tiers(db, d.tiers) || {}).nom || ''}`;
+  const nomFichier = (db, d) => { const t = D.tiers(db, d.tiers) || {}; return `${String(d.ref).replace(/[()]/g, '')} - ${D.estParticulier && D.estParticulier(t) ? 'Particulier' : t.nom || ''}`; };
   D.produirePdf = async (v, type, d) => {
     const html = D.htmlDoc(v.db, type, d, await D.ressourcesDocs());
     if (!window.lanceur || !window.lanceur.docPdf) { imprimerSansLanceur(html); return null; }
