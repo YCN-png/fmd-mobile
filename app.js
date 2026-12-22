@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.298"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.299"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -932,12 +932,12 @@
       d.modifie = maintenant; d.modifie_par = auteur;
       evts.forEach((titre, i) => db.evenements.unshift({ id: 'ev' + Date.now().toString(36) + i, d: maintenant, par: auteur, tiers: d.tiers, objet: { type: tete, id }, titre }));
       if (db.evenements.length > 600) db.evenements.length = 600;
-      db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      marquerVersion(db);
       const { data: b2 } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
-      if (!(await verifierEnvoiCRM(db._rev))) continue;
+      if (!(await verifierEnvoiCRM(db._rev, rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       const lib = `${tete === 'cmd' ? 'Commande' : 'Proposition commerciale'} ${d.ref}`;
@@ -1274,10 +1274,33 @@
   }
   // Un autre poste a pu enregistrer au même instant par-dessus notre version (sa version ne part pas de la nôtre) :
   // false → la modification est refaite sur la nouvelle version au lieu d'être perdue.
-  async function verifierEnvoiCRM(rev) {
+  // 22/12/2026 : l'envoi d'un PC commencé juste avant le nôtre peut arriver APRÈS cette vérification (connexion lente) et effacer
+  // notre saisie sans message → 2e vérification 1,5 s plus tard (ecraseApres). enFond : l'appelant la fait lui-même, sans attendre.
+  async function verifierEnvoiCRM(rev, parent, enFond) {
     await new Promise((ok) => setTimeout(ok, 350));
     const { data: b3 } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (!b3) return true;
-    try { const v = JSON.parse(await b3.text()); return v._rev === rev || v._parent === rev; } catch { return true; }
+    try { if (contient(JSON.parse(await b3.text()), rev, parent) !== true) return false; } catch { return true; }
+    return enFond ? true : !(await ecraseApres(rev, parent, 1500));
+  }
+  // Nouvelle version de crm.json : _parent = celle dont elle part, _lignee = les 20 dernières qu'elle contient (comme js/erp-nuage.js).
+  function marquerVersion(db) {
+    const rev = db._rev || null; const avant = Array.isArray(db._lignee) && db._lignee[0] === db._parent ? db._lignee : [db._parent];
+    db._lignee = [...new Set([rev, ...avant])].filter(Boolean).slice(0, 20); db._parent = rev;
+    db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  // La version en ligne v contient-elle la nôtre ? true / false (écrasée, certain) / null (impossible à dire).
+  function contient(v, rev, parent) {
+    if (v._rev === rev || v._parent === rev) return true;
+    if ((v._parent || null) === (parent || null)) return false;
+    if (Array.isArray(v._lignee) && v._lignee[0] === v._parent) { if (v._lignee.includes(rev)) return true; if (parent && v._lignee.includes(parent)) return false; }
+    return null;
+  }
+  async function ecraseApres(rev, parent, ms) {
+    await new Promise((ok) => setTimeout(ok, ms));
+    try {
+      const { data } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (!data) return false;
+      return contient(JSON.parse(await data.text()), rev, parent) === false;
+    } catch { return false; }
   }
   async function modifierCRM1(maj) {
     for (let essai = 0; essai < 12; essai++) {
@@ -1285,13 +1308,16 @@
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
       const db = JSON.parse(await blob.text()); const rev = db._rev; ['evenements', 'prixClients', 'tiers'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
       const r = maj(db); if (db.evenements.length > 600) db.evenements.length = 600;
-      db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      marquerVersion(db);
       const { data: b2 } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
-      if (!(await verifierEnvoiCRM(db._rev))) continue;
+      if (!(await verifierEnvoiCRM(db._rev, rev, true))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+      // Dernière vérification sans faire attendre l'utilisateur : écrasée → la modification est refaite sur la nouvelle version.
+      S.ecritures = (S.ecritures || 0) + 1;
+      ecraseApres(db._rev, rev, 1500).then((perdu) => (perdu ? modifierCRM(maj) : null)).catch((e) => console.warn('CRM : reprise impossible', e)).finally(() => { S.ecritures--; });
       S.crm = db; return r;
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
@@ -2096,13 +2122,13 @@
       if (cmd && valider && t.id && t.prospect) { t.prospect = false; t.client = true; t.statut_prospect = 'fait'; } // première commande d'un prospect → client
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.tiers, objet: { type: cmd ? 'cmd' : 'prop', id: oid }, titre: ancien ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} modifiée${valider ? '' : ' (brouillon)'} (téléphone)` : valider ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} validée (téléphone)` : `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} créée (brouillon, téléphone)`, texte: '', type: 'auto' });
       if (db.evenements.length > 600) db.evenements.length = 600;
-      db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      marquerVersion(db);
       // Personne n'a enregistré entre-temps ? (sinon on recommence sur la nouvelle version)
       const { data: b2 } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
-      if (!(await verifierEnvoiCRM(db._rev))) continue;
+      if (!(await verifierEnvoiCRM(db._rev, rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       let envoye = false;
@@ -2433,12 +2459,12 @@
       o.modifie = maintenant;
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.id, objet: { type: 'tiers', id: o.id }, titre: `Tiers ${o.nom} ${neuf ? 'créé' : 'modifié'} (téléphone)`, texte: '', type: 'auto' });
       if (db.evenements.length > 600) db.evenements.length = 600;
-      db._parent = rev || null; db._rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      marquerVersion(db);
       const { data: b2 } = await sb.storage.from('donnees-fmd').download('crm/crm.json');
       if (b2) { try { if (JSON.parse(await b2.text())._rev !== rev) continue; } catch { /* relu au prochain essai */ } }
       const { error: e2 } = await sb.storage.from('donnees-fmd').upload('crm/crm.json', new Blob([JSON.stringify(db)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (e2) throw new Error(e2.message);
-      if (!(await verifierEnvoiCRM(db._rev))) continue;
+      if (!(await verifierEnvoiCRM(db._rev, rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
       if (neuf && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {

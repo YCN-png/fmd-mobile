@@ -41,7 +41,8 @@
   const mo = (ko) => (ko >= 1024 ? (ko / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' Mo' : ko + ' Ko');
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
   const niveau = (p) => (p >= 90 ? 'danger' : p >= 75 ? 'alerte' : 'ok');
-  const range = () => { try { return localStorage.getItem(CLE) === 'range'; } catch { return false; } };
+  // 22/12/2026 : sur téléphone, rangé tant que l'utilisateur ne l'a pas ouvert (il recouvrait des boutons, ex. « Voir plus »).
+  const range = () => { let v = null; try { v = localStorage.getItem(CLE); } catch { /* rien */ } return v ? v === 'range' : innerWidth < 700; };
   function depuis(iso) {
     const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
     if (s < 90) return "à l'instant"; if (s < 3600) return `depuis ${Math.round(s / 60)} min`;
