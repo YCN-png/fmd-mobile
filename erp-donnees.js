@@ -474,8 +474,22 @@
   // (sans produit) non concernées. Sert au PC (erp-commerce.js) et à FMD Mobile (mobile/app.js). '' = autorisé.
   D.manqueStock = (p, qte) => { if (!p) return ''; const s = +p.stock || 0; const nom = p.ref || p.libelle || 'Cet article';
     if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une proposition commerciale ou à une commande.`;
-    if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}.`;
+    if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}${D.boitageVente(p) ? ` (vendu par ${D.nombre(D.boitageVente(p))})` : ''}.`;
     return ''; };
+  // ---------- boîtage de vente (22/12/2026) ----------
+  // Demande de Yacine : « pouvoir ajouter un boîtage de vente, c'est-à-dire que le stock est à l'unité mais que la vente se fait
+  // par multiple ». p.boitage_vente = nombre d'unités (0 ou absent = vendu à l'unité). Stock, prix, inventaire et achats restent
+  // à l'unité ; seules les quantités des documents clients (PC et mobile) avancent par multiple. Jamais déduit des colonnes
+  // d'import « Boitage » / « Quantité par conditionnement » : c'est coché sur la fiche. Les avoirs ne sont pas concernés.
+  D.boitageVente = (p) => { const n = Math.round(+(p && p.boitage_vente) || 0); return n > 1 ? n : 0; };
+  D.pasVente = (p) => D.boitageVente(p) || 1;
+  // Quantité tapée → multiple juste au-dessus (7 → 10 pour un boîtage de 10)
+  D.qteVente = (p, qte) => { const n = D.boitageVente(p); const q = +qte || 0; return n ? Math.max(1, Math.ceil(q / n - 1e-9)) * n : q; };
+  // Boutons + et − : multiple suivant ou précédent (une ancienne quantité hors multiple retombe sur un multiple)
+  D.qteSuivante = (p, qte, sens) => { const n = D.pasVente(p); const q = +qte || 0; return sens > 0 ? (Math.floor(q / n + 1e-9) + 1) * n : (Math.ceil(q / n - 1e-9) - 1) * n; };
+  // Texte d'une ligne : « Vendu par 10 · 3 boîtages » ; quantité hors multiple signalée
+  D.texteBoitage = (p, qte) => { const n = D.boitageVente(p); if (!n) return ''; const q = +qte || 0; if (!(q > 0)) return `Vendu par ${D.nombre(n)}`;
+    const b = q / n; return Math.abs(b - Math.round(b)) < 1e-9 ? `Vendu par ${D.nombre(n)} · ${D.nombre(Math.round(b))} boîtage${b > 1.5 ? 's' : ''}` : `Vendu par ${D.nombre(n)} · ${D.nombre(q)} n’est pas un multiple`; };
   // ---------- créer un produit depuis la recherche (22/12/2026) ----------
   // Ce qui a été tapé dans la recherche : code-barres (8, 12, 13 ou 14 chiffres avec une clé de contrôle juste ; une référence
   // tout en chiffres comme 10216504 n'en est pas un), référence (un seul mot avec un chiffre), sinon nom.
