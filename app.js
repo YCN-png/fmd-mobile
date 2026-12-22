@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.303"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.304"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1441,6 +1441,46 @@
   app.addEventListener('error', (e) => { const im = e.target; if (!im || !im.matches || !im.matches('img[data-photo-cand]')) return; const id = im.dataset.photoCand; const st = PH[id]; if (!st || st.etat !== 'choix') return; st.l.splice(st.i, 1); if (st.i >= st.l.length) st.etat = 'fin'; majPhoto(id); }, true);
   // Familles du devis (puces de la maquette) → catégories de l'arborescence du PC (app/js/erp-arbo.js)
   const FAMILLES_DEVIS = [['tout', 'Tout'], ['fixation', 'Fixation', ['visserie']], ['outillage', 'Outillage', ['outillage', 'electroportatif']], ['chimie', 'Chimie', ['collage', 'masquage']], ['genie', 'Génie climatique', ['genie_climatique']], ['vendus', 'Les + vendus'], ['historique', 'Historique']];
+  // Rayons en images, comme la boutique (22/12/2026, demande : « j'aimerais que la recherche de produits sur le CRM tablette soit
+  // à peu près pareille que sur la boutique, pour que ce soit visuel ») : tuiles faites par js/rayons-visuels.js (commun avec le
+  // PC), produits lus par la fonction crm_produits_rayon et comptés dans crm_rayons_nombre (infra/vps/rangement/rayons.sql).
+  // Famille choisie = « r:rayon/famille/sous-famille » dans S.stkCat ou S.devisCat. Serveur sans ces fonctions : anciennes puces.
+  const RV = () => (window.FMDERP && window.FMDERP.rayonsVisuels) || null;
+  const choixRayon = (f) => (String(f || '').startsWith('r:') ? RV().lireCle(f.slice(2)) : null);
+  const RAY = { lignes: null, etat: '', le: 0 };
+  function rayonsPrets() {
+    if (!RV() || !S.crm || !Array.isArray(S.crm.arbo) || !S.crm.arbo.length) return false;
+    if (RAY.etat !== 'charge' && Date.now() - RAY.le > (RAY.etat === 'ok' ? 600000 : 60000)) { const avant = RAY.etat; RAY.le = Date.now(); if (avant !== 'ok') RAY.etat = 'charge';
+      sb.from('crm_rayons_nombre').select('categorie,souscat,soussouscat,nombre,en_stock').limit(2000).then(({ data, error }) => { if (!error && data && data.length) { RAY.lignes = data; RAY.etat = 'ok'; } else if (avant !== 'ok') RAY.etat = 'absent'; })
+        .catch(() => { if (avant !== 'ok') RAY.etat = 'absent'; }).then(() => { if (avant !== 'ok' && (S.route === 'stock' || S.route === 'devis')) rendre(true); }); }
+    return RAY.etat === 'ok';
+  }
+  const nombresRayons = (enStock) => RV().compterLignes(RAY.lignes || [], enStock);
+  // Une page de produits d'un rayon : en stock d'abord, puis avec photo ; « apres » = dernier produit de la page précédente.
+  async function pageRayon(x, enStock, apres, nb) {
+    const { data, error } = await sb.rpc('crm_produits_rayon', { cat: x.cat, sous: x.sous || null, ssous: x.ssous || null, en_stock: !!enStock, apres_rang: apres ? apres.rang : null, apres_id: apres ? apres.id : null, nb });
+    if (error) throw new Error(error.message);
+    const l = data || []; const items = l.map((y) => y.data).filter((p) => p && p.id); items.forEach((p) => { S.produitsCache[p.id] = p; });
+    const d = l[l.length - 1]; return { items, suite: l.length === nb ? { rang: d.rang, id: d.id } : null };
+  }
+  // Puces + tuiles au-dessus des produits (Catalogue › Produits, et étape Produits d'une proposition ou d'une commande)
+  function blocRayons(cat, puces, attr, enStock, cherche) {
+    const x = choixRayon(cat); const tuiles = cat === 'tout' || x;
+    return `<div class="puces" role="group" aria-label="Familles"><button type="button" ${attr}="tout" class="${tuiles ? 'actif' : ''}">Rayons</button>${puces.map(([k, n]) => `<button type="button" ${attr}="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
+      ${tuiles && (x || !cherche) ? RV().html(S.crm.arbo, x, nombresRayons(enStock), 'rayons/', cherche) : ''}`;
+  }
+  // Toucher une tuile, une sous-famille ou le fil « Tous les rayons ›… »
+  function clicRayon(t) {
+    const b = t.closest('[data-ray]'); if (!b || (S.route !== 'stock' && S.route !== 'devis')) return false;
+    const f = b.dataset.ray ? 'r:' + b.dataset.ray : 'tout'; S.produits = []; S.produitsCharges = false;
+    if (S.route === 'stock') { S.stkCat = f; S.stkPage = 0; S.stkListe = null; } else { S.devisCat = f; lancerRechercheStock(); }
+    rendre(true); const z = app.querySelector('.ray-zone'); if (z && z.getBoundingClientRect().top < 0) z.scrollIntoView({ block: 'start' }); return true;
+  }
+  async function suiteRayon() {
+    const f = S.devisCat; const x = choixRayon(f); if (!x || !S.devisSuite || S.devisAttend) return; S.devisAttend = true;
+    try { const r = await pageRayon(x, false, S.devisSuite, 40); if (S.devisCat === f && !S.rechStock.trim()) { S.produits = S.produits.concat(r.items); S.devisSuite = r.suite; } } catch (e) { toast('Catalogue : ' + e.message); }
+    S.devisAttend = false; if (S.route === 'devis') rendre(true);
+  }
   const plusVendus = () => { const n = {}; ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + (+l.qte || 0); }));
     return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 60); };
   // Historique du client (15/12/2026, demande : « un filtre Historique propre à chaque client : tous les articles qu'il a déjà
@@ -1456,6 +1496,9 @@
   }
   async function chercherProduits(q, limite = 60, famille = 'tout') {
     const propre = String(q || '').replace(/[,()*%\\]/g, ' ').trim();
+    const ry = choixRayon(famille);
+    if (ry && !propre) { const pg = await pageRayon(ry, false, null, 40); if (S.devisCat === famille) S.devisSuite = pg.suite; return pg.items; }
+    if (ry) { S.devisSuite = null; const l = (await rechercheServeur(propre, 200, [ry.cat])) || (await chercherProduits(q, 200)); const g = l.filter((p) => p.en_vente !== false && RV().dans(p, ry)); g.forEach((p) => { S.produitsCache[p.id] = p; }); return g.slice(0, Math.max(limite, 60)); }
     let r = sb.from('crm_produits').select('id,data').eq('supprime', false).limit(limite);
     const fam = FAMILLES_DEVIS.find((x) => x[0] === famille); let ordre = null;
     if (fam && fam[2]) r = r.in('data->>categorie', fam[2]);
@@ -1483,6 +1526,10 @@
     try {
       let items; let total;
       if (q || cat === 'vendus') { const tous = (await chercherProduits(q, 200, cat)).filter((p) => !pos || (+p.stock || 0) > 0); total = tous.length; items = tous.slice(page * PAGE_STK, page * PAGE_STK + PAGE_STK); }
+      else if (choixRayon(cat)) { const x = choixRayon(cat); const cc = cat + (pos ? '+stock' : ''); S.stkCurseurs = S.stkCurseurs || {}; const cur = S.stkCurseurs[cc] || (S.stkCurseurs[cc] = [null]);
+        if (page > 0 && !cur[page]) { S.stkPage = 0; S.stkListe = null; return chargerListeStock(); }
+        const pg = await pageRayon(x, pos, cur[page], PAGE_STK); items = pg.items; cur[page + 1] = pg.suite; S.stkSuite = !!pg.suite;
+        total = Math.max(nombresRayons(pos)[cat.slice(2)] || 0, page * PAGE_STK + items.length); }
       else { // 15/12/2026 (0.4.236) : « count exact » + tri par référence + range() sur les 84 000 fiches = « statement timeout » (bug
         // vu sur la tablette). Pages lues « après le dernier id » (index, comme chargerStatsStock) ; total = nombre de références
         // des statistiques du stock (famille « Tout »), sinon « page suivante » tant qu'une page est pleine.
@@ -1685,11 +1732,12 @@
   }
   function listeCatalogue() {
     const cat = S.stkCat || 'tout';
-    const pos = !!S.stkPositif; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const connu = !(S.rechStock || cat === 'vendus') ? !!(cat === 'tout' && !pos && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus') ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
+    const pos = !!S.stkPositif; const LS = S.stkListe || { etat: 'charge', items: [], total: 0 }; const page = S.stkPage || 0; const visuel = rayonsPrets(); const ray = visuel && choixRayon(cat); const connu = !(S.rechStock || cat === 'vendus' || ray) ? !!(cat === 'tout' && !pos && STK.stats && STK.stats.refs) : true; const tot = connu && !(S.rechStock || cat === 'vendus' || ray) ? Math.max(STK.stats.refs, LS.total) : LS.total; const nbPages = Math.max(1, Math.ceil(tot / PAGE_STK));
     const pager = tot > PAGE_STK || page > 0 || S.stkSuite ? `<div class="stk-pages"><button type="button" class="btn-verre petit" data-stk-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Précédente</button><span>Page <b>${page + 1}</b>${connu ? ` / ${nbPages}` : ''}</span><button type="button" class="btn-verre petit" data-stk-page="${page + 1}" ${(connu ? page + 1 >= nbPages : !S.stkSuite) ? 'disabled' : ''} aria-label="Page suivante">Suivante ›</button></div>` : '';
     const carteStk = (p) => { const st = +p.stock || 0; return `<div class="widget-produit" data-fiche-produit="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)}"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : ''}</span>${enAlerte(p) ? '<span class="badge-promo">Alerte</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small><div class="bas"><b class="prix">${euros(prixNet(p))}</b><span class="stk-qte ${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'rupture'}</span></div></div>`; };
-    return `<div class="groupe">${S.rechStock ? 'Résultats' : 'Tous les produits'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>
-      <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
+    const titre = `<div class="groupe">${S.rechStock ? 'Résultats' : ray ? esc(RV().nom(S.crm.arbo, ray)) : 'Tous les produits'} ${LS.etat === 'ok' && connu ? `· ${tot.toLocaleString('fr-FR')} article${tot > 1 ? 's' : ''}` : ''}</div>`;
+    return `${visuel ? blocRayons(cat, [['vendus', 'Les + vendus']], 'data-stk-famille', pos, !!S.rechStock) + titre : `${titre}
+      <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.filter(([k]) => k !== 'historique').map(([k, n]) => `<button type="button" data-stk-famille="${k}" class="${cat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>`}
       <label class="cat-filtre-stock"><input type="checkbox" data-stk-positif ${pos ? 'checked' : ''}><span>En stock seulement</span><small>stock supérieur à 0</small></label>
       ${LS.etat === 'erreur' ? `<p class="vide">${pos ? 'Filtre « En stock » indisponible pour le moment.' : 'Catalogue indisponible.'}</p>` : LS.items.length ? `<div class="produits-widgets${LS.etat === 'charge' ? ' charge' : ''}">${LS.items.map(carteStk).join('')}</div>${pager}` : LS.etat === 'ok' ? `<p class="vide">${pos ? 'Aucun article en stock' + (cat !== 'tout' || S.rechStock ? ' ici' : '') + '.' : 'Aucun produit trouvé.'}</p>` : '<p class="vide">Chargement du catalogue…</p>'}`;
   }
@@ -1869,18 +1917,20 @@
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
       ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Suivant : envoyer au client ${ico('envoyer', 18, 2.2)}</button>` : ''}</section>`;
     if (d.etape === 2) {
-      if (!S.produitsCharges) lancerRechercheStock();
+      // « Rayons » sans recherche : les tuiles seulement, comme l'accueil de la boutique (rien à lire sur le serveur)
+      const visuel = rayonsPrets(); const ray = visuel && choixRayon(S.devisCat); const accueilRayons = visuel && S.devisCat === 'tout' && !S.rechStock.trim();
+      if (!S.produitsCharges && !accueilRayons) lancerRechercheStock();
       const dans = new Map(d.lignes.map((l) => [l.produit, l.qte]));
       // Articles en widgets (25/11/2026) : toucher l'article = page article (prix net, remise) ; « + » = ajout direct
       const histo = S.devisCat === 'historique' ? historiqueClient(d.tiers) : null;
       const filtre = histo && S.rechStock.trim() ? normaliser(S.rechStock.trim()) : '';
-      const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : 40);
+      const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : ray ? 2000 : 40);
       // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
       // sinon prix de vente de base en noir.
       const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
-        <div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>
-        <div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : 'Aucun produit dans cette famille.'}</p>`}</div>${boutonCreerProduit(liste)}</div>
+        ${visuel ? blocRayons(S.devisCat, [['vendus', 'Les + vendus'], ['historique', 'Historique']], 'data-famille', false, !!S.rechStock.trim()) : `<div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>`}
+        ${accueilRayons ? '' : `<div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : S.produitsCharges ? 'Aucun produit dans cette famille.' : 'Chargement des produits…'}</p>`}</div>${ray && S.devisSuite && S.produitsCharges === true && !S.rechStock.trim() ? '<button type="button" class="btn-verre plein" data-ray-suite>Afficher plus de produits</button>' : ''}`}${boutonCreerProduit(liste)}</div>
         <div class="colonne-panier">${recap}</div></div>`;
     }
     const modif = d.edite && d.edite.etat !== 'brouillon';
@@ -2584,6 +2634,7 @@
     if (INV.hote && INV.hote.contains(t) && !t.closest('.feuille')) return;
     const zm = t.closest('[data-zoom]'); if (zm) { e.preventDefault(); e.stopPropagation(); const va = zm.closest('[data-voir-article]'); photoEnGrand(zm.dataset.zoom, va ? (S.produitsCache[va.dataset.voirArticle] || {}).libelle : zm.alt); return; }
     if (clicPhoto(t)) return;
+    if (clicRayon(t)) return; if (t.closest('[data-ray-suite]')) { suiteRayon(); return; }
     if (await clicEnvoi(t)) return;
     if (t.closest('[data-fermer]') || t.matches('[data-fermer-feuille]')) { fermerFeuille(); return; }
     const al = t.closest('[data-aller]'); if (al) { aller(al.dataset.aller); return; }
