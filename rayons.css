@@ -1,0 +1,32 @@
+/* FMD — rayons en images (js/rayons-visuels.js), PC et tablette : mêmes tuiles que la boutique V4 (crème → rose gold, objet 3D). */
+.ray-zone { margin: 4px 0 18px; }
+.ray-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+.ray-tuile { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; min-height: 168px; padding: 14px 16px; border: 0; border-radius: 24px; text-align: left; cursor: pointer;
+  background: linear-gradient(145deg, #F6E7DC, #E8CDBC); color: #080808; box-shadow: 0 14px 28px -20px rgba(0,0,0,.6); transition: transform .2s, box-shadow .2s; }
+.ray-tuile img { position: absolute; right: 2px; top: 0; width: 112px; height: 112px; object-fit: contain; transition: transform .4s; }
+.ray-tuile strong { position: relative; font: 700 15px/1.15 var(--titre); overflow-wrap: break-word; }
+.ray-tuile span { position: relative; font-size: 12px; color: #4A352B; }
+.ray-familles .ray-tuile { min-height: 172px; } .ray-familles .ray-tuile img { width: 92px; height: 92px; }
+.ray-tuile:hover { box-shadow: 0 20px 34px -18px rgba(111,74,60,.75); }
+.ray-tuile:hover img { transform: translateY(-4px) rotate(-5deg); }
+.ray-tuile:active { transform: scale(.98); }
+.ray-tuile:focus-visible, .ray-fil button:focus-visible, .ray-puces button:focus-visible { outline: 2px solid var(--rg); outline-offset: 2px; }
+.ray-fil { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; font-size: 14px; }
+.ray-fil button { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--ligne-forte); background: transparent; color: var(--texte); font: 600 13px var(--corps, inherit); cursor: pointer; }
+.ray-fil i { font-style: normal; color: var(--texte-3); }
+.ray-fil b { font: 700 16px var(--titre); }
+.ray-famille { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-radius: 24px; background: radial-gradient(90% 160% at 15% 20%, #3a2820, #080808 75%); color: #F4ECE6; border: 1px solid rgba(247,218,197,.16); }
+.ray-famille img { width: 84px; height: 84px; object-fit: contain; flex: none; }
+.ray-famille strong { display: block; font: 700 20px/1.15 var(--titre); }
+.ray-famille span { font-size: 13px; color: #D9CBC1; }
+.ray-puces { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ray-puces button { min-height: 40px; padding: 0 15px; border-radius: 999px; border: 1px solid var(--ligne-forte); background: transparent; color: var(--texte); font: 600 13px var(--corps, inherit); cursor: pointer; }
+.ray-puces button small { font-size: 11px; opacity: .7; margin-left: 3px; }
+.ray-puces button.actif { background: #F7DAC5; color: #080808; border-color: transparent; }
+@media (max-width: 700px) {
+  .ray-grille { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ray-tuile { min-height: 146px; padding: 12px 13px; border-radius: 20px; } .ray-tuile img { width: 92px; height: 92px; } .ray-tuile strong { font-size: 14px; }
+  .ray-familles .ray-tuile { min-height: 158px; } .ray-familles .ray-tuile img { width: 80px; height: 80px; }
+  .ray-puces { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -4px; padding: 0 4px; } .ray-puces button { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ray-tuile, .ray-tuile img { transition: none; } .ray-tuile:hover img { transform: none; } }
