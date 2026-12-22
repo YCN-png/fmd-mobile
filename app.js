@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.305"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.306"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1777,7 +1777,7 @@
           <div class="pastilles"><span class="pastille cat-etat ${etatStock[0]}">${esc(etatStock[1])}</span>${p.en_vente === false ? '<span class="pastille neutre">Hors vente</span>' : ''}${p.marque ? `<span class="pastille neutre">${esc(p.marque)}</span>` : ''}</div>
           <p class="cat-ids">${esc([p.ref && 'Réf. ' + p.ref, p.code_barres && 'Code-barres ' + p.code_barres].filter(Boolean).join(' · '))}</p></section>
         <section class="widget chaud cat-prix"><div class="tete"><h2>Prix</h2>${boutonMarge()}</div>
-          ${ligne('Prix net HT', euros(net))}${promoActive(p) ? ligne('Prix promo HT', euros(+p.prix_promo) + (p.promo_au ? ` <small>jusqu’au ${new Date(p.promo_au + 'T12:00:00').toLocaleDateString('fr-FR')}</small>` : '')) : ''}${ligne('Prix TTC', euros(net * 1.2))}
+          ${ligne('Prix net HT', euros(net))}${promoActive(p) ? ligne('Prix promo HT', euros(+p.prix_promo) + (p.promo_au ? ` <small>jusqu’au ${new Date(p.promo_au + 'T12:00:00').toLocaleDateString('fr-FR')}</small>` : '')) : ''}${ligne('Prix TTC', euros(net * 1.2))}${FD().boitageVente(p) ? ligne('Boîtage de vente', `${esc(texteBoitage(p))} <small>stock à l’unité</small>`) : ''}
           ${margeCachee ? '' : `${ligne('Prix de revient', pr ? euros(pr) : '—')}${pr && net ? ligne('Marge', `${euros(net - pr)} · coef. ${(net / pr).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}`) : ''}`}
           <div class="remises-qte">${blocPaliers(paliers, 0)}</div></section>
         <section class="widget cat-fourn"><div class="tete"><h2>Fournisseurs</h2></div>${fourn.length ? fourn.map((f) => { const t = tiersDe(f.tiers); return `<div class="ligne-prix"><span>${esc((t && t.nom) || p.marque || 'Fournisseur')}${f.ref ? ` <small>réf. ${esc(f.ref)}</small>` : ''}</span><b>${margeCachee || !+f.pu ? '' : euros(f.pu) + ' HT'}${+f.delai ? ` <small>${f.delai} j</small>` : ''}</b></div>`; }).join('') : '<p class="vide">Aucun fournisseur sur la fiche.</p>'}</section>
@@ -1913,7 +1913,7 @@
         <section class="widget"><div class="convs">${l.map((x) => `<button type="button" class="conv" data-devis-client="${esc(x.id)}">${avatarTiers(x)}<span class="txt"><b>${esc(x.nom)}</b><small>${esc([x.ville, x.remise ? `remise ${x.remise} %` : 'prix net'].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('') || '<p class="vide">Aucun client.</p>'}</div></section>`;
     }
     const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 56)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
-      ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small class="trio-prix">${esc(trioTxt(trioPrix(S.produitsCache[l.produit], l.pu, l.remise)))}${l.auto ? ` · ${esc(l.auto)}` : ''}${l.remise ? '' : ' · remise ›'}</small></button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
+      ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small class="trio-prix">${esc(trioTxt(trioPrix(S.produitsCache[l.produit], l.pu, l.remise)))}${l.auto ? ` · ${esc(l.auto)}` : ''}${l.remise ? '' : ' · remise ›'}</small>${FD().boitageVente(S.produitsCache[l.produit]) ? `<small class="boitage">${esc(texteBoitage(S.produitsCache[l.produit], l.qte))}</small>` : ''}</button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
       ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Suivant : envoyer au client ${ico('envoyer', 18, 2.2)}</button>` : ''}</section>`;
     if (d.etape === 2) {
@@ -1927,7 +1927,7 @@
       const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : ray ? 2000 : 40);
       // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
       // sinon prix de vente de base en noir.
-      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span></small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
+      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span>${FD().boitageVente(p) ? ` · <span class="boitage">${esc(texteBoitage(p).toLowerCase())}</span>` : ''}</small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         ${visuel ? blocRayons(S.devisCat, [['vendus', 'Les + vendus'], ['historique', 'Historique']], 'data-famille', false, !!S.rechStock.trim()) : `<div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>`}
         ${accueilRayons ? '' : `<div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : S.produitsCharges ? 'Aucun produit dans cette famille.' : 'Chargement des produits…'}</p>`}</div>${ray && S.devisSuite && S.produitsCharges === true && !S.rechStock.trim() ? '<button type="button" class="btn-verre plein" data-ray-suite>Afficher plus de produits</button>' : ''}`}${boutonCreerProduit(liste)}</div>
@@ -1978,6 +1978,9 @@
   // article qui n'est pas en stock, ni plus que le stock physique (quantité totale de l'article sur le document).
   const qteDoc = (d, id, sauf) => d.lignes.reduce((a, x) => a + (x !== sauf && x.produit === id ? +x.qte || 0 : 0), 0);
   const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte) : '');
+  // Boîtage de vente (22/12/2026, même règle que le PC : erp-donnees.js) : stock à l'unité, quantité vendue par multiple.
+  const FD = () => window.FMDERP;
+  const texteBoitage = (p, qte) => (p ? FD().texteBoitage(p, qte) : '');
   // Créer un produit introuvable (22/12/2026, comme le PC : FMDERP.devinerSaisie, FMDERP.produitRapide) : bouton sous les résultats,
   // sauf si la référence ou le code-barres tapé existe déjà à l'identique.
   function boutonCreerProduit(liste) {
@@ -2018,11 +2021,11 @@
     return { p, existe: false };
   }
   function ajouterAuDevis(d, p) {
-    const m = manqueStock(p, qteDoc(d, p.id) + 1); if (m) { toast(m); return 0; }
-    const l = d.lignes.find((x) => x.produit === p.id);
-    if (l) { l.qte += 1; const mx = remiseMaxLigne(p, l.pu, l.qte); if ((+l.remise || 0) > mx) l.remise = mx; return l.qte; }
-    const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: 1, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, 1)) });
-    return 1;
+    const l = d.lignes.find((x) => x.produit === p.id); const pas = FD().pasVente(p); const suivante = l ? FD().qteSuivante(p, l.qte, 1) : pas;
+    const m = manqueStock(p, qteDoc(d, p.id, l) + suivante); if (m) { toast(m); return 0; }
+    if (l) { l.qte = suivante; const mx = remiseMaxLigne(p, l.pu, l.qte); if ((+l.remise || 0) > mx) l.remise = mx; return l.qte; }
+    const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: pas, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, pas)) });
+    return pas;
   }
   // Douchette / caméra sur l'étape « articles » du devis (15/12/2026, demande : « si je scanne plusieurs fois le même article
   // sur la même commande, que ça ajoute en quantité au lieu de faire une nouvelle ligne ») : code-barres ou référence EXACTS
@@ -2043,7 +2046,7 @@
   // Page article (25/11/2026) : prix net, prix de la ligne, quantité, remise (bloquée au maximum autorisé)
   function saisieArticle(d) {
     const p = S.produitsCache[d.article]; const l = d.lignes.find((x) => x.produit === p.id);
-    if (!d.saisie || d.saisie.produit !== p.id) { const px = l ? { pu: l.pu, auto: l.auto, remise: l.remise } : prixPour(d.tiers, p); const q = l ? l.qte : 1;
+    if (!d.saisie || d.saisie.produit !== p.id) { const px = l ? { pu: l.pu, auto: l.auto, remise: l.remise } : prixPour(d.tiers, p); const q = l ? l.qte : FD().pasVente(p);
       d.saisie = { produit: p.id, pu: +px.pu || 0, auto: px.auto, qte: q, remise: String(Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, q)) || '') }; }
     const x = d.saisie; const max = remiseMaxLigne(p, x.pu, x.qte); const r = x.remise === '' ? 0 : Number(String(x.remise).replace(',', '.'));
     const invalide = !Number.isFinite(r) || r < 0; const trop = !invalide && r > max + 1e-9 && rond2(x.pu * (1 - r / 100)) < plancherPrix(p, x.qte) - 0.005;
@@ -2071,6 +2074,7 @@
         ${promoActive(p) ? `<div class="ligne-prix"><span>Prix promo HT</span><b>${euros(+p.prix_promo)}</b></div>` : ''}
         ${x.auto === 'prix client' ? `<div class="ligne-prix"><span>Prix négocié pour ce client</span><b>${euros(x.pu)}</b></div>` : ''}
         <div class="ligne-prix"><span>Quantité</span><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-art-qte="-1" aria-label="Retirer un">−</button><span data-art-q>${x.qte}</span><button type="button" data-art-qte="1" aria-label="Ajouter un">+</button></div></div>
+        ${FD().boitageVente(p) ? `<p class="boitage" data-art-boitage>${esc(texteBoitage(p, x.qte))}</p>` : ''}
         <label class="champ">Remise (%)<input type="number" inputmode="decimal" min="0" max="${a.max}" step="0.5" data-art-remise value="${esc(x.remise)}" placeholder="0"></label>
         <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${a.r > 0 && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
         <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`}</p>
@@ -2127,7 +2131,7 @@
       // Au-delà du maximum : on applique le maximum (rond) au lieu de refuser.
       if (r > a.max + 1e-9) { r = a.max; toast(`Remise maximale appliquée : ${pc(a.max)} (le plus possible pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''}).`); }
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
-    const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { d.saisie.qte = Math.max(1, d.saisie.qte + +aq.dataset.artQte); const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
+    const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { { const p = S.produitsCache[d.saisie.produit]; d.saisie.qte = Math.max(FD().pasVente(p), FD().qteSuivante(p, d.saisie.qte, +aq.dataset.artQte)); const z = app.querySelector('[data-art-boitage]'); if (z) z.textContent = texteBoitage(p, d.saisie.qte); } const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
       if (!a.l || a.x.qte > a.l.qte) { const m = manqueStock(a.p, qteDoc(d, a.p.id, a.l) + a.x.qte); if (m) { toast(m); return true; } }
       if (a.l && a.x.qte < a.l.qte && !(await demanderPanier('Êtes-vous sûr de supprimer cette quantité ?', a.p, `Quantité ${a.l.qte} → ${a.x.qte}`, true))) return true;
@@ -2149,11 +2153,12 @@
     if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true;
       const n = ajouterAuDevis(d, p); if (!n) return true; rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
-      if (+q.dataset.pas > 0 && l.produit) { const m = manqueStock(S.produitsCache[l.produit], qteDoc(d, l.produit) + +q.dataset.pas); if (m) { toast(m); return true; } }
+      const pq = l.produit ? S.produitsCache[l.produit] : null; const delta = FD().qteSuivante(pq, l.qte, +q.dataset.pas) - l.qte; // un boîtage à la fois
+      if (delta > 0 && l.produit) { const m = manqueStock(S.produitsCache[l.produit], qteDoc(d, l.produit) + delta); if (m) { toast(m); return true; } }
       // 16/12/2026 : seule question gardée = « Êtes-vous sûr de supprimer… » (une référence ou une quantité)
-      if (+q.dataset.pas < 0 && !(await demanderPanier(l.qte + +q.dataset.pas <= 0 ? 'Êtes-vous sûr de supprimer ce produit du panier ?' : 'Êtes-vous sûr de supprimer cette quantité ?', S.produitsCache[l.produit] || { libelle: l.desc }, l.qte + +q.dataset.pas <= 0 ? '' : `Quantité ${l.qte} → ${l.qte + +q.dataset.pas}`, true))) return true;
-      l.qte += +q.dataset.pas; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
-      else confirmer(`${+q.dataset.pas > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, +q.dataset.pas < 0);
+      if (delta < 0 && !(await demanderPanier(l.qte + delta <= 0 ? 'Êtes-vous sûr de supprimer ce produit du panier ?' : 'Êtes-vous sûr de supprimer cette quantité ?', S.produitsCache[l.produit] || { libelle: l.desc }, l.qte + delta <= 0 ? '' : `Quantité ${l.qte} → ${l.qte + delta}`, true))) return true;
+      l.qte += delta; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
+      else confirmer(`${delta > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, delta < 0);
       if (l.qte > 0) { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }
     if (t.closest('[data-devis-valider]') || t.closest('[data-devis-brouillon]')) { const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
