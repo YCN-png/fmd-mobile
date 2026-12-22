@@ -119,6 +119,10 @@
 .inv-sugg-n { flex: 1; min-width: 0; }
 .inv-sugg-n b { display: block; font-size: 15px; }
 .inv-sugg-n small { display: block; color: var(--texte-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-sugg .inv-sugg-neuf { position: sticky; bottom: -6px; margin-top: 4px; border-radius: 0 0 14px 14px; border-top: 1px solid var(--ligne-forte); background: rgb(34,26,22); }
+.inv-sugg .inv-sugg-neuf:hover { background: rgb(52,40,34); }
+.inv-choix button.inv-btn-metal { justify-content: center; border: 0; background: var(--metal); }
+.inv-article > .inv-lien { margin-top: 10px; }
 .inv-sugg-s { flex: none; text-align: right; }
 .inv-sugg-s b { display: block; font: 700 17px 'Montserrat Alternates', Montserrat, sans-serif; color: var(--champagne); }
 .inv-sugg-s small { color: var(--texte-3); font-size: 11px; }
