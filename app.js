@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.307"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.308"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1020,7 +1020,8 @@
     const nat = S.clientsNat || 'tous'; const tous = ((S.crm && S.crm.tiers) || []).filter((t) => t.client || t.prospect);
     // Client = au moins une commande (hors brouillon / annulée), sinon prospect (17/12/2026, même règle que le PC, D.recalerNatures).
     const avecCmd = new Set(((S.crm && S.crm.commandes) || []).filter((c) => c.tiers && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => c.tiers));
-    const deNat = (t, k) => (k === 'C' ? avecCmd.has(t.id) : k === 'P' ? !avecCmd.has(t.id) : true);
+    const estCli = (t) => avecCmd.has(t.id) || t.generique === true; // compte « Particulier (sans nom) » toujours client (22/12/2026)
+    const deNat = (t, k) => (k === 'C' ? estCli(t) : k === 'P' ? !estCli(t) : true);
     const R = window.FMDERP && window.FMDERP.recherche; const okT = q && R ? new Set(R.tiers(S.crm || {}, S.rechClients)) : null; // recherche unique (18/12/2026)
     const l = tous.filter((t) => deNat(t, nat) && (!q || (okT ? okT.has(t) : normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))))
       .sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 80);

@@ -442,10 +442,24 @@
   // prospect, il passe en client uniquement ceux avec une commande »). Commande brouillon ou annulée = pas une commande.
   // Appliqué à l'ouverture de chaque page du CRM (crm.js) ; les fournisseurs seuls ne sont pas touchés. Renvoie le nombre de tiers changés.
   D.aCommande = (db) => new Set((db.commandes || []).filter((c) => c.tiers && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => c.tiers));
+  // Compte générique « Particulier » (22/12/2026, demande : « dans les clients ajoute un compte générique sans nom ni prénom
+  // pour vendre à des particuliers ; cela génère tout de même une facture à la suite des autres de manière normale mais sans
+  // nom ») : un seul tiers, id fixe (deux PC qui le créent en même temps → la même fiche), toujours client, jamais prospect.
+  // Devis, commande, facture : numéros normaux ; sur le PDF, le cadre client affiche « Client particulier » sans nom ni adresse.
+  D.ID_PARTICULIER = 'tiers-particulier';
+  D.estParticulier = (t) => !!t && (t.generique === true || t.id === D.ID_PARTICULIER);
+  D.assurerParticulier = (db) => {
+    if (!db || !Array.isArray(db.tiers) || db.tiers.some((t) => t.id === D.ID_PARTICULIER)) return 0;
+    const t = { id: D.ID_PARTICULIER, nom: 'Particulier (sans nom)', generique: true, client: true, prospect: false, fournisseur: false, type: 'Particulier',
+      etat: 'ouvert', statut_prospect: 'fait', contacts: [], comptes: [], note_priv: 'Compte générique pour vendre à un particulier sans le nommer (vente comptoir).' };
+    if (D.prochaineRef) t.code_client = D.prochaineRef(db, 'cu');
+    if (D.toucher) D.toucher(t); db.tiers.push(t); return 1;
+  };
   D.recalerNatures = (db) => {
-    const avec = D.aCommande(db); let n = 0;
+    const avec = D.aCommande(db); let n = D.assurerParticulier(db);
     (db.tiers || []).forEach((t) => {
       if (!t.client && !t.prospect) return;
+      if (D.estParticulier(t)) { if (!t.client || t.prospect) { t.client = true; t.prospect = false; D.toucher(t); n++; } return; }
       const cli = avec.has(t.id);
       if (!!t.client === cli && !!t.prospect === !cli) return;
       t.client = cli; t.prospect = !cli; if (cli && t.statut_prospect !== 'fait') t.statut_prospect = 'fait';
