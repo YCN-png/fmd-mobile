@@ -5,9 +5,9 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.294"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.295"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
-  const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' } });
+  const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = (n) => String(n).padStart(2, '0');
@@ -814,16 +814,32 @@
   const resume = (m) => (m.texte || (m.piece ? '📎 ' + m.piece.nom : ''));
   // ---------- messages (maquette V2, page 6 du PDF) ----------
   // Présence en direct (même canal que le PC, js/presence.js « presence-fmd ») : point vert + « En ligne ». Rien d'enregistré.
-  let canalPresence = null;
+  let canalPresence = null, clePresence = '', depuisPresence = null, minuteurPresence = null;
+  const abonnesPresence = new Set();
+  // 22/12/2026 : type d'appareil + utilisation du serveur sur la dernière heure (panneau « Serveur », serveur-etat.js)
+  function annoncerPresence() {
+    if (!canalPresence) return null;
+    return canalPresence.track({ id: moi(), nom: nomDe(S.profil), crm: null, studio: null, depuis: depuisPresence, appareil: window.FMDUsage ? window.FMDUsage.appareil() : 'Téléphone', usage: window.FMDUsage ? window.FMDUsage.resume() : null });
+  }
+  function appareilsPresence() {
+    const st = (canalPresence && canalPresence.presenceState && canalPresence.presenceState()) || {};
+    const l = [];
+    Object.entries(st).forEach(([cle, metas]) => (metas || []).slice(0, 1).forEach((m) => { if (m && m.id) l.push({ nom: m.nom || 'Un collègue', appareil: m.appareil || 'PC', depuis: m.depuis, usage: cle === clePresence && window.FMDUsage ? window.FMDUsage.resume() : m.usage, moi: cle === clePresence }); }));
+    return l.sort((a, b) => (b.moi - a.moi) || (((b.usage && b.usage.ko) || 0) - ((a.usage && a.usage.ko) || 0)));
+  }
   function demarrerPresence() {
     try {
       if (canalPresence) sb.removeChannel(canalPresence);
       const cle = moi() + ':mobile-' + Math.random().toString(36).slice(2, 7);
+      clePresence = cle; depuisPresence = new Date().toISOString();
+      clearInterval(minuteurPresence); minuteurPresence = setInterval(() => { try { const r = annoncerPresence(); if (r && r.catch) r.catch(() => {}); } catch { /* sans présence */ } }, 60000);
       canalPresence = sb.channel('presence-fmd', { config: { presence: { key: cle } } });
-      const lire = () => { const st = (canalPresence.presenceState && canalPresence.presenceState()) || {}; const l = new Set(); Object.values(st).forEach((m) => (m || []).forEach((x) => { if (x && x.id && x.id !== moi()) l.add(x.id); })); S.enLigne = l; if (S.route === 'messages' || S.route === 'conv' || S.route === 'accueil') rendre(true); };
+      const lire = () => { const st = (canalPresence.presenceState && canalPresence.presenceState()) || {}; const l = new Set(); Object.values(st).forEach((m) => (m || []).forEach((x) => { if (x && x.id && x.id !== moi()) l.add(x.id); })); S.enLigne = l; abonnesPresence.forEach((f) => { try { f(); } catch { /* panneau */ } }); if (S.route === 'messages' || S.route === 'conv' || S.route === 'accueil') rendre(true); };
       canalPresence.on('presence', { event: 'sync' }, lire).on('presence', { event: 'join' }, lire).on('presence', { event: 'leave' }, lire)
-        .subscribe((st) => { if (st === 'SUBSCRIBED') { try { const r = canalPresence.track({ id: moi(), nom: nomDe(S.profil), crm: null, studio: null, depuis: new Date().toISOString() }); if (r && r.catch) r.catch(() => {}); } catch { /* sans présence */ } } });
+        .subscribe((st) => { if (st === 'SUBSCRIBED') { try { const r = annoncerPresence(); if (r && r.catch) r.catch(() => {}); } catch { /* sans présence */ } } });
     } catch { /* sans présence */ }
+    // Panneau « Serveur » (serveur-etat.js) : mémoire, disque, appareils connectés ; au-dessus du dock.
+    if (window.FMDServeurEtat) window.FMDServeurEtat.demarrer(sb, { appareils: appareilsPresence, surChange: (f) => { abonnesPresence.add(f); return () => abonnesPresence.delete(f); }, bas: 'calc(88px + var(--bas, 0px))' });
   }
   const enLigne = (id) => !!(S.enLigne && S.enLigne.has(id));
   const rondPersonne = (p, t = 48) => `<span class="rond${enLigne(p && p.id) ? ' en-ligne' : ''}" style="width:${t}px;height:${t}px;font-size:${Math.round(t / 2.7)}px">${esc(nomDe(p).charAt(0).toUpperCase())}</span>`;
@@ -2656,7 +2672,7 @@
   let demarre = null;
   sb.auth.onAuthStateChange((evt, session) => {
     if (session && session.user) { if (demarre !== session.user.id) { demarre = session.user.id; demarrer(session).catch((e) => { console.error(e); ecranConnexion('Erreur de chargement : ' + e.message); }); } }
-    else { demarre = null; S.user = null; S.profil = null; ecranConnexion(); }
+    else { demarre = null; S.user = null; S.profil = null; if (window.FMDServeurEtat) window.FMDServeurEtat.arreter(); ecranConnexion(); }
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
