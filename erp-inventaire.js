@@ -537,9 +537,9 @@
       const cleE = (r) => `fmd-inv-etage-${id}-${r}`;
       const lireEtage = (r) => { let e = 1; try { e = +localStorage.getItem(cleE(r)) || 1; } catch { /* */ } return Math.min(Math.max(1, e), etagesDe(x, r)); };
       let etage = lireEtage(rayon);
-      const choisirEtage = (e) => { etage = Math.min(Math.max(1, +e || 1), etagesDe(x, rayon)); try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
+      const choisirEtage = (e) => { retourA = null; etage = Math.min(Math.max(1, +e || 1), etagesDe(x, rayon)); try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
       const nbEtage = (r, e) => x.lignes.filter((l) => l.places && l.places[r] && vu(l.places[r][e])).length;
-      const choisirRayon = (r) => { rayon = r; etage = lireEtage(r); try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
+      const choisirRayon = (r) => { retourA = null; rayon = r; etage = lireEtage(r); try { localStorage.setItem(cleR, r); } catch { /* */ } grille = false; zoneArt.innerHTML = ''; dessinerRayons(); dessinerComptes(); focus(); };
       const nbDans = (r) => x.lignes.filter((l) => l.rayons && vu(l.rayons[r])).length;
       const dessinerRayons = () => {
         relire(); const f = finis(); const liste = tousDe(x); const i = liste.indexOf(rayon); const fait = f.has(rayon);
@@ -620,6 +620,25 @@
           : `<p class="inv-vide">${tout ? 'Scannez un premier article pour commencer.' : `Rien de compté dans le rayon ${esc(rayon)} pour l’instant : scannez le premier article.`}</p>`;
       };
 
+      // 22/12/2026 (« si je scanne un article déjà dans un rayon, je veux que tu me rediriges sur le rayon pour modifier le
+      // comptage ») : l'écran passe au rayon / étage où l'article est compté, puis revient au rayon de départ une fois le comptage
+      // enregistré ou l'article suivant scanné (sinon les articles suivants seraient comptés dans le mauvais rayon).
+      let retourA = null; // { rayon, etage } de départ pendant une redirection
+      const nomLieu = (r, e) => `${r}${e ? `, étage ${e}` : ''}`;
+      const revenir = () => { if (!retourA) return ''; ({ rayon, etage } = retourA); const t = nomLieu(rayon, etage); retourA = null; return t; };
+      // Endroits où l'article est compté (quantité > 0 : « absent » ne redirige pas). e = 0 : compté sans étage.
+      const lieuxDe = (pid) => { const l = x.lignes.find((y) => y.produit === pid); if (!l || !l.rayons) return []; const connus = tousDe(x);
+        return Object.keys(l.rayons).filter((k) => connus.includes(k)).flatMap((k) => { const pl = l.places && l.places[k];
+          return pl && aCles(pl) ? Object.keys(pl).map((e) => ({ r: k, e: +e, q: +pl[e] })) : [{ r: k, e: 0, q: +l.rayons[k] }]; }).filter((o) => o.q > 0); };
+      const allerLieu = (p, o) => { retourA = { rayon, etage }; rayon = o.r; etage = o.e || lireEtage(o.r); tout = false; grille = false; dessinerComptes(); montrer(p);
+        ctx.notifier(`${p.ref} est déjà compté dans ${nomLieu(o.r, o.e)} (${nb(o.q)}) : modifiez le comptage.`); };
+      const ouvrir = (p) => { revenir(); relire(); const lieux = lieuxDe(p.id);
+        if (!lieux.length || lieux.some((o) => o.r === rayon && (!o.e || o.e === etage))) { dessinerComptes(); return montrer(p); }
+        if (lieux.length === 1) return allerLieu(p, lieux[0]);
+        dessinerComptes(); zoneArt.innerHTML = '';
+        zoneChoix.innerHTML = `<div class="inv-choix"><p><b>${esc(p.ref)}</b> est déjà compté à ${lieux.length} endroits : lequel modifier ?</p>${lieux.map((o, i) => `<button type="button" data-lieu="${i}"><b>${esc(nomLieu(o.r, o.e))}</b><small>compté ${nb(o.q)}</small></button>`).join('')}<button type="button" data-lieu="ici">Compter aussi ici (${esc(nomLieu(rayon, etage))})</button></div>`;
+        zoneChoix.querySelectorAll('[data-lieu]').forEach((b) => b.addEventListener('click', () => { const o = lieux[+b.dataset.lieu]; if (o) allerLieu(p, o); else montrer(p); })); };
+
       // opt.cb = ouvrir le champ du code-barres pour le corriger (article qui en a déjà un).
       const montrer = (p, opt = {}) => {
         zoneChoix.innerHTML = ''; relire(); fiches.set(p.id, p);
@@ -629,6 +648,7 @@
         const l = ici != null && +ici >= 0 && lg.rayons && rayon in lg.rayons ? lg : null; const ou = `rayon ${rayon}${parEt || !l ? ` · étage ${etage}` : ''}`;
         const res = D.stockReserve(db, p.id); const att = D.stockAttendu(db, p.id); const vir = D.stockVirtuel(db, p);
         const emp = emplacements(p);
+        const depart = retourA;
         zoneArt.innerHTML = `<div class="inv-article">
           <div class="inv-article-t">${photo(p)}
             <div><b>${esc(p.libelle || p.ref)}</b><small>Réf. ${esc(p.ref)}${p.code_barres ? (S.codeBarres ? ` · <button type="button" class="inv-cb-lien" data-cb-ouvrir title="Corriger le code-barres">${esc(p.code_barres)} ✎</button>` : ` · ${esc(p.code_barres)}`) : ''}</small>${emp.length ? `<small>${esc(emp.join(' — '))}</small>` : ''}</div></div>
@@ -642,6 +662,7 @@
             <div class="inv-cb-l"><input id="inv-cb-${esc(p.id)}" name="cb" inputmode="numeric" value="${esc(p.code_barres || '')}" placeholder="Scanner ou taper le code-barres" aria-label="Code-barres de l’article"><button type="submit" class="inv-btn-metal">Enregistrer</button>${p.code_barres ? '<button type="button" class="inv-btn-verre" data-cb-annuler>Annuler</button>' : ''}</div></form>` : ''}
           ${l ? `<p class="inv-deja">Déjà compté (${esc(ou)}) : <b>${nb(ici)}</b> (${esc(l.par || '')}, ${heure(l.d)}).</p>` : ''}
           ${lg && lg.compte != null && (!l || +lg.compte !== +ici) ? `<p class="inv-deja">Total compté dans tout le magasin : <b>${nb(lg.compte)}</b>${lg.rayons ? ` (${esc(Object.entries(lg.rayons).filter(([, n]) => vu(n)).map(([r, n]) => `${r} : ${nb(n)}`).join(' · '))})` : ''}.</p>` : ''}
+          ${depart ? `<div class="inv-redirige"><span>Déjà compté dans <b>${esc(nomLieu(rayon, parEt ? etage : 0))}</b>. Après la validation, retour à ${esc(nomLieu(depart.rayon, depart.etage))}.</span><button type="button" class="inv-btn-verre" data-compter-ici>Compter plutôt dans ${esc(nomLieu(depart.rayon, depart.etage))}</button></div>` : ''}
           <form class="inv-compte" data-compte>
             <label>Quantité comptée · ${esc(ou)}</label>
             <div class="inv-qte"><button type="button" data-pm="-1" aria-label="Moins un">−</button><input name="n" type="number" inputmode="decimal" min="0" step="any" value="${l ? esc(ici) : ''}" required aria-label="Quantité comptée"><button type="button" data-pm="1" aria-label="Plus un">+</button></div>
@@ -651,6 +672,7 @@
           </form>${S.creerProduit ? '<button type="button" class="inv-lien" data-nouveau-ouvrir>Ce n’est pas le bon article ? ＋ Créer un nouveau produit</button>' : ''}</div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         f.querySelector('[data-absent]').addEventListener('click', () => { q.value = '0'; f.requestSubmit(); }); // 18/12/2026 : quantité 0 en un geste
+        const ci = zoneArt.querySelector('[data-compter-ici]'); if (ci) ci.addEventListener('click', () => { revenir(); dessinerComptes(); montrer(p); });
         const fcb = zoneArt.querySelector('[data-cb]');
         setTimeout(() => { if (fcb) { fcb.cb.focus(); fcb.cb.select(); } else { q.focus(); q.select(); } }, 0); // code sélectionné : le rescan le remplace
         const cbo = zoneArt.querySelector('[data-cb-ouvrir]'); if (cbo) cbo.addEventListener('click', () => montrer(p, { cb: true }));
@@ -670,25 +692,28 @@
         const enregistrer = async (ajout) => {
           if (q.value === '' || !(+q.value >= 0)) { q.focus(); return; }
           const n = D.arrondi(+q.value); const quand = D.maintenant(); occupe(true);
+          const rC = rayon; const eC = parEt || !l ? etage : null; // endroit du comptage, même si l'article suivant est scanné pendant l'envoi
           try {
-            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand, rayon, parEt || !l ? etage : null));
+            const ligne = await S.modifier((d) => appliquerComptage(d, id, p, n, ajout, quand, rC, eC));
+            const suite = f.isConnected && depart && retourA === depart ? revenir() : '';
             const e = D.arrondi(ligne.compte - ligne.theo);
-            ctx.notifier(`${p.ref} : ${nb(ligne.places && ligne.places[rayon] ? ligne.places[rayon][etage] : ligne.rayons ? ligne.rayons[rayon] : ligne.compte)} dans ${rayon}${ligne.places && ligne.places[rayon] ? ` étage ${etage}` : ''}${ligne.rayons && Object.keys(ligne.rayons).length > 1 ? `, ${nb(ligne.compte)} en tout` : ''}${e ? ` (écart ${signe(e)})` : ''}.`);
-            zoneArt.innerHTML = ''; champ.value = ''; dessinerComptes(); focus();
+            ctx.notifier(`${p.ref} : ${nb(eC && ligne.places && ligne.places[rC] ? ligne.places[rC][eC] : ligne.rayons ? ligne.rayons[rC] : ligne.compte)} dans ${rC}${eC && ligne.places && ligne.places[rC] ? ` étage ${eC}` : ''}${ligne.rayons && Object.keys(ligne.rayons).length > 1 ? `, ${nb(ligne.compte)} en tout` : ''}${e ? ` (écart ${signe(e)})` : ''}.${suite ? ` Retour à ${suite}.` : ''}`);
+            if (f.isConnected) { zoneArt.innerHTML = ''; champ.value = ''; focus(); } dessinerComptes();
           } catch (err) { occupe(false); ctx.notifier('Comptage non enregistré : ' + err.message); }
         };
         f.addEventListener('submit', (e) => { e.preventDefault(); enregistrer(false); });
         const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
         const dp = f.querySelector('[data-deplacer]'); if (dp) dp.addEventListener('click', () => deplacer(p.id, parEt ? etage : 0, `${p.ref} ${p.libelle || ''}`));
         const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
-          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon, parEt ? etage : null)); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
+          occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon, parEt ? etage : null)); revenir(); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
       };
 
       const chercher = async (q) => {
+        if (revenir()) dessinerComptes();
         zoneArt.innerHTML = ''; zoneChoix.innerHTML = '<p class="inv-vide">Recherche…</p>';
         let r = []; try { r = await S.chercher(q); } catch (err) { zoneChoix.innerHTML = `<div class="inv-choix vide"><p>${esc(err.message)}</p></div>`; return; }
         dernierQ = q;
-        if (r.length === 1) return montrer(r[0]);
+        if (r.length === 1) return ouvrir(r[0]);
         cache = r;
         const ajout = S.creerProduit ? `<button type="button" class="inv-btn-metal" data-nouveau-ouvrir>＋ Ajouter cette référence au catalogue</button>` : '';
         zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}${S.creerProduit ? '<button type="button" class="inv-btn-metal" data-nouveau-ouvrir>＋ Créer un nouveau produit</button>' : ''}</div>`
@@ -700,6 +725,7 @@
       // proposé partout : bas des suggestions, liste des articles trouvés, article ouvert. dernierQ = ce qui a été tapé ou scanné.
       let dernierQ = '';
       const formNouveau = () => { const q = String(dernierQ || champ.value || '').trim(); const estCb = /^\d{8,14}$/.test(q.replace(/\s/g, ''));
+        if (revenir()) dessinerComptes();
         zoneArt.innerHTML = '';
         zoneChoix.innerHTML = `<form class="inv-nouveau" data-nouveau autocomplete="off"><h3>Ajouter l’article au catalogue</h3>
           <label>Nom de l’article<input name="libelle" required maxlength="140" placeholder="ex. Vis tête fraisée 12x40 inox" aria-label="Nom de l’article"></label>
@@ -727,7 +753,7 @@
         fq.addEventListener('blur', () => setTimeout(() => { fFermer(); const t = tiersF().find((x) => x.id === fn.fournisseur.value); fq.value = t ? t.nom : fq.value; }, 150));
         fn.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation(); const b = fn.querySelector('[type="submit"]'); b.disabled = true;
           try { const r = await S.creerProduit({ libelle: fn.libelle.value, ref: fn.ref.value, code_barres: fn.code_barres.value, fournisseur: fn.fournisseur.value }, x.nom);
-            if (r.existe) { ctx.notifier(`Déjà dans le catalogue : ${r.existe.ref} ${r.existe.libelle || ''}.`); montrer(r.existe); return; }
+            if (r.existe) { ctx.notifier(`Déjà dans le catalogue : ${r.existe.ref} ${r.existe.libelle || ''}.`); ouvrir(r.existe); return; }
             ctx.notifier(`${r.produit.ref} ajouté au catalogue (à compléter dans le CRM). Comptez-le maintenant.`); champ.value = r.produit.ref; montrer(r.produit); }
           catch (err) { b.disabled = false; ctx.notifier('Article non ajouté : ' + err.message); } });
         fn.querySelector('[data-nouveau-annuler]').addEventListener('click', () => { zoneChoix.innerHTML = ''; focus(); }); };
@@ -750,7 +776,7 @@
           + (S.creerProduit ? `<button type="button" class="inv-sugg-neuf" data-sugg-nouveau tabindex="-1"><span class="inv-sugg-i">＋</span><span class="inv-sugg-n"><b>Créer un nouveau produit</b><small>« ${esc(texte.trim())} »</small></span></button>` : '');
         sugg.hidden = false; champ.setAttribute('aria-expanded', 'true');
       };
-      const prendre = (i) => { const p = proposes[i]; if (!p) return; fermerSugg(); dernierQ = champ.value; champ.value = p.ref; montrer(p); };
+      const prendre = (i) => { const p = proposes[i]; if (!p) return; fermerSugg(); dernierQ = champ.value; champ.value = p.ref; ouvrir(p); };
       champ.addEventListener('input', () => { clearTimeout(minuterie); dernierQ = ''; zoneChoix.innerHTML = ''; if (champ.value.trim().length < 2) { fermerSugg(); return; } minuterie = setTimeout(majSugg, 160); });
       champ.addEventListener('keydown', (e) => {
         if (sugg.hidden) return;
@@ -764,7 +790,7 @@
       sugg.addEventListener('click', (e) => { if (e.target.closest('[data-sugg-nouveau]')) { fermerSugg(); dernierQ = champ.value; formNouveau(); return; } const b = e.target.closest('[data-sugg-i]'); if (b) prendre(+b.dataset.suggI); });
       champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
       form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
-      zoneChoix.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) { formNouveau(); return; } const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
+      zoneChoix.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) { formNouveau(); return; } const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) ouvrir(cache[+b.dataset.choisir]); });
       zoneArt.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) formNouveau(); });
       // Code-barres d'une carte touché (17/12/2026, demande : « quand j'appuie sur le code-barres j'aimerais pouvoir le modifier ») :
       // l'article s'ouvre avec le champ du code-barres prêt à être rescanné (douchette) ou tapé.
@@ -772,7 +798,7 @@
       // Déplacer (18/12/2026) : un article (carte ou fiche ouverte) ou tout un étage, vers un autre rayon / étage.
       const deplacer = (pid, e1, nom) => { relire(); fenetreDeplacer(el, x, 'Déplacer l’article', `<b>${esc(nom)}</b><br>compté dans le rayon ${esc(rayon)}${+e1 ? `, étage ${+e1}` : ' (sans étage)'}. Où le ranger ?`, rayon, +e1 || etage, async (r2, e2) => {
         try { const res = await S.modifier((d) => appliquerDeplacement(d, id, pid, rayon, +e1, r2, e2)); relire();
-          ctx.notifier(`${nb(res.qte)} pièce${res.qte > 1 ? 's' : ''} déplacée${res.qte > 1 ? 's' : ''} vers ${r2}, étage ${e2}.`); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
+          ctx.notifier(`${nb(res.qte)} pièce${res.qte > 1 ? 's' : ''} déplacée${res.qte > 1 ? 's' : ''} vers ${r2}, étage ${e2}.`); revenir(); zoneArt.innerHTML = ''; dessinerComptes(); return true; }
         catch (err) { ctx.notifier(err.message); return false; } }); };
       const deplacerEtage = (e1) => { relire(); const n0 = +e1 > 0 ? articlesEtage(x, rayon, String(e1)).length : x.lignes.filter((l) => l.rayons && vu(l.rayons[rayon]) && !(l.places && aCles(l.places[rayon]))).length;
         fenetreDeplacer(el, x, +e1 ? `Déplacer l’étage ${+e1}` : 'Ranger les articles sans étage', `Les <b>${nb(n0)}</b> article(s) ${+e1 ? `de l’étage ${+e1}` : 'sans étage'} du rayon ${esc(rayon)} vont à la destination choisie, dans le même ordre.`, rayon, +e1 ? (+e1 < etagesDe(x, rayon) ? +e1 + 1 : 1) : etage, async (r2, e2) => {
