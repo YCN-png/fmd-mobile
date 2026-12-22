@@ -648,7 +648,7 @@
             <div class="inv-actions"><button type="button" class="inv-btn-verre" data-absent title="Article cherché mais pas trouvé ici : compté à 0, il reste dans la liste">Absent (0)</button>${l ? '<button type="button" class="inv-btn-verre" data-ajouter>Ajouter au comptage</button>' : ''}
               <button type="submit" class="inv-btn-metal">${l ? 'Remplacer' : 'Valider le comptage'}</button></div>
             ${l ? `<button type="button" class="inv-lien" data-deplacer>⇄ Déplacer vers un autre rayon / étage</button><button type="button" class="inv-lien danger" data-retirer>Retirer cet article (${esc(ou)})</button>` : ''}
-          </form></div>`;
+          </form>${S.creerProduit ? '<button type="button" class="inv-lien" data-nouveau-ouvrir>Ce n’est pas le bon article ? ＋ Créer un nouveau produit</button>' : ''}</div>`;
         const f = zoneArt.querySelector('[data-compte]'); const q = f.n;
         f.querySelector('[data-absent]').addEventListener('click', () => { q.value = '0'; f.requestSubmit(); }); // 18/12/2026 : quantité 0 en un geste
         const fcb = zoneArt.querySelector('[data-cb]');
@@ -687,15 +687,17 @@
       const chercher = async (q) => {
         zoneArt.innerHTML = ''; zoneChoix.innerHTML = '<p class="inv-vide">Recherche…</p>';
         let r = []; try { r = await S.chercher(q); } catch (err) { zoneChoix.innerHTML = `<div class="inv-choix vide"><p>${esc(err.message)}</p></div>`; return; }
+        dernierQ = q;
         if (r.length === 1) return montrer(r[0]);
         cache = r;
-        dernierQ = q;
         const ajout = S.creerProduit ? `<button type="button" class="inv-btn-metal" data-nouveau-ouvrir>＋ Ajouter cette référence au catalogue</button>` : '';
-        zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}${S.creerProduit ? '<button type="button" class="inv-lien" data-nouveau-ouvrir>Pas dans la liste ? Ajouter l’article au catalogue</button>' : ''}</div>`
+        zoneChoix.innerHTML = r.length ? `<div class="inv-choix"><p>${r.length} articles trouvés : choisissez.</p>${r.map((p, i) => `<button type="button" data-choisir="${i}"><b>${esc(p.ref)}</b> ${esc(p.libelle || '')}<small>stock ${nb(p.stock)}</small></button>`).join('')}${S.creerProduit ? '<button type="button" class="inv-btn-metal" data-nouveau-ouvrir>＋ Créer un nouveau produit</button>' : ''}</div>`
           : `<div class="inv-choix vide"><p>Aucun article pour « ${esc(q)} ». ${S.creerProduit ? 'Ajoutez-le au catalogue (nom, référence, code-barres) pour le compter :' : 'Vérifiez le code ou créez l’article dans le CRM (Catalogue › Nouveau produit).'}</p>${ajout}</div>`;
         if (!r.length && !S.creerProduit) focus();
       };
       // Ajouter au catalogue un article introuvable (18/12/2026) : nom, référence, code-barres ; puis il s'ouvre pour être compté.
+      // 22/12/2026 (« même si on trouve une référence proche, je veux la possibilité de créer un nouveau produit quand même ») :
+      // proposé partout : bas des suggestions, liste des articles trouvés, article ouvert. dernierQ = ce qui a été tapé ou scanné.
       let dernierQ = '';
       const formNouveau = () => { const q = String(dernierQ || champ.value || '').trim(); const estCb = /^\d{8,14}$/.test(q.replace(/\s/g, ''));
         zoneArt.innerHTML = '';
@@ -740,30 +742,33 @@
         let l = []; try { l = await S.suggestions(texte); } catch { l = []; }
         if (n !== demande || champ.value !== texte) return; // une frappe plus récente est en cours
         proposes = l; choix = -1; relire();
-        if (!proposes.length) { sugg.hidden = true; sugg.innerHTML = ''; champ.setAttribute('aria-expanded', 'false'); return; }
+        if (!proposes.length && !S.creerProduit) { sugg.hidden = true; sugg.innerHTML = ''; champ.setAttribute('aria-expanded', 'false'); return; }
         sugg.innerHTML = proposes.map((p, i) => { const deja = x.lignes.find((y) => y.produit === p.id);
           return `<button type="button" role="option" aria-selected="false" data-sugg-i="${i}" tabindex="-1">${p.image && /^(data:image|https?:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="">` : '<span class="inv-sugg-i">▣</span>'}
             <span class="inv-sugg-n"><b>${esc(p.ref)}</b><small>${esc(p.libelle || '')}${p.code_barres ? ` · ${esc(p.code_barres)}` : ''}</small></span>
-            <span class="inv-sugg-s"><b>${nb(p.stock)}</b><small>${deja ? `compté ${nb(deja.compte)}` : 'en stock'}</small></span></button>`; }).join('');
+            <span class="inv-sugg-s"><b>${nb(p.stock)}</b><small>${deja ? `compté ${nb(deja.compte)}` : 'en stock'}</small></span></button>`; }).join('')
+          + (S.creerProduit ? `<button type="button" class="inv-sugg-neuf" data-sugg-nouveau tabindex="-1"><span class="inv-sugg-i">＋</span><span class="inv-sugg-n"><b>Créer un nouveau produit</b><small>« ${esc(texte.trim())} »</small></span></button>` : '');
         sugg.hidden = false; champ.setAttribute('aria-expanded', 'true');
       };
-      const prendre = (i) => { const p = proposes[i]; if (!p) return; fermerSugg(); champ.value = p.ref; montrer(p); };
-      champ.addEventListener('input', () => { clearTimeout(minuterie); zoneChoix.innerHTML = ''; if (champ.value.trim().length < 2) { fermerSugg(); return; } minuterie = setTimeout(majSugg, 160); });
+      const prendre = (i) => { const p = proposes[i]; if (!p) return; fermerSugg(); dernierQ = champ.value; champ.value = p.ref; montrer(p); };
+      champ.addEventListener('input', () => { clearTimeout(minuterie); dernierQ = ''; zoneChoix.innerHTML = ''; if (champ.value.trim().length < 2) { fermerSugg(); return; } minuterie = setTimeout(majSugg, 160); });
       champ.addEventListener('keydown', (e) => {
         if (sugg.hidden) return;
+        if (!proposes.length && e.key !== 'Escape') return;
         if (e.key === 'ArrowDown') { e.preventDefault(); choix = (choix + 1) % proposes.length; surligner(); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); choix = choix <= 0 ? proposes.length - 1 : choix - 1; surligner(); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermerSugg(); }
         else if (e.key === 'Enter' && choix >= 0) { e.preventDefault(); prendre(choix); }
       });
       sugg.addEventListener('mousedown', (e) => e.preventDefault()); // garder le champ actif pendant le clic
-      sugg.addEventListener('click', (e) => { const b = e.target.closest('[data-sugg-i]'); if (b) prendre(+b.dataset.suggI); });
+      sugg.addEventListener('click', (e) => { if (e.target.closest('[data-sugg-nouveau]')) { fermerSugg(); dernierQ = champ.value; formNouveau(); return; } const b = e.target.closest('[data-sugg-i]'); if (b) prendre(+b.dataset.suggI); });
       champ.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== champ) fermerSugg(); }, 150));
       form.addEventListener('submit', (e) => { e.preventDefault(); fermerSugg(); if (champ.value.trim()) chercher(champ.value); });
       zoneChoix.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) { formNouveau(); return; } const b = e.target.closest('[data-choisir]'); if (b && cache[+b.dataset.choisir]) montrer(cache[+b.dataset.choisir]); });
+      zoneArt.addEventListener('click', (e) => { if (e.target.closest('[data-nouveau-ouvrir]')) formNouveau(); });
       // Code-barres d'une carte touché (17/12/2026, demande : « quand j'appuie sur le code-barres j'aimerais pouvoir le modifier ») :
       // l'article s'ouvre avec le champ du code-barres prêt à être rescanné (douchette) ou tapé.
-      const ouvrirCb = async (pid) => { const [p] = await S.produits([pid]); if (p) { montrer(p, { cb: true }); zoneArt.scrollIntoView({ block: 'nearest' }); } };
+      const ouvrirCb = async (pid) => { const [p] = await S.produits([pid]); if (p) { dernierQ = ''; champ.value = ''; montrer(p, { cb: true }); zoneArt.scrollIntoView({ block: 'nearest' }); } };
       // Déplacer (18/12/2026) : un article (carte ou fiche ouverte) ou tout un étage, vers un autre rayon / étage.
       const deplacer = (pid, e1, nom) => { relire(); fenetreDeplacer(el, x, 'Déplacer l’article', `<b>${esc(nom)}</b><br>compté dans le rayon ${esc(rayon)}${+e1 ? `, étage ${+e1}` : ' (sans étage)'}. Où le ranger ?`, rayon, +e1 || etage, async (r2, e2) => {
         try { const res = await S.modifier((d) => appliquerDeplacement(d, id, pid, rayon, +e1, r2, e2)); relire();
