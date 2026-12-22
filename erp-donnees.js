@@ -419,6 +419,24 @@
     db.evenements.unshift({ id: D.id('ev'), d: o.d || D.maintenant(), par: o.par || D.MOI, tiers: o.tiers || null, objet: o.objet || null, titre, texte: o.texte || '', type: o.type || 'auto' });
     if (db.evenements.length > 600) db.evenements.length = 600;
   };
+  // Encours détaillé d'un client (23/11/2026, règles expliquées dans js/erp-encours.js).
+  const SEUIL_PROCHE = 0.8;
+  const jours = (a, b) => Math.floor((new Date(String(b).slice(0, 10) + 'T12:00:00') - new Date(String(a).slice(0, 10) + 'T12:00:00')) / 864e5);
+  D.encoursDetail = (db, tiersId, o = {}) => {
+    const t = D.tiers(db, tiersId) || {}; const auj = D.auj();
+    const impayees = (db.factures || []).filter((f) => f.tiers === tiersId && !f.payee);
+    const echues = impayees.filter((f) => f.echeance && f.echeance < auj);
+    const cmds = (db.commandes || []).filter((c) => c.tiers === tiersId && D.commandeNonFacturee(c) && c.id !== o.sauf);
+    const echu = D.arrondi(echues.reduce((s, f) => s + D.ttc(f), 0));
+    const factures = D.arrondi(impayees.reduce((s, f) => s + D.ttc(f), 0));
+    const commandes = D.arrondi(cmds.reduce((s, c) => s + D.ttc(c), 0));
+    const total = D.arrondi(factures + commandes); const max = +t.encours_max || 0;
+    const retard = echues.length ? Math.max(...echues.map((f) => jours(f.echeance, auj))) : 0;
+    const pct = max ? total / max : 0;
+    return { total, factures, echu, nonEchu: D.arrondi(factures - echu), commandes, max, dispo: max ? D.arrondi(max - total) : null, pct,
+      retard, nbRetard: echues.length, nbFactures: impayees.length, nbCommandes: cmds.length,
+      statut: !max ? (echues.length ? 'retard' : 'sans') : total > max ? 'depasse' : pct >= SEUIL_PROCHE ? 'proche' : echues.length ? 'retard' : 'ok' };
+  };
   D.toucher = (o) => { o.modifie = D.maintenant(); };
   // Client = au moins une commande (17/12/2026, demande : « tous les clients qui n'ont pas de commande considère cela comme un
   // prospect, il passe en client uniquement ceux avec une commande »). Commande brouillon ou annulée = pas une commande.

@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.302"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.303"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1055,8 +1055,8 @@
     const niveaux = ['Prix net']; const niv = Math.max(1, +t.niveau || 1);
     const carteDoc = (d) => { const e = ETAT_DOC_TXT(d); const l = d.lignes || []; const pieces = l.reduce((s, x) => s + (+x.qte || 0), 0);
       return `<button type="button" class="carte-doc" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${photoDoc(d)}<span class="txt"><b>${esc(d.ref)}</b><small>${esc((l[0] || {}).desc || d._t)} · ${l.length} article${l.length > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><small class="disc">${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''}${d.auteur ? ' · ' + esc(String(d.auteur).split(' ')[0]) : ''}</small></span><span class="droite"><span class="etat ${e[1]}">${esc(e[0])}</span><b>${euros(htD(d))}</b></span></button>`; };
-    return `<header class="entete fiche-entete"><div class="gauche"><button type="button" class="retour" data-aller="clients" aria-label="Retour">${ico('retour', 20, 2.2)}</button><span class="avatar-carre">${avatarTiers(t, 76)}</span><div class="nom"><h1>${esc(t.nom)}</h1><div class="sous"><span class="pastille neutre">${t.prospect && !t.client ? 'Prospect' : 'Client'}</span>${esc([[t.cp, t.ville].filter(Boolean).join(' '), t.code_client].filter(Boolean).join(' · '))}</div></div></div>
-        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
+    return `<header class="entete fiche-entete"><div class="gauche"><button type="button" class="retour" data-aller="clients" aria-label="Retour">${ico('retour', 20, 2.2)}</button><span class="avatar-carre">${avatarTiers(t, 76)}</span><div class="nom"><h1>${esc(t.nom)}</h1><div class="sous"><span class="pastille neutre">${t.prospect && !t.client ? 'Prospect' : t.client ? 'Client' : 'Simple tiers'}</span>${esc([[t.cp, t.ville].filter(Boolean).join(' '), t.code_client].filter(Boolean).join(' · '))}</div></div></div>
+        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-verifier-tiers="${esc(t.id)}">${ico('cherche', 18)}Vérifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
       <div class="grille fiche-client">
         <section class="widget w-encours"><div class="tete"><h2>Encours</h2></div><div class="centre">${anneauSVG(plafond ? (encours / plafond) * 100 : 0, euros(encours), '', 150, 'anneau-encours')}<small>${plafond ? `Plafond ${euros(plafond)}` : 'Sans plafond'}</small></div></section>
         <section class="widget w-annee"><div class="tete"><h2>Cette année</h2></div><b class="gros">${euros(ca)}</b><small class="sous">${m && !margeCachee ? `Marge ${euros(m.ht - m.cout)}${m.cout > 0 ? ` · coef. ${(m.ht / m.cout).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}` : ''}` : 'CA HT des commandes'}</small>
@@ -2516,6 +2516,60 @@
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
+  // ---------- vérifier un tiers (22/12/2026) : mêmes règles que le PC (app/js/verif-tiers.js), une fiche à la fois ----------
+  function feuilleVerif(id) {
+    const D = window.FMDERP; const V = D.verif; const db = S.crm; const t = tiersDe(id); if (!t || !db) { toast('Fiche introuvable.'); return; }
+    ['tiers', 'commandes', 'propositions', 'factures', 'achats'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
+    const x = V.etat(db, V.indexer(db), t); const e = x.encours; const nat = V.natureDe(t);
+    const refus = (k) => (k === nat ? '' : t.fournisseur && (k === 'client' || k === 'tiers') ? 'Retirer « fournisseur » se fait sur le PC.' : V.refusNature(db, t, k));
+    const etatEnc = { depasse: 'Plafond dépassé', proche: 'Proche du plafond', retard: 'Factures en retard', ok: 'Dans le plafond', sans: 'Sans plafond' }[e.statut];
+    ouvrirFeuille(`<h3>Vérifier ${esc(t.nom)}</h3>
+      <form class="form-tiers form-verif" data-form-verif="${esc(id)}">
+      <p class="aide">${x.verifie ? `Vérifié le ${new Date(t.verif.d).toLocaleDateString('fr-FR')}${t.verif.par ? ` par ${esc(t.verif.par)}` : ''}.` : 'Jamais vérifié.'} Rien ne change tant que vous n’avez pas validé.</p>
+      <h4>Client ou simple tiers ?</h4>
+      <div class="vt-nat" role="radiogroup" aria-label="Nature">${V.NATURES.map(([k, l, a]) => { const r = refus(k); return `<label class="${r ? 'bloque' : ''}"><input type="radio" name="nature" value="${k}"${k === nat ? ' checked' : ''}${r ? ' disabled' : ''}><span><b>${esc(l)}</b><small>${esc(r || a)}</small></span></label>`; }).join('')}</div>
+      <h4>Doublons</h4>
+      ${x.doublons.length ? x.doublons.slice(0, 8).map((d) => `<label class="vt-dbl"><input type="checkbox" data-pas-doublon="${esc(d.t.id)}"><span><b>${esc(d.t.nom)}</b><small>${esc([d.t.code_client || d.t.code_fourn, [d.t.cp, d.t.ville].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</small><small>${esc(V.NIVEAUX[d.niveau][1])} : ${esc(d.raisons.join(', '))}</small></span></label>`).join('') + '<p class="aide">Cochez ceux qui ne sont pas des doublons.</p>' : '<p class="aide">Aucune autre fiche avec le même SIRET, nom, e-mail ou téléphone.</p>'}
+      <h4>Encours</h4>
+      <p class="vt-enc"><b>${euros(e.total)}</b> ${e.max ? `sur ${euros(e.max)} · ` : ''}${esc(etatEnc)}${e.echu ? `<br>En retard : ${euros(e.echu)}, jusqu’à ${e.retard} jours` : ''}</p>
+      <label class="champ">Encours autorisé (€)<input name="encours_max" type="number" min="0" step="any" inputmode="decimal" value="${esc(+t.encours_max || '')}" placeholder="Pas de plafond"></label>
+      <h4>Catégorie</h4>
+      <label class="champ">SIRET<input name="siret" inputmode="numeric" value="${esc(t.siret || '')}" placeholder="14 chiffres" maxlength="20"></label>
+      <button type="button" class="btn-verre" data-verif-chercher>${ico('cherche', 18)}Chercher le code APE</button>
+      <p class="aide" data-verif-etat role="status"></p><div class="vt-res" data-verif-choix></div>
+      <label class="champ">Code APE / NAF<input name="naf" value="${esc(t.naf || '')}" placeholder="Ex. : 43.21A" maxlength="8" autocapitalize="characters"></label>
+      <label class="champ">Catégorie d’activité<select name="categorie">${optionsSel([['', 'À choisir…'], ...V.CATEGORIES], t.categorie || x.propose)}</select></label>
+      <button class="btn-metal" type="submit">Valider la vérification</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
+    const f = app.querySelector('[data-form-verif]'); if (document.activeElement && f.contains(document.activeElement)) document.activeElement.blur();
+    S.verif = { id, liste: [], plus: null, choisie: !!t.categorie };
+  }
+  const majVerif = (f) => { const V = window.FMDERP.verif; const t = tiersDe(f.dataset.formVerif) || {}; const p = V.proposer({ type: t.type, naf: f.naf.value }); if (p && !S.verif.choisie) f.categorie.value = p; };
+  function prendreVerif(f, c) {
+    f.siret.value = c.siret; f.naf.value = c.naf; S.verif.plus = c; f.querySelector('[data-verif-choix]').innerHTML = '';
+    f.querySelector('[data-verif-etat]').textContent = `${c.ferme ? '⚠ Établissement FERMÉ. ' : ''}${[c.nom, c.cp, c.ville].filter(Boolean).join(' · ')}`; majVerif(f);
+  }
+  async function chercherVerif(f, b) {
+    const Si = window.FMDSiret; const t = tiersDe(f.dataset.formVerif) || {}; const n = Si.nettoyer(f.siret.value); const info = f.querySelector('[data-verif-etat]');
+    if (!n && t.type === 'Particulier') { info.textContent = 'Particulier : pas de recherche dans l’annuaire des entreprises.'; return; }
+    b.disabled = true; info.textContent = 'Recherche dans la base Sirene…';
+    const r = n ? await Si.chercher(n) : await Si.chercherNom(t.nom, t.cp); b.disabled = false; if (!f.isConnected) return;
+    if (!r.ok) { info.textContent = r.message; return; }
+    if (r.champs) { prendreVerif(f, r.champs); return; }
+    S.verif.liste = r.liste; info.textContent = 'Laquelle est-ce ?';
+    f.querySelector('[data-verif-choix]').innerHTML = r.liste.map((c, i) => `<button type="button" class="btn-verre" data-verif-c="${i}"><span><b>${esc(c.nom)}</b><small>${esc([c.adresse, c.cp, c.ville].filter(Boolean).join(' '))}${c.ferme ? ' · fermé' : ''}</small><small>${esc(c.naf ? `APE ${c.naf}` : 'Pas de code APE')}</small></span></button>`).join('');
+  }
+  async function enregistrerVerif(f) {
+    const V = window.FMDERP.verif; const id = f.dataset.formVerif; const t = tiersDe(id); if (!t) throw new Error('fiche introuvable'); const ch = {};
+    const nature = (f.querySelector('[name="nature"]:checked') || {}).value; if (nature && nature !== V.natureDe(t)) ch.nature = nature;
+    const naf = V.normNaf(f.naf.value); if (f.naf.value.trim() && !naf) throw new Error('code APE illisible (exemple : 43.21A)'); if (naf !== V.normNaf(t.naf)) ch.naf = naf;
+    const siret = window.FMDSiret.nettoyer(f.siret.value); if (f.siret.value !== (t.siret || '')) { if (siret && siret.length !== 14) throw new Error('le SIRET doit faire 14 chiffres'); ch.siret = siret; if (siret) ch.siren = siret.slice(0, 9); }
+    const c = S.verif.plus; if (c && c.siret === siret) { if (!t.siren) ch.siren = c.siren; if (!t.tva_num) ch.tva_num = c.tva_num; }
+    if (f.categorie.value !== (t.categorie || '')) ch.categorie = f.categorie.value;
+    const max = Math.max(0, parseFloat(f.encours_max.value) || 0); if (max !== (+t.encours_max || 0)) ch.encours_max = max;
+    ch.pas_doublon = [...f.querySelectorAll('[data-pas-doublon]:checked')].map((x) => x.dataset.pasDoublon);
+    const auteur = nomDe(S.profil);
+    await modifierCRM((db) => { ['commandes', 'propositions', 'factures', 'achats'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; }); db.compteurs = db.compteurs || {}; return V.valider(db, id, ch, auteur); });
+  }
   function feuilleMessage(m) {
     const mien = m.de === moi();
     ouvrirFeuille(`<h3>Message</h3>${m.texte ? '<button class="btn-verre" type="button" data-copier="' + m.id + '">Copier le texte</button>' : ''}<button class="btn-verre" type="button" data-masquer="${m.id}">Supprimer pour moi</button>${mien ? `<button class="btn-verre danger" type="button" data-supprimer="${m.id}">Supprimer pour tout le monde</button>` : ''}<button class="btn-verre" type="button" data-fermer>Annuler</button>`);
@@ -2560,6 +2614,9 @@
     if (t.closest('[data-nouveau-devis]')) { nouveauDevis(t.closest('[data-nouveau-devis]').dataset.nouveauDevis || null); return; }
     if (t.closest('[data-nouvelle-commande]')) { nouveauDevis(t.closest('[data-nouvelle-commande]').dataset.nouvelleCommande || null, 'cmd'); return; }
     const nt = t.closest('[data-nouveau-tiers]'); if (nt) { feuilleTiers(null, nt.dataset.nouveauTiers, nt.hasAttribute('data-pour-devis')); return; }
+    const vt = t.closest('[data-verifier-tiers]'); if (vt) { feuilleVerif(vt.dataset.verifierTiers); return; }
+    const vc = t.closest('[data-verif-chercher]'); if (vc) { chercherVerif(vc.closest('form'), vc); return; }
+    const vr = t.closest('[data-verif-c]'); if (vr) { prendreVerif(vr.closest('form'), S.verif.liste[+vr.dataset.verifC]); return; }
     const mt = t.closest('[data-modifier-tiers]'); if (mt) { feuilleTiers(mt.dataset.modifierTiers); return; }
     const cnat = t.closest('[data-clients-nat]'); if (cnat) { S.clientsNat = cnat.dataset.clientsNat; rendre(true); return; }
     const dfl = t.closest('[data-docs-filtre]'); if (dfl) { S.docsFiltre = dfl.dataset.docsFiltre; rendre(true); return; }
@@ -2670,6 +2727,12 @@
       catch (er) { b.disabled = false; b.textContent = lib; toast('Non enregistré : ' + er.message); }
       return;
     }
+    if (f.matches('[data-form-verif]')) {
+      const b = f.querySelector('[type=submit]'); if (b.disabled) return; const lib = b.textContent; b.disabled = true; b.textContent = 'Enregistrement…';
+      try { await enregistrerVerif(f); S.feuille = null; rendre(true); toast('Tiers vérifié (visible aussi sur le PC).'); }
+      catch (er) { b.disabled = false; b.textContent = lib; toast('Non enregistré : ' + er.message); }
+      return;
+    }
     if (f.matches('[data-form-tiers]')) {
       const b = f.querySelector('[type=submit]'); if (b.disabled) return; const lib = b.textContent; b.disabled = true; b.textContent = 'Enregistrement…';
       try {
@@ -2687,6 +2750,7 @@
       S.feuille = null; await chargerTaches(); rendre(); toast('Tâche ajoutée.'); return;
     }
   });
+  app.addEventListener('input', (e) => { const f = e.target.closest('[data-form-verif]'); if (!f || !S.verif) return; if (e.target.name === 'categorie') S.verif.choisie = !!e.target.value; else if (e.target.name === 'naf') majVerif(f); });
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.profil && ROUTES.test(h) && h !== 'devis' && h !== S.route) aller(h); });
   // Barre des modules cachée pendant la saisie (16/12/2026, bug : « la barre de dessous avec les modules se met au-dessus du
   // clavier numérique et me gêne la vision ») : écran tactile + champ de saisie actif → classe « clavier » sur <body>.
