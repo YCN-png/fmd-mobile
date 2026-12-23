@@ -95,6 +95,11 @@
   D.cout = (db, doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.paLigne(db, l) * (+l.qte || 0), 0));
   // Commande client : « Facturée » dès qu'une facture a été créée depuis elle (20 nov. 2026) ; d.etat garde la livraison
   // (validée / en cours / livrée) pour le stock et le bouton « Classer livrée ».
+  // Commande client : Commandée → En préparation → Colis prêt → Retirée / Livrée (23/12/2026, demande : même suivi que sur la boutique).
+  // « Colis prêt » = date d.colis_pret, l'état reste « en_cours » : ni le stock ni la facturation ne changent.
+  D.colisPret = (c) => !!c.colis_pret && c.etat === 'en_cours';
+  D.etapesCommande = (c) => ['Commandée', 'En préparation', 'Colis prêt', /retrait/i.test(c.expedition || '') ? 'Retirée' : 'Livrée'];
+  D.etapeCommande = (c) => ({ validee: 1, en_cours: D.colisPret(c) ? 3 : 2, livree: 4, facturee: 4 }[c.etat] || 0);
   D.etatCommande = (c) => (c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
   // Commandes à facturer (facturation de fin de mois) : validées, en cours ou livrées, sans facture
   D.commandeNonFacturee = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((l) => l.type === 'fact');
