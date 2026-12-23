@@ -186,7 +186,7 @@
     const l = x.lignes.find((y) => y.produit === produitId); aRevoir(x, l);
     if (etage && l && l.places && l.places[rayon]) { const e = String(etage); // retrait d'un seul étage
       const reste = Object.keys(l.places[rayon]).some((k) => k !== e && vu(l.places[rayon][k])) || Object.keys(l.rayons || {}).some((r) => r !== rayon && vu(l.rayons[r]));
-      if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; l.rayons[rayon] = somme(l.places[rayon]); if (!aCles(l.places[rayon])) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
+      if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; oublierOrdre(l, rayon, e); l.rayons[rayon] = somme(l.places[rayon]); if (!aCles(l.places[rayon])) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
     if (rayon && l && l.rayons && Object.keys(l.rayons).some((r) => r !== rayon && vu(l.rayons[r]))) { delete l.rayons[rayon]; l.compte = somme(l.rayons); }
     else x.lignes = x.lignes.filter((y) => y.produit !== produitId);
     D.toucher(x); }
@@ -292,7 +292,7 @@
     if (r1 === r2 && s1 === s2) throw new Error('Choisissez un autre rayon ou un autre étage.');
     let q;
     if (s1) { if (!(l.places && l.places[r1] && vu(l.places[r1][s1]))) throw new Error('Article pas compté à cet étage (déjà déplacé ?).');
-      q = +l.places[r1][s1]; delete l.places[r1][s1]; if (l.pos) delete l.pos[r1 + '|' + s1];
+      q = +l.places[r1][s1]; delete l.places[r1][s1]; if (l.pos) delete l.pos[r1 + '|' + s1]; oublierOrdre(l, r1, s1);
       l.rayons[r1] = somme(l.places[r1]); if (!aCles(l.places[r1])) { delete l.rayons[r1]; delete l.places[r1]; }
     } else { // compté dans le rayon avant les étages
       const dansEt = l.places && l.places[r1] ? somme(l.places[r1]) : 0; q = D.arrondi((+l.rayons[r1] || 0) - dansEt);
@@ -303,7 +303,7 @@
     if (!l.places) l.places = {};
     if (!l.places[r2]) l.places[r2] = +l.rayons[r2] > 0 ? { 1: +l.rayons[r2] } : {};
     l.places[r2][s2] = D.arrondi((+l.places[r2][s2] || 0) + q);
-    if (!l.pos) l.pos = {}; l.pos[r2 + '|' + s2] = quand || D.maintenant(); // déplacé = posé à droite des autres
+    if (!l.pos) l.pos = {}; l.pos[r2 + '|' + s2] = quand || D.maintenant(); oublierOrdre(l, r2, s2); // déplacé = posé à droite des autres
     l.rayons[r2] = somme(l.places[r2]); l.compte = somme(l.rayons); aRevoir(x, l, r1);
     D.toucher(x); return { qte: q, ligne: l };
   }
@@ -317,11 +317,31 @@
   }
   // Articles d'un étage, de gauche à droite (ordre de saisie à cet étage : la dernière saisie à la fin, 18/12/2026).
   const articlesEtage = (x, r, e) => x.lignes.filter((l) => l.places && l.places[r] && vu(l.places[r][e]))
-    .sort((a, b) => rangSaisie(a, r, e).localeCompare(rangSaisie(b, r, e)));
+    .sort((a, b) => rang(a, r, e) - rang(b, r, e) || rangSaisie(a, r, e).localeCompare(rangSaisie(b, r, e)));
   // Article compté à un seul endroit : sa dernière saisie (l.d) — corrige aussi les comptages faits avant le 18/12/2026, rangés
   // à leur 1re saisie. Sinon : dernière saisie à cet étage (l.pos).
   const rangSaisie = (l, r, e) => { const seul = Object.keys(l.rayons || {}).filter((k) => vu(l.rayons[k])).length === 1 && Object.keys((l.places || {})[r] || {}).filter((k) => vu(l.places[r][k])).length === 1;
     const p = (l.pos || {})[r + '|' + e]; return String(seul ? (p && p > (l.d || '') ? p : l.d || p || '') : p || l.d || ''); };
+  // Ordre choisi à la main (23/12/2026, demande : « en restant appuyé sur un produit je peux le déplacer où je veux dans l'étage ») :
+  // ligne.ordre = { 'A01|1': rang }, même échelle que la date de saisie (ms). Un article rangé à la main garde sa place même s'il
+  // est recompté ; un nouvel article (sans ordre) arrive à la fin.
+  const rang = (l, r, e) => { const o = (l.ordre || {})[r + '|' + e]; return vu(o) ? +o : Date.parse(rangSaisie(l, r, e)) || 0; };
+  const oublierOrdre = (l, r, e) => { if (l.ordre) { delete l.ordre[r + '|' + e]; if (!aCles(l.ordre)) delete l.ordre; } };
+  // Pose l'article juste après « apres », sinon juste avant « avant » (articles voisins à l'écran), sinon à la fin de l'étage.
+  // Les quantités, le stock et les rayons validés ne changent pas. Seules les lignes dont le rang change sont modifiées.
+  function appliquerOrdre(db, invId, r, e, produitId, apres, avant) {
+    const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    const ls = articlesEtage(x, r, String(e)); const l = ls.find((y) => y.produit === produitId);
+    if (!l) throw new Error('Article pas compté à cet étage (déjà déplacé ?).');
+    const reste = ls.filter((y) => y !== l); const ia = reste.findIndex((y) => y.produit === apres); const iv = reste.findIndex((y) => y.produit === avant);
+    const i = ia >= 0 ? ia + 1 : iv >= 0 ? iv : reste.length; const suite = [...reste.slice(0, i), l, ...reste.slice(i)];
+    const rangs = suite.map((y) => rang(y, r, e)); const g = i > 0 ? rangs[i - 1] : null; const d = i < reste.length ? rangs[i + 1] : null;
+    if (ls.length > 1) rangs[i] = g == null ? d - 1000 : d == null ? g + 1 : (g + d) / 2;
+    // Rangs égaux ou trop serrés : tout l'étage est renuméroté, en finissant au plus grand rang connu.
+    if (rangs.some((v, k) => k && v - rangs[k - 1] < 0.01)) { const fin = Math.max(...rangs); rangs.forEach((_, k) => { rangs[k] = fin - (rangs.length - 1 - k) * 1000; }); }
+    suite.forEach((y, k) => { const c = r + '|' + e; if (!y.ordre || y.ordre[c] !== rangs[k]) y.ordre = { ...(y.ordre || {}), [c]: rangs[k] }; });
+    D.toucher(x); return suite.map((y) => y.produit);
+  }
   const casePos = (x, r, e, pid) => Math.max(1, articlesEtage(x, r, String(e)).findIndex((l) => l.produit === pid) + 1);
   // db.produits doit contenir les articles comptés (ils sont modifiés : stock, flux, inv).
   function finir(db, x) {
@@ -710,7 +730,10 @@
             ${dep ? `<span class="inv-carte-dep" role="button" tabindex="0" data-dep="${esc(l.produit)}" data-dep-e="${+e || 0}" title="Déplacer vers un autre rayon ou un autre étage">⇄ Déplacer</span>` : ''}
             ${total ? `<span class="inv-carte-p"><span>Logiciel ${nb(l.theo)}</span><span class="inv-ecart ${ecart < 0 ? 'moins' : ecart > 0 ? 'plus' : 'juste'}">${ecart ? signe(ecart) : '='}</span></span><small class="inv-carte-d">${esc(l.par || '')} · ${heure(l.d)}${ou ? ` · ${esc(ou)}` : ''}</small>` : ''}</span></button>`; };
 
+      // Article tenu par un appui long, puis ordres en cours d'envoi : la vue affichée n'est pas redessinée pendant ce temps.
+      let glisse = null; let envois = 0; let vueAffichee = '';
       const dessinerComptes = () => {
+        const vue = tout ? '*' : rayon; if (glisse || (envois && vue === vueAffichee)) return; vueAffichee = vue;
         relire();
         el.querySelector('[data-nb]').textContent = nb(x.lignes.length);
         dessinerRayons();
@@ -722,7 +745,7 @@
         if (!tout) { // vue par étage : chaque étage du haut vers le bas, ses articles de gauche à droite, avec photo
           const N = etagesDe(x, rayon); const sansEtage = ls.filter((l) => !(l.places && aCles(l.places[rayon])));
           const tuile = (l, q, e) => carte(l, q, e, false, true);
-          el.querySelector('[data-comptes]').innerHTML = `<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
+          el.querySelector('[data-comptes]').innerHTML = `${Array.from({ length: N }, (_, k) => articlesEtage(x, rayon, String(k + 1)).length).some((n) => n > 1) ? '<p class="inv-aide inv-aide-ordre">Restez appuyé sur un article, puis glissez-le à sa place dans l’étage.</p>' : ''}<div class="inv-etagere">${Array.from({ length: N }, (_, k) => k + 1).map((e) => { const a = articlesEtage(x, rayon, String(e));
             return `<section class="inv-etage${e === etage ? ' actif' : ''}"><h4><button type="button" class="inv-lien" data-etage-vue="${e}">Étage ${e}${e === 1 && N > 1 ? ' · haut' : e === N && N > 1 ? ' · bas' : ''}</button><small>${a.length ? `${a.length} article${a.length > 1 ? 's' : ''}` : 'rien de compté'}</small>${a.length ? `<button type="button" class="inv-lien inv-dep-tout" data-dep-tout="${e}" title="Déplacer tous les articles de cet étage">⇄ Déplacer l’étage</button>` : ''}</h4>
               <div class="inv-etage-l inv-cartes">${a.map((l) => tuile(l, l.places[rayon][e], e)).join('') || '<span class="inv-etage-vide">—</span>'}</div></section>`; }).join('')}
             ${sansEtage.length ? `<section class="inv-etage"><h4>Sans étage<small>comptés avant les étages</small><button type="button" class="inv-lien inv-dep-tout" data-dep-tout="0" title="Ranger ces articles dans un étage">⇄ Déplacer</button></h4><div class="inv-etage-l inv-cartes">${sansEtage.map((l) => tuile(l, l.rayons[rayon], 0)).join('')}</div></section>` : ''}</div>`;
@@ -928,6 +951,49 @@
         const b = e.target.closest('[data-voir]'); if (!b) return; if (b.dataset.voirEtage && +b.dataset.voirEtage !== etage) { etage = +b.dataset.voirEtage; try { localStorage.setItem(cleE(rayon), String(etage)); } catch { /* */ } dessinerRayons(); dessinerComptes(); }
         const [p] = await S.produits([b.dataset.voir]); if (p) { montrer(p); zoneArt.scrollIntoView({ block: 'nearest' }); } });
 
+      // Appui long sur une carte (23/12/2026) : l'article suit le doigt ou la souris et se pose où on veut dans SON étage.
+      const comptes = el.querySelector('[data-comptes]'); let appui = null; let clicBloque = 0;
+      const lacherAppui = () => { if (appui) { clearTimeout(appui.t); ecouterGeste(false); } appui = null; };
+      const defileur = (n) => { for (let p = n.parentElement; p; p = p.parentElement) { if (p.scrollHeight > p.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(p).overflowY)) return p; } return document.scrollingElement; };
+      const prendreCarte = () => { const { c, px, py, pid, id: appuiId } = appui; appui = null; if (!c.isConnected) { ecouterGeste(false); return; } const b = c.getBoundingClientRect();
+        const f = c.cloneNode(true); f.className += ' inv-fantome'; f.removeAttribute('data-voir'); f.setAttribute('aria-hidden', 'true'); f.style.width = b.width + 'px'; f.style.height = b.height + 'px';
+        comptes.appendChild(f); try { comptes.setPointerCapture(appuiId); } catch { /* */ } c.classList.add('inv-place'); document.documentElement.classList.add('inv-glisse');
+        glisse = { c, f, pid, rayon, etage: +c.dataset.voirEtage, liste: c.parentElement, dx: px - b.left, dy: py - b.top, px, py, avant: c.nextElementSibling, def: defileur(comptes) };
+        if (navigator.vibrate) try { navigator.vibrate(30); } catch { /* */ }
+        suivre(); glisse.image = requestAnimationFrame(defiler); };
+      const suivre = () => { const g = glisse; g.f.style.transform = 'none'; const o = g.f.getBoundingClientRect(); // origine réelle (un parent peut décaler « fixed »)
+        g.f.style.transform = `translate(${g.px - g.dx - o.left}px, ${g.py - g.dy - o.top}px) scale(1.04)`;
+        const cartes = [...g.liste.children]; const cible = cartes.find((k) => { const b = k.getBoundingClientRect(); return g.px >= b.left && g.px <= b.right && g.py >= b.top && g.py <= b.bottom; });
+        if (cible === g.c) return;
+        if (cible) { g.liste.insertBefore(g.c, cartes.indexOf(cible) < cartes.indexOf(g.c) ? cible : cible.nextSibling); return; }
+        const z = g.liste.getBoundingClientRect(); const der = cartes[cartes.length - 1].getBoundingClientRect(); // vide après le dernier article
+        if (g.px >= z.left && g.px <= z.right && g.py >= der.top && g.py <= z.bottom + 12 && g.px > der.right) g.liste.appendChild(g.c); };
+      // Près du haut ou du bas de l'écran : la page défile toute seule.
+      const defiler = () => { const g = glisse; if (!g) return; if (!el.isConnected) { poser(false); return; }
+        const page = g.def === document.scrollingElement; const b = page ? { top: 0, bottom: innerHeight } : g.def.getBoundingClientRect(); const h = Math.max(b.top, 0) + 70; const s = Math.min(b.bottom, innerHeight) - 70;
+        const v = g.py < h ? -Math.min(14, (h - g.py) / 5) : g.py > s ? Math.min(14, (g.py - s) / 5) : 0;
+        if (v) { g.def.scrollTop += v; suivre(); } g.image = requestAnimationFrame(defiler); };
+      let file = Promise.resolve(); // un ordre à la fois : on peut déjà prendre l'article suivant pendant l'envoi
+      const poser = (ok) => { const g = glisse; if (!g) return; glisse = null; cancelAnimationFrame(g.image); ecouterGeste(false); clicBloque = Date.now() + 400;
+        g.f.remove(); g.c.classList.remove('inv-place'); document.documentElement.classList.remove('inv-glisse');
+        if (!ok) g.liste.insertBefore(g.c, g.avant);
+        const voisin = (n) => (n ? n.dataset.voir : '');
+        if (g.c.nextElementSibling !== g.avant) { const ap = voisin(g.c.previousElementSibling); const av = voisin(g.c.nextElementSibling); envois++;
+          file = file.then(() => S.modifier((d) => appliquerOrdre(d, id, g.rayon, g.etage, g.pid, ap, av))).catch((err) => ctx.notifier(`Ordre pas enregistré : ${err.message}`)).then(() => { envois--; if (el.isConnected) dessinerComptes(); }); }
+        else dessinerComptes(); };
+      comptes.addEventListener('pointerdown', (e) => { if (glisse || e.button || !e.isPrimary) return; lacherAppui(); const c = e.target.closest('.inv-carte[data-voir-etage]'); if (!c || c.parentElement.children.length < 2) return;
+        appui = { c, pid: c.dataset.voir, id: e.pointerId, x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, t: setTimeout(prendreCarte, 400) }; ecouterGeste(true); });
+      const surMouvement = (e) => { if (glisse) { if (e.isPrimary) { glisse.px = e.clientX; glisse.py = e.clientY; suivre(); } return; }
+        if (appui && Math.hypot(e.clientX - appui.x0, e.clientY - appui.y0) > 10) lacherAppui(); }; // la page défile ou la souris passe : pas un appui long
+      const surFin = (e) => { if (!e.isPrimary) return; if (glisse) poser(e.type === 'pointerup'); else lacherAppui(); };
+      const surTouche = (e) => { if (e.key === 'Escape' && glisse) { e.preventDefault(); poser(false); } };
+      // Écoutés sur toute la page, seulement pendant le geste (le doigt peut sortir de la liste).
+      function ecouterGeste(oui) { const m = oui ? 'addEventListener' : 'removeEventListener'; window[m]('pointermove', surMouvement); window[m]('pointerup', surFin); window[m]('pointercancel', surFin); window[m]('keydown', surTouche); }
+      comptes.addEventListener('touchmove', (e) => { if (glisse && e.cancelable) e.preventDefault(); }, { passive: false }); // sinon la page défile sous le doigt
+      comptes.addEventListener('contextmenu', (e) => { if ((glisse || appui) && e.target.closest('.inv-carte')) e.preventDefault(); });
+      comptes.addEventListener('dragstart', (e) => { if (e.target.closest('.inv-carte')) e.preventDefault(); });
+      comptes.addEventListener('click', (e) => { if (glisse || Date.now() < clicBloque) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
       // Caméra (si l'appareil sait lire les codes-barres ; sinon la douchette tape le code + Entrée dans le champ).
       const cam = el.querySelector('[data-camera]');
       if (cam) {
@@ -1034,5 +1100,5 @@
     } };
   };
 
-  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
+  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();
