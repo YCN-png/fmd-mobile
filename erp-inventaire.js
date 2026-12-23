@@ -18,8 +18,8 @@
 //   { id, nom: 'jj/mm/aaaa', date, cree, par, etat: 'en_cours' | 'fini', fini, fini_par, lignes: [ligne], bilan }
 //   ligne = { id: 'l' + produit, produit, ref, libelle, theo (stock du logiciel au moment du comptage), fc (compteurs achats /
 //             ventes à ce moment), compte, d, par ; + à la fin : depart, achats, ventes, autres, ecart, valeur, pa, ajuste }
-// Fin : pour chaque article compté, mouvement de stock « Inventaire » = compté − stock au moment du comptage (ce qui a bougé
-//   depuis le comptage, ventes ou réceptions, reste compté). Repère sur la fiche produit : p.inv = { date, compte, flux } → le
+// Fin : pour chaque article compté, mouvement de stock « Inventaire » qui ramène le stock à : compté + ventes livrées, réceptions
+//   et retours faits depuis le comptage (0.4.321 : une correction à la main faite après le comptage n'est pas ajoutée). Repère sur la fiche produit : p.inv = { date, compte, flux } → le
 //   prochain inventaire calcule les achats / ventes depuis celui-ci (p.flux, compteurs tenus par D.mouvement).
 //   Premier inventaire d'un article : achats = réceptions des commandes fournisseurs, ventes = commandes livrées ; « autres » =
 //   le reste (stock de départ, corrections, retours, magasin 3D) pour que départ + achats − ventes + autres = stock attendu.
@@ -166,7 +166,7 @@
     const autres = (rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && vu(l.rayons[r])) : false)
       || !!(etage && l.places && l.places[rayon] && Object.keys(l.places[rayon]).some((k) => k !== String(etage) && vu(l.places[rayon][k])));
     // Stock déjà corrigé par un rayon validé (p.inv_fait) : retiré de la photo, l'écart reste celui de tout l'inventaire.
-    if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi((+p.stock || 0) - dejaAjuste(p, invId)); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
+    if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi((+p.stock || 0) - dejaAjuste(p, invId)); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0, retour: +(p.flux || {}).retour || 0, avoir: +(p.flux || {}).avoir || 0 }; }
     if (rayon) {
       if (!l.rayons) l.rayons = l.compte != null ? { '—': +l.compte || 0 } : {};
       if (etage) { // par étage : le total du rayon = somme de ses étages
@@ -206,13 +206,17 @@
   // ---------- rayon validé = stock mis à jour (23/12/2026) ----------
   // Demande : « quand on valide un rayon et qu'il passe au vert, affiche un message : voulez-vous vraiment valider le rayon et
   // mettre à jour le stock, car entre-temps on a eu des commandes ; tous les rayons terminés peuvent changer de stock, par
-  // contre ceux qui sont ouverts attendent d'être validés ». Même calcul que « Finir » : on ajoute au stock ACTUEL l'écart
-  // compté − stock au moment du comptage, donc une vente ou une réception faite depuis le comptage reste comptée.
+  // contre ceux qui sont ouverts attendent d'être validés ». Même calcul que « Finir » : stock = compté + ce que les documents
+  // ont fait bouger depuis le comptage (livraisons, réceptions, retours, avoirs : compteurs p.flux − l.fc), jamais sous 0.
+  // Les corrections à la main faites après le comptage ne s'ajoutent PAS (0.4.321) : dans la vraie base, un article à 0 dans le
+  // logiciel mais déjà compté en rayon était remis à +1 ou +2 juste avant sa livraison ; l'ajouter le compterait deux fois.
   // Un article compté dans plusieurs rayons attend que TOUS ces rayons soient validés (sinon son stock serait trop bas).
-  // p.inv_fait = { inv, ajuste } : ce que cet inventaire a déjà corrigé, écrit sur la fiche EN MÊME TEMPS que le stock →
-  // valider deux fois, rouvrir puis revalider ou « Finir » n'ajoutent que la différence, jamais deux fois l'écart.
+  // Le stock est ramené à cette valeur : valider deux fois, rouvrir puis revalider ou « Finir » ne changent rien de plus.
+  // p.inv_fait = { inv, ajuste } : total déjà corrigé par cet inventaire (écrit avec le stock), retiré de la photo si on recompte.
   // x.rayons_stock = { A01: date } : dernière mise à jour du stock par rayon (absent, ou comptage plus récent = à refaire).
   const dejaAjuste = (p, invId) => (p && p.inv_fait && p.inv_fait.inv === invId ? +p.inv_fait.ajuste || 0 : 0);
+  const depuisComptage = (l, p) => { const a = l.fc || {}; const f = p.flux || {}; return D.arrondi(['commande', 'livraison', 'retour', 'avoir'].reduce((t, k) => t + (a[k] == null ? 0 : (+f[k] || 0) - (+a[k] || 0)), 0)); };
+  const stockCible = (l, p) => Math.max(0, D.arrondi((+l.compte || 0) + depuisComptage(l, p)));
   const rayonsDe = (l) => Object.keys((l && l.rayons) || {}).filter((r) => vu(l.rayons[r]));
   function oublierStock(x, rs) { if (!x.rayons_stock || !rs.some((r) => x.rayons_stock[r])) return; const s = { ...x.rayons_stock }; rs.forEach((r) => delete s[r]); x.rayons_stock = s; }
   const aRevoir = (x, l, r) => { if (l) oublierStock(x, [...rayonsDe(l), ...(r ? [r] : [])]); };
@@ -220,14 +224,15 @@
     return tousDe(x).filter((r) => f.has(r) && x.lignes.some((l) => l.rayons && vu(l.rayons[r]) && (!st[r] || (l.d || '') > st[r]))); };
   // Ce que la validation des rayons « cibles » change (db.produits = articles de ces rayons). Ne modifie rien.
   function prevoirStock(db, x, cibles) {
-    const valides = new Set([...(x.rayons_finis || []), ...cibles]); const r = { nb: 0, justes: 0, attente: 0, bouge: 0, change: [] };
+    const valides = new Set([...(x.rayons_finis || []), ...cibles]); const r = { nb: 0, justes: 0, attente: 0, bouge: 0, main: 0, change: [] };
     x.lignes.forEach((l) => {
       const rs = rayonsDe(l); if (!rs.some((y) => cibles.includes(y))) return; r.nb++;
       if (!rs.every((y) => valides.has(y))) { r.attente++; return; }
       const p = D.produit(db, l.produit); if (!p) return;
-      const fait = dejaAjuste(p, x.id); const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0)); const delta = D.arrondi(ecart - fait);
-      if (D.arrondi((+p.stock || 0) - fait - (+l.theo || 0))) r.bouge++; // vendu ou reçu depuis le comptage
-      if (delta) r.change.push({ l, p, ecart, delta, avant: D.arrondi(+p.stock || 0), apres: D.arrondi((+p.stock || 0) + delta) }); else r.justes++;
+      const fait = dejaAjuste(p, x.id); const mv = depuisComptage(l, p); const avant = D.arrondi(+p.stock || 0); const apres = stockCible(l, p); const delta = D.arrondi(apres - avant);
+      if (mv) r.bouge++; // livré ou reçu depuis le comptage
+      if (D.arrondi(avant - fait - (+l.theo || 0) - mv)) r.main++; // autre changement (correction à la main…) : le comptage le remplace
+      if (delta) r.change.push({ l, p, delta, avant, apres, ajuste: D.arrondi(fait + delta) }); else r.justes++;
     });
     return r;
   }
@@ -235,7 +240,7 @@
     const r = prevoirStock(db, x, cibles);
     r.change.forEach((c) => {
       D.mouvement(db, c.p.id, c.delta, `Inventaire du ${x.nom}, rayon ${rayonsDe(c.l).join(', ')} validé (compté : ${nb(c.l.compte)}, attendu : ${nb(c.l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
-      c.p.inv_fait = { inv: x.id, ajuste: c.ecart };
+      c.p.inv_fait = { inv: x.id, ajuste: c.ajuste };
     });
     return r;
   }
@@ -250,7 +255,7 @@
   // lecture (vente au même instant) : elle est relue et recalculée, modifier(fn) }.
   async function validerParFiche(o, invId, cibles, lignes, quand) {
     const x0 = inv(await o.crm(), invId); if (!x0 || x0.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
-    const x = { ...x0, lignes: lignes || x0.lignes }; const total = { nb: 0, justes: 0, attente: 0, bouge: 0, change: [] }; const mvs = []; let err = null;
+    const x = { ...x0, lignes: lignes || x0.lignes }; const total = { nb: 0, justes: 0, attente: 0, bouge: 0, main: 0, change: [] }; const mvs = []; let err = null;
     const file = x.lignes.filter((l) => rayonsDe(l).some((r) => cibles.includes(r)));
     const fiches = new Map((await o.lire(file.map((l) => l.produit))).map((f) => [f.p.id, f]));
     const traiter = async (l) => {
@@ -258,7 +263,7 @@
         const f = essai ? (await o.lire([l.produit]))[0] : fiches.get(l.produit);
         const db = { produits: f ? [f.p] : [], mouvements: [] }; const r = appliquerStock(db, { ...x, lignes: [l] }, cibles);
         if (r.change.length && !(await o.ecrire(f.p, f.v))) continue;
-        ['nb', 'justes', 'attente', 'bouge'].forEach((k) => { total[k] += r[k]; }); total.change.push(...r.change); mvs.push(...db.mouvements); return;
+        ['nb', 'justes', 'attente', 'bouge', 'main'].forEach((k) => { total[k] += r[k]; }); total.change.push(...r.change); mvs.push(...db.mouvements); return;
       }
       throw new Error(`${l.ref} change en ce moment sur un autre poste, réessayez`);
     };
@@ -325,7 +330,7 @@
     x.lignes.forEach((l) => {
       Object.assign(l, analyser(db, l));
       const p = D.produit(db, l.produit); if (!p) return;
-      const reste = D.arrondi(l.ecart - dejaAjuste(p, x.id)); delete p.inv_fait; // le reste a été corrigé à la validation des rayons
+      const reste = D.arrondi(stockCible(l, p) - (+p.stock || 0)); delete p.inv_fait; // rayon déjà validé : plus rien à corriger
       if (reste) D.mouvement(db, p.id, reste, `Inventaire du ${x.nom} (compté : ${nb(l.compte)}, attendu : ${nb(l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
       l.ajuste = l.ecart;
       // Stock 3D (15/12/2026, « à la fin, toutes les données de l'inventaire iront se synchroniser sur le stock en 3D avec les
@@ -654,7 +659,8 @@
         fenetre(el, suivant ? `Valider le rayon ${cibles[0]} ?` : 'Mettre à jour le stock ?', `Voulez-vous vraiment ${suivant ? `valider ${noms} et mettre à jour le stock` : `mettre à jour le stock pour ${noms}`} ?<br><br>
           ${r.nb ? `<b>${nb(r.nb)}</b> article${s(r.nb)} compté${s(r.nb)} : <b>${nb(r.change.length)}</b> change${r.change.length > 1 ? 'nt' : ''} de stock, ${nb(r.justes)} déjà juste${s(r.justes)}.` : 'Aucun article compté dans ce rayon : le stock ne change pas.'}
           ${lignes.length ? `<span class="inv-stock-liste">${lignes.slice(0, 5).map((c) => `<span><i>${esc(c.l.ref)}</i><b>${nb(c.avant)} → ${nb(c.apres)}</b><em class="${c.delta < 0 ? 'moins' : 'plus'}">${signe(c.delta)}</em></span>`).join('')}${lignes.length > 5 ? `<small>et ${nb(lignes.length - 5)} autre${s(lignes.length - 5)}</small>` : ''}</span>` : ''}
-          ${r.bouge ? `<br>${nb(r.bouge)} article${s(r.bouge)} vendu${s(r.bouge)} ou reçu${s(r.bouge)} depuis le comptage : c’est pris en compte.` : ''}
+          ${r.bouge ? `<br>${nb(r.bouge)} article${s(r.bouge)} livré${s(r.bouge)} ou reçu${s(r.bouge)} depuis le comptage : c’est pris en compte.` : ''}
+          ${r.main ? `<br>${nb(r.main)} article${s(r.main)} corrigé${s(r.main)} à la main depuis le comptage : la quantité comptée remplace cette correction.` : ''}
           ${r.attente ? `<br>${nb(r.attente)} article${s(r.attente)} aussi compté${s(r.attente)} dans un rayon encore ouvert : ${r.attente > 1 ? 'ils attendent' : 'il attend'} sa validation.` : ''}`,
         suivant ? 'Valider et mettre à jour' : 'Mettre à jour le stock', async () => {
           const b2 = el.querySelector(suivant ? '[data-rayon-fini]' : '[data-stock-finis]'); if (b2) b2.disabled = true; if (r.nb) ctx.notifier('Mise à jour du stock…');
