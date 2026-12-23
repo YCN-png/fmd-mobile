@@ -350,11 +350,14 @@
   const suiteN = (db, type, ms) => { const vrai = maxModele(db, type, ms), c = +(db.compteurs || {})[type + '_suite'] || 0; return c > vrai + SAUT_MAX ? vrai : Math.max(vrai, c); };
   // Tri des documents, du plus récent au plus ancien (18 déc. 2026, demande : « range-les par date, y a rien dans l'ordre ») :
   // date (aussi lue en JJ/MM/AAAA), puis n° le plus grand d'abord (plusieurs documents le même jour : avant, ordre de
-  // l'import = au hasard), brouillons après les validés du même jour, puis heure de création.
+  // l'import = au hasard), puis heure de création.
   const cleDate = (v) => { const s = String(v || '').trim(); const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(s);
     return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s.slice(0, 10); };
   const numTri = (ref) => { const s = String(ref || ''); if (/PROV/i.test(s)) return -1; const m = /(\d+)\)?$/.exec(s); return m ? +m[1] : 0; };
-  D.triDocs = (l) => [...(l || [])].sort((a, b) => cleDate(b.date).localeCompare(cleDate(a.date)) || (numTri(b.ref) - numTri(a.ref))
+  // 23/12/2026 (demande de Yacine : « tous les documents encore en brouillon ou PROV doivent être placés en premier ») : ils passent
+  // avant tous les autres, triés entre eux de la même façon.
+  D.enBrouillon = (d) => d.etat === 'brouillon' || /^\(?PROV/i.test(String(d.ref || '').trim());
+  D.triDocs = (l) => [...(l || [])].sort((a, b) => (D.enBrouillon(b) - D.enBrouillon(a)) || cleDate(b.date).localeCompare(cleDate(a.date)) || (numTri(b.ref) - numTri(a.ref))
     || String(b.cree || '').localeCompare(String(a.cree || '')) || String(b.ref || '').localeCompare(String(a.ref || '')));
   // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
   D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, suiteN(db, type, ms) + 1, date || D.auj()) : null; };
