@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.319"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.320"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -422,6 +422,24 @@
       const { error } = await sb.from('crm_produits').insert({ id: String(p.id), data: p, supprime: false, poste: 'mobile-' + moi() }); if (error) throw new Error(error.message);
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.produitsCache[p.id] = p; return { produit: p };
+    },
+    // 23/12/2026 : rayon validé → stock de ses articles mis à jour (calcul commun : D.inventaire.validerParFiche). La fiche n'est
+    // écrite que si elle n'a pas changé depuis sa lecture (colonne modifie, heure du serveur) : une vente faite au même instant
+    // sur un PC n'est pas effacée.
+    async validerRayons(id, cibles, lignes, quand) {
+      const poste = 'mobile-' + moi(); let ecrits = 0;
+      try {
+        return await window.FMDERP.inventaire.validerParFiche({
+          crm: async () => { const { data, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !data) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')'); return JSON.parse(await data.text()); },
+          lire: async (ids) => { const l = []; const u = [...new Set(ids)].filter(Boolean);
+            for (let i = 0; i < u.length; i += 150) { const { data, error } = await sb.from('crm_produits').select('id,data,modifie').eq('supprime', false).in('id', u.slice(i, i + 150)); if (error) throw new Error(error.message);
+              (data || []).forEach((r) => { if (r.data && r.data.id) l.push({ p: r.data, v: r.modifie }); }); }
+            return l; },
+          ecrire: async (p, v) => { const { data, error } = await sb.from('crm_produits').update({ data: p, poste }).eq('id', String(p.id)).eq('modifie', v).select('id'); if (error) throw new Error(error.message);
+            if (!data || !data.length) return false; S.produitsCache[p.id] = p; ecrits++; return true; },
+          modifier: (fn) => modifierCRM(fn),
+        }, id, cibles, lignes, quand);
+      } finally { if (ecrits) { try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste }); } catch { /* les PC relisent toutes les minutes */ } } }
     },
     // Fin : articles relus sur le serveur, inventaire terminé dans crm.json (mouvements, bilan), puis fiches articles réécrites.
     async finir(id) {

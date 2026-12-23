@@ -252,3 +252,12 @@
 .inv-tuiles > .inv-tuile { width: auto; display: grid; align-items: start; gap: 4px; padding: 16px 18px; border-radius: 24px; cursor: default; }
 .inv-tuiles > .inv-tuile b { font-size: clamp(20px, 5vw, 26px); } .inv-tuiles > .inv-tuile small { font-size: 12px; white-space: normal; }
 @media (max-width: 700px) { .inv-tuiles { grid-template-columns: 1fr 1fr; } }
+
+/* Rayon validé = stock mis à jour (23/12/2026) : rappel des rayons à mettre à jour, détail dans le message de validation */
+.inv-stock-maj { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 10px 0 14px; padding: 12px 14px; border-radius: 18px; background: rgba(247,218,197,.08); border: 1px solid rgba(247,218,197,.24); font-size: 13.5px; }
+.inv-stock-maj span { flex: 1 1 220px; }
+.inv-stock-liste { display: grid; gap: 6px; margin: 12px 0; }
+.inv-stock-liste > span { display: grid; grid-template-columns: minmax(0, 1fr) auto 56px; gap: 10px; align-items: baseline; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.inv-stock-liste i, .inv-stock-liste em { font-style: normal; }
+.inv-stock-liste i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-stock-liste em { text-align: right; font-weight: 700; }
