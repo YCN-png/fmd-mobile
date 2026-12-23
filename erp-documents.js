@@ -228,6 +228,15 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
     catch (e) { v.fenetre('PDF impossible', `<p>Le PDF n’a pas pu être fabriqué : ${esc(e.message)}</p>`, '<button type="button" class="btn btn-metal" data-fermer>Compris</button>'); }
   };
 
+  // « Télécharger » (23/12/2026, demande : « un bouton téléchargement séparé de imprimer, la facture se télécharge sans confirmation ») :
+  // le PDF va dans le dossier Téléchargements du PC, sans fenêtre.
+  D.telechargerPdf = async (v, type, d) => {
+    v.notifier('Téléchargement du PDF…');
+    try { const f = await D.produirePdf(v, type, d); if (!f) return;
+      const c = await window.lanceur.docTelecharger(f); v.notifier(`${String(c).split(/[\\/]/).pop()} est dans votre dossier Téléchargements.`); }
+    catch (e) { v.fenetre('Téléchargement impossible', `<p>Le PDF n’a pas pu être téléchargé : ${esc(e.message)}</p>`, '<button type="button" class="btn btn-metal" data-fermer>Compris</button>'); }
+  };
+
   // ---------- boîte e-mail IONOS et signature de CHAQUE utilisateur (21 nov. 2026) ----------
   // Demandes : « connecte-toi à ma boîte mail IONOS pour envoyer les mails directement depuis le CRM » ; « il faut que chaque
   // mail soit enregistré avec le compte utilisateur, donc que chaque personne ait sa propre signature ».
