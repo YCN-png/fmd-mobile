@@ -261,3 +261,11 @@
 .inv-stock-liste i, .inv-stock-liste em { font-style: normal; }
 .inv-stock-liste i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inv-stock-liste em { text-align: right; font-weight: 700; }
+
+/* 23/12/2026 : appui long sur un article = le déplacer dans son étage */
+.inv-aide-ordre { margin: 0 0 10px; }
+.inv-etage-l .inv-carte { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.inv-etage-l .inv-carte img { -webkit-user-drag: none; pointer-events: none; }
+.inv-carte.inv-place { opacity: .35; border: 1px dashed var(--rg-clair, #F7DAC5); transform: none; box-shadow: none; }
+.inv-carte.inv-fantome { position: fixed; left: 0; top: 0; z-index: 60; margin: 0; pointer-events: none; transition: none; background: #1d1715; border-color: var(--rg-clair, #F7DAC5); box-shadow: 0 24px 44px -14px rgba(0,0,0,.75); }
+html.inv-glisse, html.inv-glisse * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
