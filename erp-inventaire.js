@@ -103,7 +103,8 @@
     const pertes = ls.filter((l) => l.ecart < 0); const surplus = ls.filter((l) => l.ecart > 0);
     const s = (a, k) => D.arrondi(a.reduce((t, l) => t + (+l[k] || 0), 0));
     return { lignes: ls, nb: ls.length, justes: ls.length - pertes.length - surplus.length, pertes: pertes.length, surplus: surplus.length,
-      qte_pertes: -s(pertes, 'ecart'), qte_surplus: s(surplus, 'ecart'), val_pertes: -s(pertes, 'valeur'), val_surplus: s(surplus, 'valeur'), val_net: s(ls, 'valeur') };
+      qte_pertes: -s(pertes, 'ecart'), qte_surplus: s(surplus, 'ecart'), val_pertes: -s(pertes, 'valeur'), val_surplus: s(surplus, 'valeur'), val_net: s(ls, 'valeur'),
+      val_stock: D.arrondi(ls.reduce((t, l) => t + (+l.compte || 0) * (+l.pa || 0), 0)), sans_prix: ls.filter((l) => !(+l.pa > 0) && (+l.compte > 0 || l.ecart)).length };
   }
 
   // ---------- rayons (15/12/2026) ----------
@@ -429,6 +430,9 @@
         D.toucher(p); v.db.produits.push(p);
         D.evt(v.db, `Produit ${p.ref} créé depuis l’inventaire du ${invNom || ''} (à compléter)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return { produit: p };
       },
+      // 23/12/2026 : article sans prix d'achat → prix saisi dans l'analyse (il devient son prix moyen).
+      prixAchat: async (id, pu) => { const p = D.produit(v.db, id); if (!p) throw new Error('article introuvable');
+        D.fixerPmp(p, pu); D.evt(v.db, `Prix d’achat de ${p.ref} renseigné (${D.euros(pu)} HT, inventaire)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return p; },
       // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
       // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres d'une carte ou de l'article).
       codeBarres: async (p0, code, opt = {}) => {
@@ -836,7 +840,8 @@
         e.target.disabled = true;
         let b; try { b = bilan(avecProduits(S.db(), await S.produits(x.lignes.map((l) => l.produit))), x); } catch (err) { e.target.disabled = false; ctx.notifier(err.message); return; }
         e.target.disabled = false;
-        fenetre(el, 'Finir l’inventaire ?', `<b>${nb(b.nb)}</b> article(s) compté(s) : ${nb(b.justes)} juste(s), <span class="moins">${nb(b.pertes)} en perte (${D.euros(b.val_pertes)})</span>, <span class="plus">${nb(b.surplus)} en surplus (${D.euros(b.val_surplus)})</span>.<br><br>
+        fenetre(el, 'Finir l’inventaire ?', `<b>${nb(b.nb)}</b> article(s) compté(s) : ${nb(b.justes)} juste(s), <span class="moins">${nb(b.pertes)} en perte (${D.euros(b.val_pertes)})</span>, <span class="plus">${nb(b.surplus)} en surplus (${D.euros(b.val_surplus)})</span>. Stock compté : <b>${D.euros(b.val_stock)}</b> au prix moyen d’achat.<br><br>
+          ${b.sans_prix ? `<span class="moins">${nb(b.sans_prix)} article(s) sans prix d’achat, comptés à 0 € : renseignez-les dans l’analyse avant de finir.</span><br><br>` : ''}
           Le stock des articles comptés sera corrigé (mouvements « Inventaire »). Les articles non comptés ne changent pas. L’inventaire ne pourra plus être modifié.`, 'Finir l’inventaire', async () => {
           try { await S.finir(id); ctx.aller(`analyse/${id}`); } catch (err) { ctx.notifier('Inventaire non terminé : ' + err.message); } });
       });
@@ -845,24 +850,30 @@
     } };
   }
 
-  function htmlAnalyse(x, b) {
+  function htmlAnalyse(x, b, prix) {
     const fini = x.etat === 'fini';
     const tri = [...b.lignes].sort((a, c) => (a.valeur - c.valeur) || (a.ecart - c.ecart));
     const top = tri.filter((l) => l.ecart < 0).slice(0, 5);
     const max = Math.max(1, ...top.map((l) => Math.abs(l.valeur) || Math.abs(l.ecart)));
+    const sansPrix = prix ? b.lignes.filter((l) => !(+l.pa > 0) && (+l.compte > 0 || l.ecart)) : [];
     return `
       <div class="inv-tuiles">
+        <div class="inv-tuile"><span>Stock compté</span><b>${D.euros(b.val_stock)}</b><small>au prix moyen d’achat</small></div>
         <div class="inv-tuile moins"><span>Pertes</span><b>${D.euros(b.val_pertes)}</b><small>${nb(b.qte_pertes)} pièce(s) · ${nb(b.pertes)} article(s)</small></div>
         <div class="inv-tuile plus"><span>Surplus</span><b>${D.euros(b.val_surplus)}</b><small>${nb(b.qte_surplus)} pièce(s) · ${nb(b.surplus)} article(s)</small></div>
-        <div class="inv-tuile"><span>Écart net</span><b class="${b.val_net < 0 ? 'moins' : b.val_net > 0 ? 'plus' : ''}">${D.euros(b.val_net)}</b><small>au prix de revient</small></div>
+        <div class="inv-tuile"><span>Écart net</span><b class="${b.val_net < 0 ? 'moins' : b.val_net > 0 ? 'plus' : ''}">${D.euros(b.val_net)}</b><small>au prix moyen d’achat</small></div>
         <div class="inv-tuile"><span>Articles justes</span><b>${nb(b.justes)} / ${nb(b.nb)}</b><small>${b.nb ? Math.round((b.justes / b.nb) * 100) : 0} % sans écart</small></div>
       </div>
+      ${sansPrix.length ? `<div class="inv-bloc"><h2>Sans prix d’achat (${nb(sansPrix.length)})</h2>
+        <p class="inv-aide">Ces articles comptent pour 0 €. Écrivez leur prix d’achat HT : il devient leur prix moyen.</p>
+        ${sansPrix.slice(0, 50).map((l) => `<form class="inv-prix" data-prix="${esc(l.produit)}" autocomplete="off"><span><b>${esc(l.ref)}</b><small>${esc(l.libelle || '')} · compté ${nb(l.compte)}</small></span><input name="pu" type="number" inputmode="decimal" min="0" step="any" placeholder="Prix HT" aria-label="Prix d’achat HT de ${esc(l.ref)}"><button type="submit" class="inv-btn-metal">Enregistrer</button></form>`).join('')}
+        ${sansPrix.length > 50 ? `<p class="inv-aide">Les ${nb(sansPrix.length - 50)} suivants s’afficheront au fur et à mesure.</p>` : ''}</div>` : ''}
       ${top.length ? `<div class="inv-bloc"><h2>Plus grosses pertes</h2>${top.map((l) => `<div class="inv-barre"><span>${esc(l.ref)} <small>${esc(l.libelle || '')}</small></span><i style="--l:${Math.round(((Math.abs(l.valeur) || Math.abs(l.ecart)) / max) * 100)}%"></i><b>${signe(l.ecart)} · ${D.euros(l.valeur)}</b></div>`).join('')}</div>` : ''}
       <div class="inv-bloc"><h2>Détail par article</h2>
-        <p class="inv-aide">Attendu = stock au dernier inventaire + achetés − vendus ± autres mouvements (retours, corrections, magasin 3D). Écart = compté − attendu.</p>
-        <div class="inv-table-zone"><table class="inv-table"><thead><tr><th>Article</th><th class="nb">Dernier inventaire</th><th class="nb">+ Achetés</th><th class="nb">− Vendus</th><th class="nb">± Autres</th><th class="nb">Attendu</th><th class="nb">Compté</th><th class="nb">Écart</th><th class="nb">Valeur</th></tr></thead><tbody>
+        <p class="inv-aide">Attendu = stock au dernier inventaire + achetés − vendus ± autres mouvements (retours, corrections, magasin 3D). Écart = compté − attendu. Valeur = écart × prix moyen d’achat.</p>
+        <div class="inv-table-zone"><table class="inv-table"><thead><tr><th>Article</th><th class="nb">Dernier inventaire</th><th class="nb">+ Achetés</th><th class="nb">− Vendus</th><th class="nb">± Autres</th><th class="nb">Attendu</th><th class="nb">Compté</th><th class="nb">Écart</th><th class="nb">Prix moyen</th><th class="nb">Valeur</th></tr></thead><tbody>
         ${tri.map((l) => `<tr><td><b>${esc(l.ref)}</b><small>${esc(l.libelle || '')}</small></td><td class="nb">${l.depart_date ? `${nb(l.depart)}<small>${D.jour(l.depart_date)}</small>` : '<small>premier</small>'}</td><td class="nb">${nb(l.achats)}</td><td class="nb">${nb(l.ventes)}</td><td class="nb">${l.autres ? signe(l.autres) : '0'}</td>
-          <td class="nb">${nb(l.theo)}</td><td class="nb"><b>${nb(l.compte)}</b></td><td class="nb"><span class="inv-ecart ${l.ecart < 0 ? 'moins' : l.ecart > 0 ? 'plus' : 'juste'}">${l.ecart ? signe(l.ecart) : '='}</span></td><td class="nb ${l.valeur < 0 ? 'moins' : l.valeur > 0 ? 'plus' : ''}">${D.euros(l.valeur)}</td></tr>`).join('')}
+          <td class="nb">${nb(l.theo)}</td><td class="nb"><b>${nb(l.compte)}</b></td><td class="nb"><span class="inv-ecart ${l.ecart < 0 ? 'moins' : l.ecart > 0 ? 'plus' : 'juste'}">${l.ecart ? signe(l.ecart) : '='}</span></td><td class="nb">${+l.pa > 0 ? D.euros(l.pa) : '—'}</td><td class="nb ${l.valeur < 0 ? 'moins' : l.valeur > 0 ? 'plus' : ''}">${D.euros(l.valeur)}</td></tr>`).join('')}
         </tbody></table></div></div>
       ${fini ? '' : `<div class="inv-pied"><button type="button" class="inv-gros" data-inv-aller="saisie/${esc(x.id)}">‹ Reprendre le comptage</button></div>`}`;
   }
@@ -875,7 +886,15 @@
         <div><small>${fini ? `Inventaire terminé le ${D.jour(x.fini)} par ${esc(x.fini_par || '')}` : 'Aperçu (inventaire en cours)'}</small><h1>Analyse · ${esc(x.nom)}</h1></div></div>
       <div data-analyse>${fini ? htmlAnalyse(x, bilan(S.db(), x)) : '<p class="inv-vide">Calcul…</p>'}</div></div>`,
     apres: async (el) => { if (fini) return;
-      try { const ps = await S.produits(x.lignes.map((l) => l.produit)); el.querySelector('[data-analyse]').innerHTML = htmlAnalyse(x, bilan(avecProduits(S.db(), ps), x)); }
+      const z = el.querySelector('[data-analyse]');
+      const dessiner = async () => { const ps = await S.produits(x.lignes.map((l) => l.produit)); z.innerHTML = htmlAnalyse(x, bilan(avecProduits(S.db(), ps), x), !!S.prixAchat); };
+      z.addEventListener('submit', async (e) => { const f = e.target.closest('[data-prix]'); if (!f) return; e.preventDefault(); const pu = +f.pu.value;
+        if (!(pu > 0)) { ctx.notifier('Indiquez un prix supérieur à 0.'); return; }
+        const garde = Object.fromEntries([...z.querySelectorAll('[data-prix]')].filter((y) => y !== f && y.pu.value).map((y) => [y.dataset.prix, y.pu.value])); // prix tapés, pas encore enregistrés
+        const bt = f.querySelector('button'); bt.disabled = true;
+        try { await S.prixAchat(f.dataset.prix, pu); await dessiner(); z.querySelectorAll('[data-prix]').forEach((y) => { if (garde[y.dataset.prix]) y.pu.value = garde[y.dataset.prix]; }); const s = z.querySelector('[data-prix] input'); if (s) s.focus(); }
+        catch (err) { bt.disabled = false; ctx.notifier('Prix non enregistré : ' + err.message); } });
+      try { await dessiner(); }
       catch (err) { el.querySelector('[data-analyse]').innerHTML = `<p class="inv-vide">${esc(err.message)}</p>`; } } };
   }
 

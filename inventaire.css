@@ -242,3 +242,13 @@
 .inv-redirige { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--ligne-forte); background: rgba(247,218,197,.1); font-size: 14px; text-align: left; }
 .inv-hote-mobile .inv-redirige { order: 1; margin: 6px 0; }
 .inv-redirige span { flex: 1 1 200px; }
+
+/* Articles sans prix d'achat, dans l'analyse (23/12/2026) */
+.inv-prix { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--ligne); color: var(--texte); }
+.inv-prix > span { flex: 1 1 200px; min-width: 0; } .inv-prix small { display: block; color: var(--texte-3); font-size: 12px; overflow-wrap: anywhere; }
+.inv-prix input { width: 120px; min-height: 44px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--ligne-forte); background: rgba(255,255,255,.05); color: var(--texte); font: inherit; font-size: 16px; text-align: right; }
+.inv-prix .inv-btn-metal { min-height: 44px; }
+/* Chiffres de l'analyse : la vignette d'étage (.inv-tuile, 92 px) les rétrécissait */
+.inv-tuiles > .inv-tuile { width: auto; display: grid; align-items: start; gap: 4px; padding: 16px 18px; border-radius: 24px; cursor: default; }
+.inv-tuiles > .inv-tuile b { font-size: clamp(20px, 5vw, 26px); } .inv-tuiles > .inv-tuile small { font-size: 12px; white-space: normal; }
+@media (max-width: 700px) { .inv-tuiles { grid-template-columns: 1fr 1fr; } }
