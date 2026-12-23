@@ -8,7 +8,8 @@
 // Ce fichier contient TOUT : calculs, écrans, styles (css/inventaire.css). Il est chargé tel quel par app/index.html (PC) et
 // copié dans FMD Mobile par mobile/construire.js (avec js/erp-donnees.js pour les règles du stock). Seule différence : la
 // « source » des données (D.inventaire.sourcePC ci-dessous ; celle de la tablette est dans mobile/app.js, sourceInventaire).
-// Une source fournit : db() (CRM sans les produits suffit), produits(ids), chercher(q), suggestions(q), modifier(fn) et finir(id).
+// Une source fournit : db() (CRM sans les produits suffit), produits(ids), chercher(q), suggestions(q), modifier(fn), finir(id)
+// et validerRayons(id, rayons, lignes, quand) (rayon validé = stock de ses articles mis à jour, 23/12/2026).
 // modifier(fn) applique fn(db) sur la DERNIÈRE version du CRM puis l'enregistre (PC : fusion de js/erp-nuage.js ; tablette :
 // relecture de crm.json juste avant l'envoi). Toutes les modifications passent par les fonctions « appliquer » ci-dessous,
 // écrites pour être rejouées sans risque sur la dernière version (une ligne par article, id fixe 'l' + produit).
@@ -164,7 +165,8 @@
     // Avec un rayon : « Remplacer » ne change que ce rayon ; le stock du logiciel est noté au 1er comptage de l'article.
     const autres = (rayon && l.rayons ? Object.keys(l.rayons).some((r) => r !== rayon && vu(l.rayons[r])) : false)
       || !!(etage && l.places && l.places[rayon] && Object.keys(l.places[rayon]).some((k) => k !== String(etage) && vu(l.places[rayon][k])));
-    if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi(+p.stock || 0); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
+    // Stock déjà corrigé par un rayon validé (p.inv_fait) : retiré de la photo, l'écart reste celui de tout l'inventaire.
+    if (l.theo == null || (!ajout && !autres)) { l.theo = D.arrondi((+p.stock || 0) - dejaAjuste(p, invId)); l.fc = { commande: +(p.flux || {}).commande || 0, livraison: +(p.flux || {}).livraison || 0 }; }
     if (rayon) {
       if (!l.rayons) l.rayons = l.compte != null ? { '—': +l.compte || 0 } : {};
       if (etage) { // par étage : le total du rayon = somme de ses étages
@@ -181,7 +183,7 @@
     return l;
   }
   function appliquerRetrait(db, invId, produitId, rayon, etage) { const x = inv(db, invId); if (!x) return;
-    const l = x.lignes.find((y) => y.produit === produitId);
+    const l = x.lignes.find((y) => y.produit === produitId); aRevoir(x, l);
     if (etage && l && l.places && l.places[rayon]) { const e = String(etage); // retrait d'un seul étage
       const reste = Object.keys(l.places[rayon]).some((k) => k !== e && vu(l.places[rayon][k])) || Object.keys(l.rayons || {}).some((r) => r !== rayon && vu(l.rayons[r]));
       if (reste) { delete l.places[rayon][e]; if (l.pos) delete l.pos[rayon + '|' + e]; l.rayons[rayon] = somme(l.places[rayon]); if (!aCles(l.places[rayon])) { delete l.rayons[rayon]; delete l.places[rayon]; } l.compte = somme(l.rayons); D.toucher(x); return; } }
@@ -199,7 +201,77 @@
     x.rayons_liste = g.filter((y) => y[1].length || y[0] === groupe); D.toucher(x);
   }
   function appliquerRayonFini(db, invId, rayon, fini) { const x = inv(db, invId); if (!x) return;
-    const l = new Set(x.rayons_finis || []); if (fini) l.add(rayon); else l.delete(rayon); x.rayons_finis = [...l]; D.toucher(x); }
+    const l = new Set(x.rayons_finis || []); if (fini) l.add(rayon); else { l.delete(rayon); oublierStock(x, [rayon]); } x.rayons_finis = [...l]; D.toucher(x); }
+
+  // ---------- rayon validé = stock mis à jour (23/12/2026) ----------
+  // Demande : « quand on valide un rayon et qu'il passe au vert, affiche un message : voulez-vous vraiment valider le rayon et
+  // mettre à jour le stock, car entre-temps on a eu des commandes ; tous les rayons terminés peuvent changer de stock, par
+  // contre ceux qui sont ouverts attendent d'être validés ». Même calcul que « Finir » : on ajoute au stock ACTUEL l'écart
+  // compté − stock au moment du comptage, donc une vente ou une réception faite depuis le comptage reste comptée.
+  // Un article compté dans plusieurs rayons attend que TOUS ces rayons soient validés (sinon son stock serait trop bas).
+  // p.inv_fait = { inv, ajuste } : ce que cet inventaire a déjà corrigé, écrit sur la fiche EN MÊME TEMPS que le stock →
+  // valider deux fois, rouvrir puis revalider ou « Finir » n'ajoutent que la différence, jamais deux fois l'écart.
+  // x.rayons_stock = { A01: date } : dernière mise à jour du stock par rayon (absent, ou comptage plus récent = à refaire).
+  const dejaAjuste = (p, invId) => (p && p.inv_fait && p.inv_fait.inv === invId ? +p.inv_fait.ajuste || 0 : 0);
+  const rayonsDe = (l) => Object.keys((l && l.rayons) || {}).filter((r) => vu(l.rayons[r]));
+  function oublierStock(x, rs) { if (!x.rayons_stock || !rs.some((r) => x.rayons_stock[r])) return; const s = { ...x.rayons_stock }; rs.forEach((r) => delete s[r]); x.rayons_stock = s; }
+  const aRevoir = (x, l, r) => { if (l) oublierStock(x, [...rayonsDe(l), ...(r ? [r] : [])]); };
+  const rayonsAMettreAJour = (x) => { const st = x.rayons_stock || {}; const f = new Set(x.rayons_finis || []);
+    return tousDe(x).filter((r) => f.has(r) && x.lignes.some((l) => l.rayons && vu(l.rayons[r]) && (!st[r] || (l.d || '') > st[r]))); };
+  // Ce que la validation des rayons « cibles » change (db.produits = articles de ces rayons). Ne modifie rien.
+  function prevoirStock(db, x, cibles) {
+    const valides = new Set([...(x.rayons_finis || []), ...cibles]); const r = { nb: 0, justes: 0, attente: 0, bouge: 0, change: [] };
+    x.lignes.forEach((l) => {
+      const rs = rayonsDe(l); if (!rs.some((y) => cibles.includes(y))) return; r.nb++;
+      if (!rs.every((y) => valides.has(y))) { r.attente++; return; }
+      const p = D.produit(db, l.produit); if (!p) return;
+      const fait = dejaAjuste(p, x.id); const ecart = D.arrondi((+l.compte || 0) - (+l.theo || 0)); const delta = D.arrondi(ecart - fait);
+      if (D.arrondi((+p.stock || 0) - fait - (+l.theo || 0))) r.bouge++; // vendu ou reçu depuis le comptage
+      if (delta) r.change.push({ l, p, ecart, delta, avant: D.arrondi(+p.stock || 0), apres: D.arrondi((+p.stock || 0) + delta) }); else r.justes++;
+    });
+    return r;
+  }
+  function appliquerStock(db, x, cibles) {
+    const r = prevoirStock(db, x, cibles);
+    r.change.forEach((c) => {
+      D.mouvement(db, c.p.id, c.delta, `Inventaire du ${x.nom}, rayon ${rayonsDe(c.l).join(', ')} validé (compté : ${nb(c.l.compte)}, attendu : ${nb(c.l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
+      c.p.inv_fait = { inv: x.id, ajuste: c.ecart };
+    });
+    return r;
+  }
+  // quand = heure prise AVANT la lecture des comptages : un article compté pendant la validation reste « à mettre à jour ».
+  function marquerRayons(db, invId, cibles, quand, n) {
+    const x = inv(db, invId); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    x.rayons_finis = [...new Set([...(x.rayons_finis || []), ...cibles])]; x.rayons_stock = { ...(x.rayons_stock || {}), ...Object.fromEntries(cibles.map((c) => [c, quand])) };
+    D.toucher(x); D.evt(db, `Inventaire du ${x.nom} : rayon ${cibles.join(', ')} validé, stock de ${nb(n)} article(s) mis à jour`, { objet: { type: 'inventaire', id: x.id } });
+  }
+  // Validation article par article sur le serveur (téléphone / tablette, qui n'ont pas tout le catalogue en mémoire).
+  // o = { crm() : dernière version du CRM, lire(ids) → [{ p, v }], ecrire(p, v) → false si la fiche a changé depuis la
+  // lecture (vente au même instant) : elle est relue et recalculée, modifier(fn) }.
+  async function validerParFiche(o, invId, cibles, lignes, quand) {
+    const x0 = inv(await o.crm(), invId); if (!x0 || x0.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+    const x = { ...x0, lignes: lignes || x0.lignes }; const total = { nb: 0, justes: 0, attente: 0, bouge: 0, change: [] }; const mvs = []; let err = null;
+    const file = x.lignes.filter((l) => rayonsDe(l).some((r) => cibles.includes(r)));
+    const fiches = new Map((await o.lire(file.map((l) => l.produit))).map((f) => [f.p.id, f]));
+    const traiter = async (l) => {
+      for (let essai = 0; essai < 6; essai++) {
+        const f = essai ? (await o.lire([l.produit]))[0] : fiches.get(l.produit);
+        const db = { produits: f ? [f.p] : [], mouvements: [] }; const r = appliquerStock(db, { ...x, lignes: [l] }, cibles);
+        if (r.change.length && !(await o.ecrire(f.p, f.v))) continue;
+        ['nb', 'justes', 'attente', 'bouge'].forEach((k) => { total[k] += r[k]; }); total.change.push(...r.change); mvs.push(...db.mouvements); return;
+      }
+      throw new Error(`${l.ref} change en ce moment sur un autre poste, réessayez`);
+    };
+    await Promise.all(Array.from({ length: 6 }, async () => { while (file.length && !err) { try { await traiter(file.shift()); } catch (e) { err = err || e; } } }));
+    // Arrêt en route : les articles déjà corrigés gardent leur mouvement ; le rayon n'est pas validé et peut être relancé.
+    if (!err || mvs.length) await o.modifier((db) => {
+      if (!Array.isArray(db.mouvements)) db.mouvements = []; const la = new Set(db.mouvements.map((m) => m.id));
+      db.mouvements.unshift(...mvs.filter((m) => !la.has(m.id))); if (db.mouvements.length > 500) db.mouvements.length = 500;
+      if (!err) marquerRayons(db, invId, cibles, quand, total.change.length);
+    });
+    if (err) throw err;
+    return total;
+  }
   function appliquerSuppression(db, invId) { const x = inv(db, invId); if (!x) return; db.inventaires = invs(db).filter((y) => y.id !== invId); D.evt(db, `Inventaire du ${x.nom} supprimé`); }
   // Déplacer un article compté vers un autre rayon / étage (18/12/2026, demande : « sur l'inventaire mets-moi une option pour
   // bouger les articles sur un autre rayon, et pareil pour les étages »). Toute la quantité comptée à cet endroit part à la
@@ -227,7 +299,7 @@
     if (!l.places[r2]) l.places[r2] = +l.rayons[r2] > 0 ? { 1: +l.rayons[r2] } : {};
     l.places[r2][s2] = D.arrondi((+l.places[r2][s2] || 0) + q);
     if (!l.pos) l.pos = {}; l.pos[r2 + '|' + s2] = quand || D.maintenant(); // déplacé = posé à droite des autres
-    l.rayons[r2] = somme(l.places[r2]); l.compte = somme(l.rayons);
+    l.rayons[r2] = somme(l.places[r2]); l.compte = somme(l.rayons); aRevoir(x, l, r1);
     D.toucher(x); return { qte: q, ligne: l };
   }
   // Tout un étage (ou les articles « sans étage » : e1 = 0) vers un autre rayon / étage, dans le même ordre.
@@ -253,7 +325,8 @@
     x.lignes.forEach((l) => {
       Object.assign(l, analyser(db, l));
       const p = D.produit(db, l.produit); if (!p) return;
-      if (l.ecart) D.mouvement(db, p.id, l.ecart, `Inventaire du ${x.nom} (compté : ${nb(l.compte)}, attendu : ${nb(l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
+      const reste = D.arrondi(l.ecart - dejaAjuste(p, x.id)); delete p.inv_fait; // le reste a été corrigé à la validation des rayons
+      if (reste) D.mouvement(db, p.id, reste, `Inventaire du ${x.nom} (compté : ${nb(l.compte)}, attendu : ${nb(l.theo)})`, { nature: 'inventaire', doc: { type: 'inventaire', id: x.id } });
       l.ajuste = l.ecart;
       // Stock 3D (15/12/2026, « à la fin, toutes les données de l'inventaire iront se synchroniser sur le stock en 3D avec les
       // noms des rayons ») : emplacements de l'article remplacés par les rayons où il a été compté (quantité par rayon).
@@ -404,6 +477,9 @@
       finir: async (id) => { const x0 = (src.db().inventaires || []).find((y) => y.id === id);
         if (enTable(x0)) { await lireTable(sb, id, true); await src.modifier((d) => { const x = (d.inventaires || []).find((y) => y.id === id); if (enTable(x)) { x.lignes = JSON.parse(JSON.stringify(lignesDe(x))); x.table = false; D.toucher(x); } }); }
         return src.finir(id); },
+      // Rayons validés : comptages relus en entier dans la table, puis stock corrigé par la source.
+      validerRayons: async (id, cibles) => { const quand = D.maintenant(); await migrer(); await absorber(); if (enTable((src.db().inventaires || []).find((y) => y.id === id))) await lireTable(sb, id, true);
+        const x = inv(vue(), id); if (!x) throw new Error('Inventaire introuvable.'); const r = await src.validerRayons(id, cibles, JSON.parse(JSON.stringify(x.lignes)), quand); prevenir(); return r; },
       ecouter: (f) => { TL.ecoutes.add(f);
         if (!TL.minuterie) TL.minuterie = setInterval(async () => { if (!TL.ecoutes.size) { clearInterval(TL.minuterie); TL.minuterie = null; return; }
           try { const db = src.db(); let n = 0; for (const x of (db && db.inventaires || []).filter(enTable)) n += await lireTable(sb, x.id); if (n) prevenir(); } catch { /* réseau */ } }, 8000); },
@@ -422,6 +498,9 @@
       suggestions: async (q) => D.suggestionsArticle(v.db, q),
       modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
       finir: async (id) => { const x = inv(v.db, id); finir(v.db, x); v.sauver(); return x; },
+      validerRayons: async (id, cibles, lignes, quand = D.maintenant()) => { const x = inv(v.db, id); if (!x || x.etat !== 'en_cours') throw new Error('Cet inventaire est terminé ou supprimé.');
+        if (!Array.isArray(v.db.mouvements)) v.db.mouvements = [];
+        const r = appliquerStock(v.db, { ...x, lignes: lignes || x.lignes }, cibles); marquerRayons(v.db, id, cibles, quand, r.change.length); v.sauver(); return r; },
       // 18/12/2026 : article ajouté au catalogue depuis l'inventaire ; s'il existe déjà (même réf. ou code-barres) : { existe: p }
       creerProduit: async (c, invNom) => {
         const p = produitInventaire(c, invNom);
@@ -556,6 +635,7 @@
           </div>
           <div class="inv-rayon-prog"><span style="width:${Math.round((f.size / liste.length) * 100)}%"></span></div>
           <small class="inv-aide">${nb(f.size)} rayon(s) terminé(s) sur ${liste.length}</small>
+          ${(() => { const l = rayonsAMettreAJour(x); return l.length ? `<div class="inv-stock-maj"><span>Stock pas encore mis à jour pour ${l.length > 1 ? `${nb(l.length)} rayons terminés` : 'le rayon terminé'} : <b>${esc(l.slice(0, 12).join(', '))}${l.length > 12 ? '…' : ''}</b></span><button type="button" class="inv-btn-metal" data-stock-finis>Mettre à jour le stock</button></div>` : ''; })()}
           ${(() => { const N = etagesDe(x, rayon); return `<div class="inv-etages"><div class="inv-etages-t"><b>Étage ${etage}</b> sur ${N} <small>du haut vers le bas, puis de gauche à droite</small></div>
             <div class="inv-etages-l" role="group" aria-label="Étages du rayon ${esc(rayon)}">${Array.from({ length: N }, (_, k) => k + 1).map((e) => `<button type="button" data-etage="${e}" class="${e === etage ? 'actif' : ''}${nbEtage(rayon, e) ? ' cours' : ''}" aria-label="Étage ${e}${e === 1 ? ' (haut)' : e === N ? ' (bas)' : ''}">${e}${e === 1 && N > 1 ? '<small>haut</small>' : e === N && N > 1 ? '<small>bas</small>' : ''}${nbEtage(rayon, e) ? `<i>${nbEtage(rayon, e)}</i>` : ''}</button>`).join('')}</div>
             <div class="inv-etages-a"><button type="button" class="inv-btn-verre" data-etage-moins title="Enlever le dernier étage">− étage</button><button type="button" class="inv-btn-verre" data-etage-plus title="Ajouter un étage en bas">＋ étage</button>${etage < N ? `<button type="button" class="inv-btn-metal" data-etage-suivant>Étage ${etage} fini ↓</button>` : ''}</div></div>`; })()}
@@ -563,6 +643,26 @@
             ${edition ? `<form class="inv-rayon-ajout" data-rayon-ajout="${esc(g)}"><input name="r" placeholder="${esc(proposer(g, rs))}" aria-label="Nouveau rayon (${esc(g)})" maxlength="12"><button type="submit" class="inv-btn-verre">＋ Ajouter</button></form>` : ''}</div></div>`).join('')}
             ${edition ? `<form class="inv-rayon-ajout" data-rayon-ajout=""><input name="g" placeholder="Nouveau groupe (ex. Réserve)" aria-label="Nouveau groupe" maxlength="30"><input name="r" placeholder="Premier rayon (ex. R01)" aria-label="Premier rayon" maxlength="12"><button type="submit" class="inv-btn-verre">＋ Ajouter le groupe</button></form>` : ''}
             <button type="button" class="inv-lien" data-rayon-edition>${edition ? 'Terminer la modification des rayons' : 'Ajouter ou enlever des rayons'}</button></div>` : ''}`;
+      };
+      // Message avant de valider (23/12/2026) : ce qui va changer dans le stock, calculé sur les fiches du moment.
+      const demanderValidation = async (cibles, bouton, suivant) => {
+        if (!cibles.length) return; relire(); bouton.disabled = true; const un = cibles.length === 1; const noms = `${un ? 'le rayon' : 'les rayons'} <b>${esc(cibles.join(', '))}</b>`;
+        let r; try { const ids = x.lignes.filter((l) => rayonsDe(l).some((y) => cibles.includes(y))).map((l) => l.produit);
+          r = prevoirStock(avecProduits(S.db(), ids.length ? await S.produits(ids) : []), x, cibles); } catch (err) { ctx.notifier('Stock illisible : ' + err.message); return; } finally { bouton.disabled = false; }
+        if (!el.isConnected || el.querySelector('.inv-modale')) return;
+        const s = (n) => (n > 1 ? 's' : ''); const lignes = [...r.change].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+        fenetre(el, suivant ? `Valider le rayon ${cibles[0]} ?` : 'Mettre à jour le stock ?', `Voulez-vous vraiment ${suivant ? `valider ${noms} et mettre à jour le stock` : `mettre à jour le stock pour ${noms}`} ?<br><br>
+          ${r.nb ? `<b>${nb(r.nb)}</b> article${s(r.nb)} compté${s(r.nb)} : <b>${nb(r.change.length)}</b> change${r.change.length > 1 ? 'nt' : ''} de stock, ${nb(r.justes)} déjà juste${s(r.justes)}.` : 'Aucun article compté dans ce rayon : le stock ne change pas.'}
+          ${lignes.length ? `<span class="inv-stock-liste">${lignes.slice(0, 5).map((c) => `<span><i>${esc(c.l.ref)}</i><b>${nb(c.avant)} → ${nb(c.apres)}</b><em class="${c.delta < 0 ? 'moins' : 'plus'}">${signe(c.delta)}</em></span>`).join('')}${lignes.length > 5 ? `<small>et ${nb(lignes.length - 5)} autre${s(lignes.length - 5)}</small>` : ''}</span>` : ''}
+          ${r.bouge ? `<br>${nb(r.bouge)} article${s(r.bouge)} vendu${s(r.bouge)} ou reçu${s(r.bouge)} depuis le comptage : c’est pris en compte.` : ''}
+          ${r.attente ? `<br>${nb(r.attente)} article${s(r.attente)} aussi compté${s(r.attente)} dans un rayon encore ouvert : ${r.attente > 1 ? 'ils attendent' : 'il attend'} sa validation.` : ''}`,
+        suivant ? 'Valider et mettre à jour' : 'Mettre à jour le stock', async () => {
+          const b2 = el.querySelector(suivant ? '[data-rayon-fini]' : '[data-stock-finis]'); if (b2) b2.disabled = true; if (r.nb) ctx.notifier('Mise à jour du stock…');
+          try { const f = await S.validerRayons(id, cibles); relire(); const n = f.change.length;
+            ctx.notifier(`${un ? `Rayon ${cibles[0]} validé` : `${nb(cibles.length)} rayons`} : stock de ${nb(n)} article${s(n)} mis à jour.`); if (!el.isConnected) return;
+            if (suivant && rayon === cibles[0]) { const l = tousDe(x); const suite = l.find((y) => !finis().has(y) && l.indexOf(y) > l.indexOf(rayon)) || l.find((y) => !finis().has(y)); if (suite) return choisirRayon(suite); }
+            dessinerComptes(); } catch (err) { relire(); if (el.isConnected) dessinerRayons(); ctx.notifier('Rayon pas validé : ' + err.message); } });
+        const non = el.querySelector('.inv-modale [data-non]'); if (non) non.focus(); // « Entrée » de la douchette ne valide pas
       };
       el.querySelector('[data-rayon-zone]').addEventListener('click', async (e) => {
         const rx = e.target.closest('[data-rayon-retirer]'); if (rx) { const nom = rx.dataset.rayonRetirer;
@@ -575,10 +675,12 @@
         const r = e.target.closest('[data-rayon]'); if (r) return choisirRayon(r.dataset.rayon);
         if (e.target.closest('[data-rayon-grille]')) { grille = !grille; dessinerRayons(); return; }
         const pas = e.target.closest('[data-rayon-pas]'); if (pas) { const l = tousDe(x); const j = l.indexOf(rayon) + +pas.dataset.rayonPas; if (l[j]) choisirRayon(l[j]); return; }
-        const fb = e.target.closest('[data-rayon-fini]'); if (fb) { const fini = !finis().has(rayon); fb.disabled = true;
-          try { await S.modifier((d) => appliquerRayonFini(d, id, rayon, fini)); relire();
-            if (fini) { ctx.notifier(`Rayon ${rayon} terminé.`); const suite = tousDe(x).find((y) => !finis().has(y) && tousDe(x).indexOf(y) > tousDe(x).indexOf(rayon)) || tousDe(x).find((y) => !finis().has(y)); if (suite) return choisirRayon(suite); }
-            dessinerRayons(); } catch (err) { fb.disabled = false; ctx.notifier(err.message); } }
+        const sf = e.target.closest('[data-stock-finis]'); if (sf) return demanderValidation(rayonsAMettreAJour(x), sf, false);
+        const fb = e.target.closest('[data-rayon-fini]'); if (fb) { const nom = rayon;
+          if (!finis().has(nom)) return demanderValidation([nom], fb, true);
+          fb.disabled = true;
+          try { await S.modifier((d) => appliquerRayonFini(d, id, nom, false)); relire(); ctx.notifier(`Rayon ${nom} rouvert : ses articles attendent la prochaine validation.`); dessinerRayons(); }
+          catch (err) { fb.disabled = false; ctx.notifier(err.message); } }
       });
       el.querySelector('[data-rayon-zone]').addEventListener('submit', async (e) => { const f = e.target.closest('[data-rayon-ajout]'); if (!f) return; e.preventDefault();
         const groupe = f.dataset.rayonAjout || (f.g && f.g.value.trim()); const nom = (f.r.value.trim() || (f.dataset.rayonAjout ? f.r.placeholder : '')).toUpperCase();
@@ -709,6 +811,9 @@
         const aj = f.querySelector('[data-ajouter]'); if (aj) aj.addEventListener('click', () => enregistrer(true));
         const dp = f.querySelector('[data-deplacer]'); if (dp) dp.addEventListener('click', () => deplacer(p.id, parEt ? etage : 0, `${p.ref} ${p.libelle || ''}`));
         const rt = f.querySelector('[data-retirer]'); if (rt) rt.addEventListener('click', async () => {
+          // Stock déjà corrigé avec ce comptage : sans la ligne, la correction ne pourrait plus être reprise.
+          const dernier = rayonsDe(lg).length <= 1 && Object.values((lg.places || {})[rayon] || {}).filter(vu).length <= 1;
+          if (dernier && dejaAjuste(p, id)) { ctx.notifier(`Le stock de ${p.ref} a déjà été mis à jour avec ce comptage : corrigez la quantité (0 si absent), puis validez le rayon.`); return; }
           occupe(true); try { await S.modifier((d) => appliquerRetrait(d, id, p.id, rayon, parEt ? etage : null)); revenir(); zoneArt.innerHTML = ''; dessinerComptes(); focus(); } catch (err) { occupe(false); ctx.notifier(err.message); } });
       };
 
@@ -833,7 +938,7 @@
         });
       }
 
-      el.querySelector('[data-supprimer]').addEventListener('click', () => fenetre(el, 'Supprimer cet inventaire ?', `L’inventaire du <b>${esc(x.nom)}</b> et ses ${nb(x.lignes.length)} comptage(s) seront supprimés. Le stock ne change pas.`, 'Supprimer', async () => {
+      el.querySelector('[data-supprimer]').addEventListener('click', () => fenetre(el, 'Supprimer cet inventaire ?', `L’inventaire du <b>${esc(x.nom)}</b> et ses ${nb(x.lignes.length)} comptage(s) seront supprimés. Le stock ne change pas${Object.keys(x.rayons_stock || {}).length ? ' : les rayons déjà validés gardent leur stock mis à jour' : ''}.`, 'Supprimer', async () => {
         try { await S.modifier((d) => appliquerSuppression(d, id)); ctx.aller('liste'); } catch (err) { ctx.notifier(err.message); } }));
       el.querySelector('[data-finir]').addEventListener('click', async (e) => {
         relire(); if (!x.lignes.length) { ctx.notifier('Aucun article compté : scannez au moins un article.'); return; }
@@ -842,7 +947,7 @@
         e.target.disabled = false;
         fenetre(el, 'Finir l’inventaire ?', `<b>${nb(b.nb)}</b> article(s) compté(s) : ${nb(b.justes)} juste(s), <span class="moins">${nb(b.pertes)} en perte (${D.euros(b.val_pertes)})</span>, <span class="plus">${nb(b.surplus)} en surplus (${D.euros(b.val_surplus)})</span>. Stock compté : <b>${D.euros(b.val_stock)}</b> au prix moyen d’achat.<br><br>
           ${b.sans_prix ? `<span class="moins">${nb(b.sans_prix)} article(s) sans prix d’achat, comptés à 0 € : renseignez-les dans l’analyse avant de finir.</span><br><br>` : ''}
-          Le stock des articles comptés sera corrigé (mouvements « Inventaire »). Les articles non comptés ne changent pas. L’inventaire ne pourra plus être modifié.`, 'Finir l’inventaire', async () => {
+          Le stock des articles comptés sera corrigé (mouvements « Inventaire »)${Object.keys(x.rayons_stock || {}).length ? ', sauf ce qui l’a déjà été à la validation des rayons' : ''}. Les articles non comptés ne changent pas. L’inventaire ne pourra plus être modifié.`, 'Finir l’inventaire', async () => {
           try { await S.finir(id); ctx.aller(`analyse/${id}`); } catch (err) { ctx.notifier('Inventaire non terminé : ' + err.message); } });
       });
 
@@ -923,5 +1028,5 @@
     } };
   };
 
-  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
+  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();
