@@ -396,18 +396,24 @@
   const imageDe = (db, p) => { const m = p.modele_id && D.modele(db, p.modele_id); return [p.image, m && D.imageVariante(m, p), ...(Array.isArray(p.galerie) ? p.galerie : []), ...((m && m.galerie) || [])].find(estImage) || ''; };
   const manquesDe = (db, p) => { const ref = String(p.ref || '').trim(); const nom = String(p.libelle || '').trim();
     return [(!nom || norm(nom) === norm(ref)) && 'nom', !ref && 'ref', !String(p.code_barres || '').trim() && 'cb', !imageDe(db, p) && 'photo'].filter(Boolean); };
+  // Trouvailles à contrôler (23/12/2026, demande : « trouve les éléments manquants… juste à la fin je vais devoir vérifier / contrôler ») :
+  // p.photo_proposee = { url, page, source, note, le } (même champ que « Photos non validées » du catalogue) et
+  // p.code_barres_propose = { code, page, source, le }. Rien n'est sur la fiche tant que personne n'a validé.
+  const propositionsDe = (db, p) => [
+    p.photo_proposee && estImage(p.photo_proposee.url) && !imageDe(db, p) && { k: 'photo', v: p.photo_proposee.url, ...p.photo_proposee },
+    p.code_barres_propose && p.code_barres_propose.code && !String(p.code_barres || '').trim() && { k: 'cb', v: String(p.code_barres_propose.code), ...p.code_barres_propose }].filter(Boolean);
   function resume(db, x, produits) {
     const fiches = new Map((produits || []).map((p) => [p.id, p])); const ordre = new Map(tousDe(x).map((r, i) => [r, i]));
     const lignes = (x.lignes || []).map((l) => { const p = fiches.get(l.produit); const f = p || { ref: l.ref, libelle: l.libelle, code_barres: l.code_barres }; const rayons = rayonsDe(l);
       return { l, p: p || null, id: l.produit, ref: String(f.ref || '').trim(), nom: String(f.libelle || '').trim(), cb: String(f.code_barres || '').trim(), marque: f.marque || '', image: imageDe(db, f), rayons,
-        rang: Math.min(...rayons.map((r) => (ordre.has(r) ? ordre.get(r) : 998)), 999), manque: manquesDe(db, f), variante: !!(f.modele_id || String(f.modele || '').trim()), boitage: D.boitageVente(f) }; })
+        rang: Math.min(...rayons.map((r) => (ordre.has(r) ? ordre.get(r) : 998)), 999), manque: manquesDe(db, f), prop: p ? propositionsDe(db, p) : [], variante: !!(f.modele_id || String(f.modele || '').trim()), boitage: D.boitageVente(f) }; })
       .sort((a, b) => a.rang - b.rang || String(a.l.d).localeCompare(String(b.l.d)));
     return { lignes, nb: lignes.length, complets: lignes.filter((r) => !r.manque.length).length };
   }
-  // f = { manque: '' | complet | incomplet | nom | ref | cb | photo, type: '' | variante | boitage, rayon, q } ; sauf = filtre ignoré (compteurs).
+  // f = { manque: '' | controler | complet | incomplet | nom | ref | cb | photo, type: '' | variante | boitage, rayon, q } ; sauf = filtre ignoré (compteurs).
   function filtrerResume(lignes, f, sauf) {
     const mots = sansAccent(f.q).split(/\s+/).filter(Boolean); const m = sauf === 'manque' ? '' : f.manque; const t = sauf === 'type' ? '' : f.type; const ry = sauf === 'rayon' ? '' : f.rayon;
-    return lignes.filter((r) => (!m || (m === 'complet' ? !r.manque.length : m === 'incomplet' ? r.manque.length : r.manque.includes(m)))
+    return lignes.filter((r) => (!m || (m === 'controler' ? r.prop.length : m === 'complet' ? !r.manque.length : m === 'incomplet' ? r.manque.length : r.manque.includes(m)))
       && (!t || (t === 'variante' ? r.variante : r.boitage)) && (!ry || r.rayons.includes(ry))
       && (!mots.length || (() => { const txt = sansAccent(`${r.ref} ${r.nom} ${r.marque} ${r.cb}`); return mots.every((k) => txt.includes(k)); })()));
   }
@@ -420,7 +426,20 @@
     poser('nom', 'libelle', c.libelle); poser('ref', 'ref', c.ref); poser('cb', 'code_barres', cb); poser('photo', 'image', c.image);
     if (mis.includes('photo') && p.modele_id) p.image_perso = true; // photo propre à cette variante (voir D.imageVariante)
     if (!mis.length) throw new Error('fiche déjà complétée depuis un autre appareil');
+    if (mis.includes('photo') && p.photo_proposee) solder(p, 'photo', p.photo_proposee.url === p.image);
+    if (mis.includes('cb') && p.code_barres_propose) solder(p, 'cb', p.code_barres_propose.code === p.code_barres);
     D.toucher(p); return mis;
+  }
+  // La proposition sort de la fiche ; on garde qui a répondu, quand, et d'où elle venait.
+  function solder(p, k, ok) {
+    const [champ, note] = k === 'photo' ? ['photo_proposee', 'photo_verifiee'] : ['code_barres_propose', 'code_barres_verifie']; const x = p[champ];
+    p[note] = { etat: ok ? 'oui' : 'non', le: new Date().toISOString(), par: D.MOI || '', source: x.page || x.url || '' }; delete p[champ];
+  }
+  // Réponse à une proposition (k = photo | cb). vu = la photo ou le code affiché : on n'enregistre que ce que la personne a regardé.
+  function controlerFiche(db, p, k, ok, vu) {
+    const x = propositionsDe(db, p).find((y) => y.k === k); if (!x || x.v !== vu) throw new Error('déjà contrôlé depuis un autre appareil');
+    if (ok && k === 'photo') { p.image = x.v; if (p.modele_id) p.image_perso = true; } else if (ok) p.code_barres = x.v;
+    solder(p, k, ok); D.toucher(p); return p;
   }
   // Photo prise sur place ou choisie : 600 px au plus, JPEG sur fond blanc (comme les fiches du CRM).
   const lirePhoto = (fichier) => new Promise((ok, ko) => {
@@ -589,6 +608,9 @@
         const autre = (ref || cb) && v.db.produits.find((y) => y.id !== id && ((ref && norm(y.ref) === ref) || (cb && String(y.code_barres || '').replace(/\s/g, '') === cb)));
         if (autre) throw new Error(`${ref && norm(autre.ref) === ref ? 'cette référence' : 'ce code-barres'} est déjà celui de ${autre.ref} (${autre.libelle || ''})`);
         const mis = completerFiche(v.db, p, c); D.evt(v.db, `${p.ref} complété depuis l’inventaire : ${MANQUES.filter((m) => mis.includes(m[0])).map((m) => m[2]).join(', ')}`, { objet: { type: 'produit', id } }); v.sauver(); return p; },
+      controler: async (id, k, ok, vu) => { const p = D.produit(v.db, id); if (!p) throw new Error('article introuvable');
+        const autre = ok && k === 'cb' && v.db.produits.find((y) => y.id !== id && String(y.code_barres || '').replace(/\s/g, '') === vu); if (autre) throw new Error(`ce code-barres est déjà celui de ${autre.ref} (${autre.libelle || ''})`);
+        controlerFiche(v.db, p, k, ok, vu); D.evt(v.db, `${k === 'photo' ? 'Photo' : 'Code-barres'} de ${p.ref} ${ok ? 'validé' : 'refusé'}${k === 'photo' ? 'e' : ''} (compte rendu d’inventaire)`, { objet: { type: 'produit', id } }); v.sauver(); return p; },
       // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
       // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres d'une carte ou de l'article).
       codeBarres: async (p0, code, opt = {}) => {
@@ -1153,20 +1175,27 @@
           <span class="inv-carte-img">${a.image ? `<img class="inv-carte-ph" src="${esc(a.image)}" alt="" loading="lazy">` : '<span class="inv-article-i inv-carte-ph">▣</span>'}<span class="inv-carte-q"><b>${nb(a.l.compte)}</b><small>${absent ? 'absent' : +a.l.compte > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(a.ref || 'Sans référence')}</small><b class="inv-carte-nom">${esc(a.nom || 'Sans nom')}</b>
             <span class="inv-carte-i"><span><i>Rayon</i>${esc(a.rayons.join(', ') || '—')}</span><span><i>Code-barres</i>${esc(a.cb || '—')}</span></span>
-            <span class="inv-etiqs">${a.p ? '' : '<span class="manque">Plus au catalogue</span>'}${MANQUES.filter((m) => a.manque.includes(m[0])).map((m) => `<span class="manque">${m[1]}</span>`).join('')}${a.variante ? '<span>À variantes</span>' : ''}${a.boitage ? `<span>Vendu par ${nb(a.boitage)}</span>` : ''}</span>
+            <span class="inv-etiqs">${a.p ? '' : '<span class="manque">Plus au catalogue</span>'}${MANQUES.filter((m) => a.manque.includes(m[0])).map((m) => (a.prop.some((y) => y.k === m[0]) ? `<span>${m[0] === 'photo' ? 'Photo' : 'Code-barres'} à contrôler</span>` : `<span class="manque">${m[1]}</span>`)).join('')}${a.variante ? '<span>À variantes</span>' : ''}${a.boitage ? `<span>Vendu par ${nb(a.boitage)}</span>` : ''}</span>
             ${action ? `<span class="inv-carte-dep">${action} ›</span>` : ''}</span></button>`; };
-      const dessiner = () => {
+      // Fiche « À contrôler » : la trouvaille en grand, d'où elle vient, et deux réponses. L'article en sort dès qu'on a répondu.
+      const fiche = (a) => `<article class="inv-ctl" data-res-ctl="${esc(a.id)}">${a.prop.map((y) => `<div class="inv-ctl-p" data-k="${y.k}" data-v="${esc(y.v)}">
+          ${y.k === 'photo' ? `<span class="inv-ctl-img"><img src="${esc(y.v)}" alt="Photo proposée pour ${esc(a.nom || a.ref)}" loading="lazy" referrerpolicy="no-referrer"></span>` : `<p class="inv-ctl-code"><small>Code-barres trouvé</small><b>${esc(y.v)}</b></p>`}
+          <div class="inv-ctl-t"><small class="inv-carte-ref">${esc(a.ref || 'Sans référence')}${a.marque ? ` · ${esc(a.marque)}` : ''}</small><b>${esc(a.nom || 'Sans nom')}</b>
+            ${y.note ? `<p class="inv-ctl-note">${esc(y.note)}</p>` : ''}${/^https?:/.test(y.page || '') ? `<a href="${esc(y.page)}" target="_blank" rel="noopener noreferrer">Voir la page${y.source ? ` sur ${esc(y.source)}` : ''}</a>` : ''}</div>
+          <div class="inv-ctl-a"><button type="button" class="inv-btn-verre" data-res-rep="non">Refuser</button><button type="button" class="inv-btn-metal" data-res-rep="oui">Valider</button></div></div>`).join('')}</article>`;
+      const dessiner = (sansListe) => {
         r = resume(S.db(), x, [...fiches.values()]); const pc = r.nb ? Math.floor((r.complets / r.nb) * 100) : 0;
         const parM = filtrerResume(r.lignes, f, 'manque'); const parT = filtrerResume(r.lignes, f, 'type'); const parR = filtrerResume(r.lignes, f, 'rayon'); const vus = filtrerResume(r.lignes, f);
-        const incomplets = parM.filter((a) => a.manque.length).length;
+        const aControler = parM.filter((a) => a.prop.length).length; const incomplets = parM.filter((a) => a.manque.length).length;
         tete.innerHTML = `<div class="inv-res-bilan"><b>${nb(r.complets)}</b><span>fiche${s(r.complets)} complète${s(r.complets)} sur ${nb(r.nb)} article${s(r.nb)} compté${s(r.nb)}</span><em>${pc} %</em></div>
           <div class="inv-rayon-prog"><span style="width:${pc}%"></span></div>
-          <div class="inv-puces" role="group" aria-label="Ce qui manque sur la fiche">${puce('manque', '', 'Tous', parM.length)}${puce('manque', 'incomplet', 'À compléter', incomplets)}${MANQUES.map((m) => puce('manque', m[0], m[1], parM.filter((a) => a.manque.includes(m[0])).length)).join('')}${puce('manque', 'complet', 'Complets', parM.length - incomplets)}</div>
+          <div class="inv-puces" role="group" aria-label="Ce qui manque sur la fiche">${puce('manque', '', 'Tous', parM.length)}${S.controler && (aControler || f.manque === 'controler') ? puce('manque', 'controler', 'À contrôler', aControler) : ''}${puce('manque', 'incomplet', 'À compléter', incomplets)}${MANQUES.map((m) => puce('manque', m[0], m[1], parM.filter((a) => a.manque.includes(m[0])).length)).join('')}${puce('manque', 'complet', 'Complets', parM.length - incomplets)}</div>
           <div class="inv-puces" role="group" aria-label="Type de produit">${puce('type', '', 'Tous les types', parT.length)}${puce('type', 'variante', 'Produits à variantes', parT.filter((a) => a.variante).length)}${puce('type', 'boitage', 'Vente par boîtage', parT.filter((a) => a.boitage).length)}</div>`;
         const rs = [...new Set([...tousDe(x), ...r.lignes.flatMap((a) => a.rayons)])]; const parRayon = new Map(); parR.forEach((a) => a.rayons.forEach((k) => parRayon.set(k, (parRayon.get(k) || 0) + 1)));
         if (document.activeElement !== sel || !sel.options.length) sel.innerHTML = `<option value="">Tous les rayons (${nb(parR.length)})</option>${rs.map((k) => `<option value="${esc(k)}"${k === f.rayon ? ' selected' : ''}>${esc(k)} (${nb(parRayon.get(k) || 0)})</option>`).join('')}`;
-        liste.innerHTML = vus.slice(0, f.max).map(carte).join('');
-        suite.innerHTML = !vus.length ? `<p class="inv-vide">${r.nb ? 'Aucun article avec ces filtres.' : 'Rien de compté pour l’instant.'}</p>` : vus.length > f.max ? `<button type="button" class="inv-btn-verre inv-res-plus" data-res-plus>Afficher la suite (${nb(vus.length - f.max)})</button>` : '';
+        const controle = f.manque === 'controler' && !!S.controler; liste.className = controle ? 'inv-ctls' : 'inv-cartes';
+        if (!sansListe) liste.innerHTML = vus.slice(0, f.max).map(controle ? fiche : carte).join('');
+        suite.innerHTML = !vus.length ? `<p class="inv-vide">${r.nb ? (controle ? 'Tout est contrôlé.' : 'Aucun article avec ces filtres.') : 'Rien de compté pour l’instant.'}</p>` : vus.length > f.max ? `<button type="button" class="inv-btn-verre inv-res-plus" data-res-plus>Afficher la suite (${nb(vus.length - f.max)})</button>` : '';
       };
       const lire = async (tout) => { const ids = x.lignes.map((l) => l.produit).filter((k) => k && (tout || !fiches.has(k))); if (!ids.length) return; const l = await S.produits(ids); if (tout) fiches = new Map(); l.forEach((p) => fiches.set(p.id, p)); };
       const maj = async (tout) => { try { await lire(tout); if (el.isConnected) dessiner(); } catch (err) { if (el.isConnected && !r) tete.innerHTML = `<p class="inv-vide">Fiches illisibles : ${esc(err.message)}</p>`; } };
@@ -1178,6 +1207,16 @@
       suite.addEventListener('click', (e) => { if (e.target.closest('[data-res-plus]')) { f.max += 120; dessiner(); } });
       liste.addEventListener('click', (e) => { const b = e.target.closest('[data-res-art]'); const a = b && r.lignes.find((y) => y.id === b.dataset.resArt); if (!a || !a.p) return;
         if (a.manque.length && S.completer) completer(a); else if (S.ouvrirFiche) S.ouvrirFiche(a.id); });
+      // Réponses du contrôle. La fiche traitée part sans redessiner les autres (les photos ne clignotent pas, on garde sa place).
+      liste.addEventListener('click', async (e) => { const b = e.target.closest('[data-res-rep]'); if (!b) return;
+        const z = b.closest('.inv-ctl-p'); const art = b.closest('[data-res-ctl]'); const id = art.dataset.resCtl; const oui = b.dataset.resRep === 'oui'; const bs = z.querySelectorAll('button'); bs.forEach((y) => { y.disabled = true; });
+        try {
+          const p = await S.controler(id, z.dataset.k, oui, z.dataset.v); fiches.set(p.id, p); if (!el.isConnected) return;
+          const suivant = (z.nextElementSibling || (art.nextElementSibling || art.previousElementSibling || {}).firstElementChild); z.remove(); if (!art.children.length) art.remove();
+          dessiner(liste.children.length > 6); const n = suivant && suivant.isConnected ? suivant.querySelector('[data-res-rep="oui"]') : liste.querySelector('[data-res-rep="oui"]'); if (n && e.detail === 0) n.focus({ preventScroll: true });
+          ctx.notifier(`${p.ref || 'Article'} : ${z.dataset.k === 'photo' ? `photo ${oui ? 'validée' : 'refusée'}` : `code-barres ${oui ? 'validé' : 'refusé'}`}.`);
+        } catch (err) { bs.forEach((y) => { y.disabled = false; }); ctx.notifier('Non enregistré : ' + err.message); if (/autre appareil/.test(err.message)) maj(true); } });
+      liste.addEventListener('error', (e) => { const z = e.target.closest && e.target.closest('.inv-ctl-p'); if (!z) return; e.target.parentElement.innerHTML = '<span>Photo illisible</span>'; const b = z.querySelector('[data-res-rep="oui"]'); if (b) b.disabled = true; }, true);
       // Fenêtre « Compléter la fiche » : seulement les champs qui manquent.
       const completer = (a) => {
         const m = document.createElement('div'); m.className = 'inv-modale'; const q = (k) => a.manque.includes(k); let photo = '';
@@ -1198,6 +1237,9 @@
           const b = fo.querySelector('[type="submit"]'); b.disabled = true;
           try { const p = await S.completer(a.id, c); fiches.set(p.id, p); ctx.notifier(`${p.ref || 'Fiche'} : fiche complétée.`); if (el.isConnected) dessiner(); fermer(); }
           catch (err) { b.disabled = false; ctx.notifier('Fiche non enregistrée : ' + err.message); } });
+        // Une trouvaille attend le contrôle : elle est déjà dans la case, avec sa provenance ; l'enregistrer vaut validation.
+        a.prop.forEach((y) => { const c = fo.elements[y.k === 'photo' ? 'lien' : 'code_barres']; if (!c) return; c.value = y.v; if (y.k === 'photo') apercu(y.v); });
+        if (a.prop.length) fo.querySelector('p').insertAdjacentHTML('afterend', `<p class="inv-ctl-note">Trouvé sur ${esc([...new Set(a.prop.map((y) => y.source || 'internet'))].join(', '))} : à vérifier avant d’enregistrer.</p>`);
         el.appendChild(m); const p1 = fo.querySelector('input:not([type="file"])'); if (p1 && p1.name !== 'lien') p1.focus(); else fo.querySelector('[data-non]').focus();
       };
       await maj(true);
@@ -1229,5 +1271,5 @@
     } };
   };
 
-  D.inventaire = { analyser, bilan, resume, filtrerResume, completerFiche, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
+  D.inventaire = { analyser, bilan, resume, filtrerResume, completerFiche, controlerFiche, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();
