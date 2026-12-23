@@ -119,7 +119,12 @@
 
   // ---------- accès ----------
   D.tiers = (db, id) => db.tiers.find((t) => t.id === id);
-  D.produit = (db, id) => db.produits.find((p) => p.id === id);
+  // 23/12/2026 (5 000 factures affichées à la fois) : place de chaque produit gardée par tableau, vérifiée à chaque lecture ; tableau
+  // modifié → recherche complète. Avant : 84 000 fiches parcourues pour chaque ligne de chaque document.
+  const PLACES = new WeakMap();
+  D.produit = (db, id) => { const l = db.produits; let x = PLACES.get(l);
+    if (!x || x.n !== l.length) { x = { n: l.length, m: new Map() }; for (let i = l.length - 1; i >= 0; i--) if (l[i]) x.m.set(l[i].id, i); PLACES.set(l, x); }
+    const p = l[x.m.get(id)]; return p && p.id === id ? p : l.find((y) => y.id === id); };
   D.nature = (t) => (t.client ? 'C' : t.prospect ? 'P' : '') + (t.fournisseur ? 'F' : '');
   // ---------- Boutique en ligne (à part depuis le 22/12/2026 : infra/vps/boutique) : rayon du site et variantes (10 nov. 2026) ----------
   // Chaque produit du CRM peut être publié sur le site (p.web_publie, oui par défaut) dans un rayon choisi (p.web_rayon ;
