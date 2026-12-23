@@ -269,3 +269,36 @@
 .inv-carte.inv-place { opacity: .35; border: 1px dashed var(--rg-clair, #F7DAC5); transform: none; box-shadow: none; }
 .inv-carte.inv-fantome { position: fixed; left: 0; top: 0; z-index: 60; margin: 0; pointer-events: none; transition: none; background: #1d1715; border-color: var(--rg-clair, #F7DAC5); box-shadow: 0 24px 44px -14px rgba(0,0,0,.75); }
 html.inv-glisse, html.inv-glisse * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+
+/* 23/12/2026 : compte rendu des articles comptés (filtres, fiches à compléter) */
+.inv-vers-resume { display: block; width: 100%; margin: 0 0 14px; }
+.inv-carte-plus { display: grid; gap: 8px; align-content: start; } .inv-carte-plus .inv-vers-resume { margin: 0; }
+.inv-res-bilan { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; color: var(--texte-3); }
+.inv-res-bilan b { font: 700 34px/1 'Montserrat Alternates', Montserrat, sans-serif; color: var(--champagne); }
+.inv-res-bilan em { margin-left: auto; font: 700 18px 'Montserrat Alternates', Montserrat, sans-serif; color: var(--texte); }
+.inv-puces { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.inv-puce { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--ligne-forte); background: rgba(255,255,255,.05); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.inv-puce b { color: var(--champagne); font-variant-numeric: tabular-nums; }
+.inv-puce:hover { border-color: var(--rg); } .inv-puce:focus-visible { outline: 2px solid var(--rg-clair); outline-offset: 2px; }
+.inv-puce.actif { background: var(--metal); border-color: transparent; color: var(--noir); } .inv-puce.actif b { color: var(--noir); }
+.inv-res-outils { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.inv-res-outils input, .inv-res-outils select { min-height: 48px; padding: 0 16px; border-radius: 16px; border: 1px solid var(--ligne-forte); background: #1d1715; color: var(--texte); font: inherit; font-size: 16px; }
+.inv-res-outils input { flex: 1 1 260px; min-width: 0; } .inv-res-outils select { flex: 0 1 220px; }
+.inv-res-plus { display: block; width: 100%; margin-top: 14px; }
+.inv-etiqs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.inv-etiqs:empty { display: none; }
+.inv-etiqs span { padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; background: rgba(247,218,197,.14); color: var(--rg-clair); }
+.inv-etiqs .manque { background: rgba(243,168,143,.16); color: var(--rouge); }
+.inv-carte[disabled] { cursor: default; }
+.inv-modale-boite.inv-completer { max-height: calc(100dvh - 40px); overflow-y: auto; margin: 0; border-style: solid; background: #141010; gap: 14px; }
+.inv-completer h2, .inv-completer p { margin: 0; }
+.inv-res-photo { display: flex; gap: 14px; align-items: flex-start; } .inv-res-photo > div { flex: 1; min-width: 0; display: grid; gap: 12px; }
+.inv-res-photo [data-res-apercu] { width: 96px; height: 96px; overflow: hidden; } .inv-res-photo [data-res-apercu] img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.inv-res-photo label.inv-btn-verre { display: grid; place-items: center; text-align: center; position: relative; color: #F5EFEA; }
+.inv-res-photo input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.inv-res-photo label.inv-btn-verre:focus-within { outline: 2px solid #F7DAC5; outline-offset: 2px; }
+.inv-completer .inv-actions { align-items: center; } .inv-completer .inv-lien { color: #F5EFEA; margin-right: auto; }
+.inv-completer, .inv-completer label, .inv-res-photo > div { grid-template-columns: minmax(0, 1fr); } .inv-completer input { width: 100%; min-width: 0; }
+.inv-modale-boite.inv-completer { padding: 24px; }
+.inv-res-bilan span { flex: 1 1 0; min-width: 0; }
+@media (max-width: 520px) { .inv-res-outils select { flex: 1 1 100%; } .inv-modale-boite.inv-completer { padding: 18px; } .inv-completer .inv-lien { width: 100%; } }

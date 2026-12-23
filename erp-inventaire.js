@@ -386,6 +386,51 @@
   }
 
 
+  // ---------- compte rendu (23/12/2026) ----------
+  // Demande : « un résumé (compte rendu) des références qui ont été comptées, avec un filtre de ceux qui n'ont pas de nom, de
+  // référence, de code-barres et de photo ; un filtre produit à variantes et produit à vente par boîtage ; le projet n'est pas
+  // fini, tu remettras à jour le résumé une fois fini ». Calculé sur les fiches du moment (rien d'enregistré) : toujours à jour,
+  // pendant le comptage et après la fin. Même règles dans infra/vps/actions/resume-inventaire.sh.
+  const MANQUES = [['nom', 'Sans nom', 'nom'], ['ref', 'Sans référence', 'référence'], ['cb', 'Sans code-barres', 'code-barres'], ['photo', 'Sans photo', 'photo']];
+  const estImage = (u) => typeof u === 'string' && /^(data:image|https?:)/.test(u);
+  const imageDe = (db, p) => { const m = p.modele_id && D.modele(db, p.modele_id); return [p.image, m && D.imageVariante(m, p), ...(Array.isArray(p.galerie) ? p.galerie : []), ...((m && m.galerie) || [])].find(estImage) || ''; };
+  const manquesDe = (db, p) => { const ref = String(p.ref || '').trim(); const nom = String(p.libelle || '').trim();
+    return [(!nom || norm(nom) === norm(ref)) && 'nom', !ref && 'ref', !String(p.code_barres || '').trim() && 'cb', !imageDe(db, p) && 'photo'].filter(Boolean); };
+  function resume(db, x, produits) {
+    const fiches = new Map((produits || []).map((p) => [p.id, p])); const ordre = new Map(tousDe(x).map((r, i) => [r, i]));
+    const lignes = (x.lignes || []).map((l) => { const p = fiches.get(l.produit); const f = p || { ref: l.ref, libelle: l.libelle, code_barres: l.code_barres }; const rayons = rayonsDe(l);
+      return { l, p: p || null, id: l.produit, ref: String(f.ref || '').trim(), nom: String(f.libelle || '').trim(), cb: String(f.code_barres || '').trim(), marque: f.marque || '', image: imageDe(db, f), rayons,
+        rang: Math.min(...rayons.map((r) => (ordre.has(r) ? ordre.get(r) : 998)), 999), manque: manquesDe(db, f), variante: !!(f.modele_id || String(f.modele || '').trim()), boitage: D.boitageVente(f) }; })
+      .sort((a, b) => a.rang - b.rang || String(a.l.d).localeCompare(String(b.l.d)));
+    return { lignes, nb: lignes.length, complets: lignes.filter((r) => !r.manque.length).length };
+  }
+  // f = { manque: '' | complet | incomplet | nom | ref | cb | photo, type: '' | variante | boitage, rayon, q } ; sauf = filtre ignoré (compteurs).
+  function filtrerResume(lignes, f, sauf) {
+    const mots = sansAccent(f.q).split(/\s+/).filter(Boolean); const m = sauf === 'manque' ? '' : f.manque; const t = sauf === 'type' ? '' : f.type; const ry = sauf === 'rayon' ? '' : f.rayon;
+    return lignes.filter((r) => (!m || (m === 'complet' ? !r.manque.length : m === 'incomplet' ? r.manque.length : r.manque.includes(m)))
+      && (!t || (t === 'variante' ? r.variante : r.boitage)) && (!ry || r.rayons.includes(ry))
+      && (!mots.length || (() => { const txt = sansAccent(`${r.ref} ${r.nom} ${r.marque} ${r.cb}`); return mots.every((k) => txt.includes(k)); })()));
+  }
+  // Complète une fiche depuis le compte rendu : seulement ce qui manque encore (rien d'écrasé si un collègue l'a rempli avant).
+  function completerFiche(db, p, c) {
+    const manque = manquesDe(db, p); const mis = [];
+    const cb = String(c.code_barres || '').replace(/\s/g, ''); if (cb && !/^\d{8,14}$/.test(cb)) throw new Error('Code-barres attendu : 8 à 14 chiffres (EAN).');
+    if (c.image && !estImage(c.image)) throw new Error('Photo attendue : une image ou un lien qui commence par https://');
+    const poser = (k, champ, v) => { v = String(v || '').trim(); if (v && manque.includes(k)) { p[champ] = v; mis.push(k); } };
+    poser('nom', 'libelle', c.libelle); poser('ref', 'ref', c.ref); poser('cb', 'code_barres', cb); poser('photo', 'image', c.image);
+    if (mis.includes('photo') && p.modele_id) p.image_perso = true; // photo propre à cette variante (voir D.imageVariante)
+    if (!mis.length) throw new Error('fiche déjà complétée depuis un autre appareil');
+    D.toucher(p); return mis;
+  }
+  // Photo prise sur place ou choisie : 600 px au plus, JPEG sur fond blanc (comme les fiches du CRM).
+  const lirePhoto = (fichier) => new Promise((ok, ko) => {
+    if (!fichier || !/^image\//.test(fichier.type)) { ko(new Error('Choisissez une image (JPG ou PNG).')); return; }
+    const u = URL.createObjectURL(fichier); const i = new Image(); const fin = () => URL.revokeObjectURL(u);
+    i.onerror = () => { fin(); ko(new Error('Image illisible : essayez en JPG ou PNG.')); };
+    i.onload = () => { const k = Math.min(1, 600 / Math.max(i.width, i.height)); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.width * k)); c.height = Math.max(1, Math.round(i.height * k));
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); fin(); ok(c.toDataURL('image/jpeg', 0.85)); };
+    i.src = u; });
+
   // ---------- comptages dans la table inventaire_lignes (18/12/2026) ----------
   // Demande : « quand on est 3 sur l'inventaire ça bug, on n'est même pas sur les mêmes rayons » puis « tant qu'on n'enregistre
   // pas la même chose ça passe ; c'est un seul inventaire commun à tous ». Avant : chaque scan relisait et renvoyait TOUT le CRM
@@ -518,7 +563,7 @@
   function sourcePCBrute(v) {
     return {
       db: () => v.db,
-      produits: async (ids) => ids.map((id) => D.produit(v.db, id)).filter(Boolean),
+      produits: async (ids) => { const u = new Set(ids); return v.db.produits.filter((p) => u.has(p.id)); }, // un seul parcours du catalogue
       chercher: async (q) => D.trouverArticle(v.db, q),
       suggestions: async (q) => D.suggestionsArticle(v.db, q),
       modifier: async (fn) => { const r = fn(v.db); v.sauver(); return r; },
@@ -537,6 +582,13 @@
       // 23/12/2026 : article sans prix d'achat → prix saisi dans l'analyse (il devient son prix moyen).
       prixAchat: async (id, pu) => { const p = D.produit(v.db, id); if (!p) throw new Error('article introuvable');
         D.fixerPmp(p, pu); D.evt(v.db, `Prix d’achat de ${p.ref} renseigné (${D.euros(pu)} HT, inventaire)`, { objet: { type: 'produit', id: p.id } }); v.sauver(); return p; },
+      ouvrirFiche: v.aller ? (id) => v.aller(`produits/fiche/${id}`) : null,
+      // 23/12/2026 : fiche complétée depuis le compte rendu (nom, référence, code-barres, photo manquants).
+      completer: async (id, c) => { const p = D.produit(v.db, id); if (!p) throw new Error('article introuvable');
+        const ref = norm(c.ref); const cb = String(c.code_barres || '').replace(/\s/g, '');
+        const autre = (ref || cb) && v.db.produits.find((y) => y.id !== id && ((ref && norm(y.ref) === ref) || (cb && String(y.code_barres || '').replace(/\s/g, '') === cb)));
+        if (autre) throw new Error(`${ref && norm(autre.ref) === ref ? 'cette référence' : 'ce code-barres'} est déjà celui de ${autre.ref} (${autre.libelle || ''})`);
+        const mis = completerFiche(v.db, p, c); D.evt(v.db, `${p.ref} complété depuis l’inventaire : ${MANQUES.filter((m) => mis.includes(m[0])).map((m) => m[2]).join(', ')}`, { objet: { type: 'produit', id } }); v.sauver(); return p; },
       // 15/12/2026 : code-barres scanné pendant l'inventaire, enregistré sur la fiche de l'article (s'il n'en avait pas)
       // 17/12/2026 : opt.remplacer = corriger un mauvais code-barres (toucher le code-barres d'une carte ou de l'article).
       codeBarres: async (p0, code, opt = {}) => {
@@ -588,7 +640,7 @@
     return { html: `<div class="inv">
       <div class="inv-entete"><div><small>${esc(ctx.marque || 'Stock')}</small><h1>Inventaire</h1></div></div>
       <button type="button" class="inv-gros" data-nouvel>＋ CRÉER UN NOUVEL INVENTAIRE</button>
-      ${enCours.length ? `<h2 class="inv-h2">En cours</h2><div class="inv-grille">${enCours.map(carte).join('')}</div>` : ''}
+      ${enCours.length ? `<h2 class="inv-h2">En cours</h2><div class="inv-grille">${enCours.map((y) => `<div class="inv-carte-plus">${carte(y)}<button type="button" class="inv-btn-verre inv-vers-resume" data-inv-aller="resume/${esc(y.id)}">Compte rendu des articles comptés ›</button></div>`).join('')}</div>` : ''}
       <h2 class="inv-h2">Terminés</h2>
       ${finis.length ? `<div class="inv-grille">${finis.map(carte).join('')}</div>` : '<p class="inv-vide">Aucun inventaire terminé pour l’instant.</p>'}
     </div>`,
@@ -608,6 +660,7 @@
       <div class="inv-entete">${retour()}
         <div><small>Inventaire en cours</small><h1>${esc(x.nom)}</h1></div>
         <div class="inv-compteur"><b data-nb>${nb(x.lignes.length)}</b><span>compté(s)</span></div></div>
+      <button type="button" class="inv-btn-verre inv-vers-resume" data-inv-aller="resume/${esc(x.id)}">Compte rendu des articles comptés ›</button>
       <div class="inv-rayon" data-rayon-zone></div>
       <form class="inv-scan" data-scan autocomplete="off">
         <div class="inv-scan-champ"><input name="q" placeholder="Scannez le code-barres ou tapez la référence" aria-label="Code-barres ou référence" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inv-sugg">
@@ -1061,6 +1114,7 @@
     return { html: `<div class="inv">
       <div class="inv-entete">${retour()}
         <div><small>${fini ? `Inventaire terminé le ${D.jour(x.fini)} par ${esc(x.fini_par || '')}` : 'Aperçu (inventaire en cours)'}</small><h1>Analyse · ${esc(x.nom)}</h1></div></div>
+      <button type="button" class="inv-btn-verre inv-vers-resume" data-inv-aller="resume/${esc(x.id)}">Compte rendu des articles comptés ›</button>
       <div data-analyse>${fini ? htmlAnalyse(x, bilan(S.db(), x)) : '<p class="inv-vide">Calcul…</p>'}</div></div>`,
     apres: async (el) => { if (fini) return;
       const z = el.querySelector('[data-analyse]');
@@ -1075,6 +1129,81 @@
       catch (err) { el.querySelector('[data-analyse]').innerHTML = `<p class="inv-vide">${esc(err.message)}</p>`; } } };
   }
 
+  // Compte rendu des articles comptés (23/12/2026). Filtres gardés tant que FMD est ouvert (retour depuis une fiche, mise à jour en direct).
+  const FILTRES = new Map();
+  function ecranResume(ctx, id) {
+    const S = ctx.source; let x = inv(S.db(), id);
+    if (!x) return { html: pageVide('Inventaire introuvable (supprimé ?).') };
+    if (!FILTRES.has(id)) FILTRES.set(id, { manque: '', type: '', rayon: '', q: '', max: 60 });
+    const f = FILTRES.get(id);
+    return { html: `<div class="inv">
+      <div class="inv-entete">${retour(`${x.etat === 'fini' ? 'analyse' : 'saisie'}/${esc(id)}`)}
+        <div><small>Compte rendu · inventaire ${x.etat === 'fini' ? 'terminé' : 'en cours'}</small><h1>${esc(x.nom)}</h1></div></div>
+      <div data-res-tete><p class="inv-vide">Lecture des fiches…</p></div>
+      <div class="inv-res-outils"><input type="search" data-res-q value="${esc(f.q)}" placeholder="Chercher un nom, une référence, un code-barres" aria-label="Chercher dans les articles comptés"><select data-res-rayon data-sans-recherche aria-label="Rayon"></select></div>
+      <div class="inv-cartes" data-res-liste></div><div data-res-suite></div></div>`,
+    apres: async (el) => {
+      const tete = el.querySelector('[data-res-tete]'); const liste = el.querySelector('[data-res-liste]'); const suite = el.querySelector('[data-res-suite]'); const sel = el.querySelector('[data-res-rayon]');
+      let fiches = new Map(); let r = null;
+      const s = (n) => (n > 1 ? 's' : '');
+      const puce = (g, v, t, n) => `<button type="button" class="inv-puce${f[g] === v ? ' actif' : ''}" data-res-f="${g}" data-v="${v}" aria-pressed="${f[g] === v}">${t}<b>${nb(n)}</b></button>`;
+      const carte = (a) => { const absent = !(+a.l.compte > 0);
+        const action = a.p && a.manque.length && S.completer ? 'Compléter la fiche' : a.p && S.ouvrirFiche ? 'Ouvrir la fiche' : '';
+        return `<button type="button" class="inv-carte${absent ? ' zero' : ''}" data-res-art="${esc(a.id)}"${action ? '' : ' disabled'}>
+          <span class="inv-carte-img">${a.image ? `<img class="inv-carte-ph" src="${esc(a.image)}" alt="" loading="lazy">` : '<span class="inv-article-i inv-carte-ph">▣</span>'}<span class="inv-carte-q"><b>${nb(a.l.compte)}</b><small>${absent ? 'absent' : +a.l.compte > 1 ? 'pièces' : 'pièce'}</small></span></span>
+          <span class="inv-carte-c"><small class="inv-carte-ref">${esc(a.ref || 'Sans référence')}</small><b class="inv-carte-nom">${esc(a.nom || 'Sans nom')}</b>
+            <span class="inv-carte-i"><span><i>Rayon</i>${esc(a.rayons.join(', ') || '—')}</span><span><i>Code-barres</i>${esc(a.cb || '—')}</span></span>
+            <span class="inv-etiqs">${a.p ? '' : '<span class="manque">Plus au catalogue</span>'}${MANQUES.filter((m) => a.manque.includes(m[0])).map((m) => `<span class="manque">${m[1]}</span>`).join('')}${a.variante ? '<span>À variantes</span>' : ''}${a.boitage ? `<span>Vendu par ${nb(a.boitage)}</span>` : ''}</span>
+            ${action ? `<span class="inv-carte-dep">${action} ›</span>` : ''}</span></button>`; };
+      const dessiner = () => {
+        r = resume(S.db(), x, [...fiches.values()]); const pc = r.nb ? Math.floor((r.complets / r.nb) * 100) : 0;
+        const parM = filtrerResume(r.lignes, f, 'manque'); const parT = filtrerResume(r.lignes, f, 'type'); const parR = filtrerResume(r.lignes, f, 'rayon'); const vus = filtrerResume(r.lignes, f);
+        const incomplets = parM.filter((a) => a.manque.length).length;
+        tete.innerHTML = `<div class="inv-res-bilan"><b>${nb(r.complets)}</b><span>fiche${s(r.complets)} complète${s(r.complets)} sur ${nb(r.nb)} article${s(r.nb)} compté${s(r.nb)}</span><em>${pc} %</em></div>
+          <div class="inv-rayon-prog"><span style="width:${pc}%"></span></div>
+          <div class="inv-puces" role="group" aria-label="Ce qui manque sur la fiche">${puce('manque', '', 'Tous', parM.length)}${puce('manque', 'incomplet', 'À compléter', incomplets)}${MANQUES.map((m) => puce('manque', m[0], m[1], parM.filter((a) => a.manque.includes(m[0])).length)).join('')}${puce('manque', 'complet', 'Complets', parM.length - incomplets)}</div>
+          <div class="inv-puces" role="group" aria-label="Type de produit">${puce('type', '', 'Tous les types', parT.length)}${puce('type', 'variante', 'Produits à variantes', parT.filter((a) => a.variante).length)}${puce('type', 'boitage', 'Vente par boîtage', parT.filter((a) => a.boitage).length)}</div>`;
+        const rs = [...new Set([...tousDe(x), ...r.lignes.flatMap((a) => a.rayons)])]; const parRayon = new Map(); parR.forEach((a) => a.rayons.forEach((k) => parRayon.set(k, (parRayon.get(k) || 0) + 1)));
+        if (document.activeElement !== sel || !sel.options.length) sel.innerHTML = `<option value="">Tous les rayons (${nb(parR.length)})</option>${rs.map((k) => `<option value="${esc(k)}"${k === f.rayon ? ' selected' : ''}>${esc(k)} (${nb(parRayon.get(k) || 0)})</option>`).join('')}`;
+        liste.innerHTML = vus.slice(0, f.max).map(carte).join('');
+        suite.innerHTML = !vus.length ? `<p class="inv-vide">${r.nb ? 'Aucun article avec ces filtres.' : 'Rien de compté pour l’instant.'}</p>` : vus.length > f.max ? `<button type="button" class="inv-btn-verre inv-res-plus" data-res-plus>Afficher la suite (${nb(vus.length - f.max)})</button>` : '';
+      };
+      const lire = async (tout) => { const ids = x.lignes.map((l) => l.produit).filter((k) => k && (tout || !fiches.has(k))); if (!ids.length) return; const l = await S.produits(ids); if (tout) fiches = new Map(); l.forEach((p) => fiches.set(p.id, p)); };
+      const maj = async (tout) => { try { await lire(tout); if (el.isConnected) dessiner(); } catch (err) { if (el.isConnected && !r) tete.innerHTML = `<p class="inv-vide">Fiches illisibles : ${esc(err.message)}</p>`; } };
+      if (S.ecouter) S.ecouter(() => { if (!el.isConnected) return false; x = inv(S.db(), id) || x; maj(); });
+      const choisir = (k, v) => { f[k] = v; f.max = 60; dessiner(); };
+      tete.addEventListener('click', (e) => { const b = e.target.closest('[data-res-f]'); if (!b) return; const g = b.dataset.resF; const v = b.dataset.v; choisir(g, v); const n = tete.querySelector(`[data-res-f="${g}"][data-v="${v}"]`); if (n) n.focus({ preventScroll: true }); });
+      sel.addEventListener('change', () => { if (r) choisir('rayon', sel.value); });
+      let attente = null; el.querySelector('[data-res-q]').addEventListener('input', (e) => { f.q = e.target.value; clearTimeout(attente); attente = setTimeout(() => { if (el.isConnected && r) choisir('q', f.q); }, 160); });
+      suite.addEventListener('click', (e) => { if (e.target.closest('[data-res-plus]')) { f.max += 120; dessiner(); } });
+      liste.addEventListener('click', (e) => { const b = e.target.closest('[data-res-art]'); const a = b && r.lignes.find((y) => y.id === b.dataset.resArt); if (!a || !a.p) return;
+        if (a.manque.length && S.completer) completer(a); else if (S.ouvrirFiche) S.ouvrirFiche(a.id); });
+      // Fenêtre « Compléter la fiche » : seulement les champs qui manquent.
+      const completer = (a) => {
+        const m = document.createElement('div'); m.className = 'inv-modale'; const q = (k) => a.manque.includes(k); let photo = '';
+        m.innerHTML = `<form class="inv-modale-boite inv-nouveau inv-completer" role="dialog" aria-modal="true" aria-label="Compléter la fiche" autocomplete="off"><h2>Compléter la fiche</h2><p><b>${esc(a.ref || 'Sans référence')}</b> ${esc(a.nom)}</p>
+          ${q('nom') ? '<label>Nom de l’article<input name="libelle" maxlength="140"></label>' : ''}${q('ref') ? '<label>Référence<input name="ref" maxlength="60"></label>' : ''}
+          ${q('cb') ? '<label>Code-barres<input name="code_barres" inputmode="numeric" maxlength="18" placeholder="Scanner ou taper"></label>' : ''}
+          ${q('photo') ? '<div class="inv-res-photo"><span data-res-apercu class="inv-article-i">▣</span><div><label class="inv-btn-verre">Prendre ou choisir une photo<input type="file" name="fichier" accept="image/*"></label><label>Ou le lien d’une image<input name="lien" inputmode="url" placeholder="https://"></label></div></div>' : ''}
+          <div class="inv-actions">${S.ouvrirFiche ? '<button type="button" class="inv-lien" data-res-fiche>Ouvrir la fiche complète</button>' : ''}<button type="button" class="inv-btn-verre" data-non>Annuler</button><button type="submit" class="inv-btn-metal">Enregistrer</button></div></form>`;
+        const fo = m.querySelector('form'); const v = (k) => (fo.elements[k] ? fo.elements[k].value.trim() : ''); const fermer = () => { m.remove(); const c = [...liste.children].find((y) => y.dataset.resArt === a.id); if (c) c.focus({ preventScroll: true }); };
+        const apercu = (u) => { m.querySelector('[data-res-apercu]').innerHTML = estImage(u) ? `<img src="${esc(u)}" alt="Aperçu de la photo">` : '▣'; };
+        m.addEventListener('click', (e) => { if (e.target.closest('[data-non]')) fermer(); else if (e.target.closest('[data-res-fiche]')) { m.remove(); S.ouvrirFiche(a.id); } });
+        m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermer(); } });
+        if (q('photo')) {
+          fo.elements.fichier.addEventListener('change', async () => { const fi = fo.elements.fichier.files[0]; if (!fi) return; try { photo = await lirePhoto(fi); fo.elements.lien.value = ''; apercu(photo); } catch (err) { photo = ''; apercu(''); ctx.notifier(err.message); } });
+          fo.elements.lien.addEventListener('input', () => { photo = ''; fo.elements.fichier.value = ''; apercu(v('lien')); }); }
+        fo.addEventListener('submit', async (e) => { e.preventDefault(); e.stopPropagation(); const c = { libelle: v('libelle'), ref: v('ref'), code_barres: v('code_barres'), image: photo || v('lien') };
+          if (!Object.values(c).some(Boolean)) { ctx.notifier('Remplissez au moins un champ.'); return; }
+          const b = fo.querySelector('[type="submit"]'); b.disabled = true;
+          try { const p = await S.completer(a.id, c); fiches.set(p.id, p); ctx.notifier(`${p.ref || 'Fiche'} : fiche complétée.`); if (el.isConnected) dessiner(); fermer(); }
+          catch (err) { b.disabled = false; ctx.notifier('Fiche non enregistrée : ' + err.message); } });
+        el.appendChild(m); const p1 = fo.querySelector('input:not([type="file"])'); if (p1 && p1.name !== 'lien') p1.focus(); else fo.querySelector('[data-non]').focus();
+      };
+      await maj(true);
+    } };
+  }
+
   // Monte le module dans un élément (tablette : onglet Inventaire ; PC : page du CRM). Renvoie { aller(route), route }.
   function monter(el, ctx, route = 'liste') {
     const m = { route };
@@ -1082,7 +1211,7 @@
     m.aller = (r) => {
       m.route = r || 'liste'; if (ctx.surRoute) ctx.surRoute(m.route);
       const [vue, id] = m.route.split('/');
-      const res = vue === 'saisie' ? ecranSaisie(c, id) : vue === 'analyse' ? ecranAnalyse(c, id) : ecranListe(c);
+      const res = vue === 'saisie' ? ecranSaisie(c, id) : vue === 'analyse' ? ecranAnalyse(c, id) : vue === 'resume' ? ecranResume(c, id) : ecranListe(c);
       el.innerHTML = res.html;
       if (res.apres) res.apres(el.firstElementChild);
     };
@@ -1091,14 +1220,14 @@
     return m;
   }
 
-  // Page du CRM sur PC : route « inventaire[/saisie|analyse/<id>] » (js/crm.js). Le CRM garde la route (retour, rechargement).
+  // Page du CRM sur PC : route « inventaire[/saisie|analyse|resume/<id>] » (js/crm.js). Le CRM garde la route (retour, rechargement).
   P.inventaire = (v, a) => {
-    const route = a[0] === 'saisie' || a[0] === 'analyse' ? `${a[0]}/${a[1]}` : 'liste';
+    const route = ['saisie', 'analyse', 'resume'].includes(a[0]) ? `${a[0]}/${a[1]}` : 'liste';
     return { html: '<div class="inv-hote" data-inv-hote></div>', apres: (el) => {
       monter(el.querySelector('[data-inv-hote]') || el, { source: sourcePC(v), notifier: v.notifier, marque: 'CRM · Stock',
         surRoute: (r) => { if (r !== route) { const cible = r === 'liste' ? 'inventaire' : `inventaire/${r}`; setTimeout(() => v.aller(cible), 0); } } }, route);
     } };
   };
 
-  D.inventaire = { analyser, bilan, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
+  D.inventaire = { analyser, bilan, resume, filtrerResume, completerFiche, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();

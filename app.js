@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.323"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.324"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -411,6 +411,24 @@
       const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', id); if (e2) throw new Error(e2.message);
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.produitsCache[id] = neuf; return neuf;
+    },
+    // 23/12/2026 : fiche complétée depuis le compte rendu de l'inventaire (calcul commun : D.inventaire.completerFiche). Écrite
+    // seulement si la fiche n'a pas changé depuis sa lecture (colonne modifie), sinon relue et refaite.
+    ouvrirFiche: (id) => ouvrirFicheProduit(id),
+    async completer(id, c) {
+      const D = window.FMDERP; const poste = 'mobile-' + moi(); const cb = String(c.code_barres || '').replace(/\s/g, ''); const ref = String(c.ref || '').trim();
+      for (const [col, val, nom] of [['ean', cb, 'ce code-barres'], ['ref', ref, 'cette référence']]) { if (!val) continue;
+        const { data, error } = await sb.from('crm_produits').select('id,data').eq('supprime', false).eq(col, val).limit(2); if (error) throw new Error(error.message);
+        const autre = (data || []).find((y) => String(y.id) !== String(id)); if (autre) throw new Error(`${nom} est déjà celui de ${(autre.data && (autre.data.ref || autre.data.libelle)) || 'un autre article'}`); }
+      for (let essai = 0; essai < 4; essai++) {
+        const { data, error } = await sb.from('crm_produits').select('id,data,modifie').eq('id', String(id)).eq('supprime', false).maybeSingle(); if (error) throw new Error(error.message); if (!data || !data.data) throw new Error('article introuvable');
+        const p = data.data; D.inventaire.completerFiche(S.crm || {}, p, c);
+        const { data: ok, error: e2 } = await sb.from('crm_produits').update({ data: p, poste }).eq('id', String(id)).eq('modifie', data.modifie).select('id'); if (e2) throw new Error(e2.message);
+        if (!ok || !ok.length) continue;
+        try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste }); } catch { /* les PC relisent toutes les minutes */ }
+        S.produitsCache[id] = p; return p;
+      }
+      throw new Error('fiche modifiée ailleurs au même moment, réessayez');
     },
     // 18/12/2026 : article introuvable ajouté au catalogue depuis l'inventaire (même fiche que le PC : D.inventaire.produitInventaire).
     async creerProduit(c, invNom) {
