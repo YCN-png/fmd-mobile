@@ -551,8 +551,7 @@
   // les retours au fournisseur, l'inventaire, et le nom de la personne ») : enregistrée dans m.nature ; pour les anciens
   // mouvements (et ceux du magasin 3D), déduite du motif. [id, libellé, couleur de pastille]
   D.NATURES_MVT = [['manuel', 'Manuel', 'neutre'], ['commande', 'Commande fournisseur', 'ok'], ['livraison', 'Commande client', 'info'],
-    ['retour', 'Retour fournisseur', 'ko'], ['inventaire', 'Inventaire', 'att'], ['initial', 'Stock initial', 'neutre'], ['avoir', 'Retour client (avoir)', 'ok'],
-    ['non_recupere', 'Commande client non récupérée', 'ok']];
+    ['retour', 'Retour fournisseur', 'ko'], ['inventaire', 'Inventaire', 'att'], ['initial', 'Stock initial', 'neutre'], ['avoir', 'Retour client (avoir)', 'ok']];
   D.natureMouvement = (m) => {
     if (m && m.nature) return m.nature;
     const t = String((m && m.motif) || '');
