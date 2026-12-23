@@ -90,6 +90,18 @@
   D.prixRevient = (p) => { if (!p) return 0; if (+p.pmp > 0) return +p.pmp;
     const f = (p.fournisseurs || []).map((x) => (+x.pu || 0) * (1 - (+x.remise || 0) / 100)).filter((x) => x > 0);
     return f.length ? D.arrondi(Math.min(...f)) : 0; };
+  // Prix moyen d'achat (23/12/2026, demande de Yacine : « avoir un prix moyen du produit à l'achat, pour que l'inventaire se base
+  // sur ces prix moyens ; rajouter le prix d'achat en même temps que le stock, sinon ça veut dire qu'on l'achète 0 »).
+  // Toute ENTRÉE de stock payée passe par D.majPmp, AVANT D.mouvement : (stock × prix moyen + entrée × prix payé) / total.
+  // 4 décimales : une vis à 0,0149 € ne devient pas 0,01 €. Un stock négatif compte pour 0.
+  D.sansPrixAchat = (p) => !!p && !(+p.pmp > 0) && !(p.fournisseurs || []).some((f) => +f.pu > 0);
+  const poserPmp = (p, pu) => { p.pmp = Math.round(pu * 10000) / 10000;
+    const fs = p.fournisseurs || []; if (fs.length === 1 && !(+fs[0].pu > 0)) { fs[0].pu = p.pmp; fs[0].depuis = D.auj(); } // fiche créée sans prix
+    D.toucher(p); };
+  D.majPmp = (p, qte, pu) => { pu = +pu; qte = +qte; if (!p || !(qte > 0) || !(pu > 0)) return;
+    const st = Math.max(0, +p.stock || 0); const ancien = D.prixRevient(p) || pu; poserPmp(p, (st * ancien + qte * pu) / (st + qte)); };
+  D.fixerPmp = (p, pu) => { pu = +pu; if (!p || !(pu > 0)) return; poserPmp(p, pu); }; // corrigé à la main
+  D.pmpTxt = (p) => (+p.pmp > 0 ? `${D.euros(p.pmp)} HT` : D.sansPrixAchat(p) ? '<span class="erp-moins">À renseigner</span>' : `${D.euros(D.prixRevient(p))} HT <span class="erp-gris">(prix fournisseur)</span>`);
   // Prix d'achat d'une ligne de document : celui écrit sur la ligne (colonne « P. achat »), sinon celui du produit (à jour).
   D.paLigne = (db, l) => (l.pa != null && l.pa !== '' ? +l.pa : D.prixRevient(l.produit && D.produit(db, l.produit)));
   D.cout = (db, doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.paLigne(db, l) * (+l.qte || 0), 0));

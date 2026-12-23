@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.316"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.319"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -403,6 +403,14 @@
       const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', p0.id); if (e2) throw e2;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.produitsCache[p0.id] = neuf; return neuf;
+    },
+    // 23/12/2026 : article sans prix d'achat → prix saisi dans l'analyse de l'inventaire (même calcul que le PC : D.fixerPmp).
+    async prixAchat(id, pu) {
+      const { data, error } = await sb.from('crm_produits').select('id,data').eq('id', id).maybeSingle(); if (error) throw new Error(error.message); if (!data || !data.data) throw new Error('article introuvable');
+      const neuf = data.data; window.FMDERP.fixerPmp(neuf, pu);
+      const { error: e2 } = await sb.from('crm_produits').update({ data: neuf, poste: 'mobile-' + moi() }).eq('id', id); if (e2) throw new Error(e2.message);
+      try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
+      S.produitsCache[id] = neuf; return neuf;
     },
     // 18/12/2026 : article introuvable ajouté au catalogue depuis l'inventaire (même fiche que le PC : D.inventaire.produitInventaire).
     async creerProduit(c, invNom) {
