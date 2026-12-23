@@ -302,3 +302,15 @@ html.inv-glisse, html.inv-glisse * { cursor: grabbing !important; -webkit-user-s
 .inv-modale-boite.inv-completer { padding: 24px; }
 .inv-res-bilan span { flex: 1 1 0; min-width: 0; }
 @media (max-width: 520px) { .inv-res-outils select { flex: 1 1 100%; } .inv-modale-boite.inv-completer { padding: 18px; } .inv-completer .inv-lien { width: 100%; } }
+
+/* 23/12/2026 : « À contrôler » (photos et codes-barres trouvés sur internet, à valider ou refuser) */
+.inv-ctls { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 14px; }
+.inv-ctl { display: grid; gap: 14px; padding: 14px; border-radius: 22px; border: 1px solid var(--ligne); background: rgba(255,255,255,.04); }
+.inv-ctl-p { display: grid; grid-template-rows: auto 1fr auto; gap: 12px; min-width: 0; }
+.inv-ctl-img { display: grid; place-items: center; height: 210px; padding: 10px; border-radius: 14px; background: #fff; color: #5b4a43; font-size: 13px; }
+.inv-ctl-img img { max-width: 100%; max-height: 190px; object-fit: contain; }
+.inv-ctl-code { margin: 0; padding: 14px; border-radius: 14px; background: rgba(247,218,197,.08); } .inv-ctl-code small { display: block; font-size: 12px; color: var(--texte-3); } .inv-ctl-code b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.inv-ctl-t { display: grid; gap: 5px; align-content: start; font-size: 14px; overflow-wrap: anywhere; } .inv-ctl-t a { justify-self: start; padding: 6px 0; font-size: 13px; color: var(--rg-clair); }
+.inv-ctl-note { margin: 0; font-size: 13px; color: var(--texte-2, #E6D6CC); }
+.inv-ctl-a { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .inv-ctl-a button { min-height: 46px; }
+.inv-ctl-a button:disabled { opacity: .4; cursor: default; }
