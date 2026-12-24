@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.357"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.358"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -79,7 +79,7 @@
   const nonLus = (id) => S.messages.filter((m) => m.a === moi() && !m.lu_le && visible(m) && (!id || m.de === id)).length;
   const tablette = () => window.matchMedia('(min-width: 900px)').matches;
 
-  function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.m); toast.m = setTimeout(() => { el.hidden = true; }, 3500); }
+  function toast(t) { if (window.FMDProblemes) window.FMDProblemes.message(t); const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.m); toast.m = setTimeout(() => { el.hidden = true; }, 3500); }
 
   // ================= connexion =================
   // Demande de compte (18/12/2026, demande : « mets un truc pour créer un compte sur demande ») : même parcours que le PC
@@ -920,6 +920,8 @@
         .subscribe((st) => { if (st === 'SUBSCRIBED') { try { const r = annoncerPresence(); if (r && r.catch) r.catch(() => {}); } catch { /* sans présence */ } } });
     } catch { /* sans présence */ }
     // Panneau « Serveur » (serveur-etat.js) : mémoire, disque, appareils connectés ; au-dessus du dock.
+    // Ce qui bloque ou tombe en panne ici remonte dans le module Maintenance du PC (problemes.js).
+    if (window.FMDProblemes) window.FMDProblemes.demarrer({ sb, version: VERSION, source: 'mobile', ou: () => ({ source: 'mobile', ecran: String(S.route || '').split('/')[0] }) });
     if (window.FMDServeurEtat) window.FMDServeurEtat.demarrer(sb, { appareils: appareilsPresence, surChange: (f) => { abonnesPresence.add(f); return () => abonnesPresence.delete(f); }, bas: 'calc(88px + var(--bas, 0px))' });
   }
   const enLigne = (id) => !!(S.enLigne && S.enLigne.has(id));
@@ -2939,7 +2941,7 @@
   let demarre = null;
   sb.auth.onAuthStateChange((evt, session) => {
     if (session && session.user) { if (demarre !== session.user.id) { demarre = session.user.id; demarrer(session).catch((e) => { console.error(e); ecranConnexion('Erreur de chargement : ' + e.message); }); } }
-    else { demarre = null; S.user = null; S.profil = null; if (window.FMDServeurEtat) window.FMDServeurEtat.arreter(); ecranConnexion(); }
+    else { demarre = null; S.user = null; S.profil = null; if (window.FMDProblemes) window.FMDProblemes.arreter(); if (window.FMDServeurEtat) window.FMDServeurEtat.arreter(); ecranConnexion(); }
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
