@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.354"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.355"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -700,7 +700,7 @@
     collegues: () => S.profils.filter((p) => p.id !== moi() && p.actif !== false).map((p) => ({ id: p.id, nom: nomDe(p) })),
     async envoyer(a, texte, lien) { try { await inserer({ de: moi(), a, texte, lien: lien || null }); return true; } catch (e) { console.warn('message', e); return false; } },
     async signerDevis(id) { const D = window.FMDERP; D.MOI = nomDe(S.profil); let r = null; await modifierCRM((db) => { r = (db.propositions || []).find((x) => x.id === id); if (!r) throw new Error('devis introuvable dans le CRM.'); if (r.etat === 'ouvert') D.signerProposition(db, r); }); await chargerCRM(); return r; },
-    ouvrirDossier: (id) => ouvrirDossierRdv(id), retour: () => { AG.dossier = null; rendre(); window.scrollTo(0, 0); }, ouvrirCarte: () => { AG.vue = 'carte'; rendre(); window.scrollTo(0, 0); },
+    ouvrirDossier: (id) => ouvrirDossierRdv(id), retour: () => { AG.dossier = null; rendre(); window.scrollTo(0, 0); }, allerVue: (v) => { AG.vue = v; AG.dossier = null; AG.ref = aujISO(); AG.mois = null; rendre(); window.scrollTo(0, 0); },
     ouvrirCrm(route) { const id = route.split('/').pop(); if (route.startsWith('prop/')) ouvrirDoc('propositions:' + id); else { S.client = id; aller('client'); } },
     planifier: (d) => nouveauRdv(d), change: () => majAgenda() };
   async function majAgenda() { await chargerAgenda(); AG.cle = ''; rendre(true); if (RDV.module) RDV.module.relire(); }
@@ -1138,7 +1138,7 @@
     const carteDoc = (d) => { const e = ETAT_DOC_TXT(d); const l = d.lignes || []; const pieces = l.reduce((s, x) => s + (+x.qte || 0), 0);
       return `<button type="button" class="carte-doc" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${photoDoc(d)}<span class="txt"><b>${esc(d.ref)}</b><small>${esc((l[0] || {}).desc || d._t)} · ${l.length} article${l.length > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><small class="disc">${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''}${d.auteur ? ' · ' + esc(String(d.auteur).split(' ')[0]) : ''}</small></span><span class="droite"><span class="etat ${e[1]}">${esc(e[0])}</span><b>${euros(htD(d))}</b></span></button>`; };
     return `<header class="entete fiche-entete"><div class="gauche"><button type="button" class="retour" data-aller="clients" aria-label="Retour">${ico('retour', 20, 2.2)}</button><span class="avatar-carre">${avatarTiers(t, 76)}</span><div class="nom"><h1>${esc(t.nom)}</h1><div class="sous"><span class="pastille neutre">${t.prospect && !t.client ? 'Prospect' : t.client ? 'Client' : 'Simple tiers'}</span>${esc([[t.cp, t.ville].filter(Boolean).join(' '), t.code_client].filter(Boolean).join(' · '))}</div></div></div>
-        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-verifier-tiers="${esc(t.id)}">${ico('cherche', 18)}Vérifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
+        <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-rdv-client="${esc(t.id)}">${ico('agenda', 18)}Rendez-vous</button><button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-verifier-tiers="${esc(t.id)}">${ico('cherche', 18)}Vérifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
       <div class="grille fiche-client">
         <section class="widget w-encours"><div class="tete"><h2>Encours</h2></div><div class="centre">${anneauSVG(plafond ? (encours / plafond) * 100 : 0, euros(encours), '', 150, 'anneau-encours')}<small>${plafond ? `Plafond ${euros(plafond)}` : 'Sans plafond'}</small></div></section>
         <section class="widget w-annee"><div class="tete"><h2>Cette année</h2></div><b class="gros">${euros(ca)}</b><small class="sous">${m && !margeCachee ? `Marge ${euros(m.ht - m.cout)}${m.cout > 0 ? ` · coef. ${(m.ht / m.cout).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}` : ''}` : 'CA HT des commandes'}</small>
@@ -2763,6 +2763,7 @@
     if (t.closest('[data-fiche-retour]')) { aller(S.ficheRetour && S.ficheRetour !== 'produit' ? S.ficheRetour : 'stock'); return; }
     const cm = t.closest('[data-commander]'); if (cm) { feuilleCommander(cm.dataset.commander); return; }
     if (await clicDevis(t)) return;
+    const rc = t.closest('[data-rdv-client]'); if (rc) { const x = tiersDe(rc.dataset.rdvClient); if (x) { const d = new Date(Date.now() + 36e5); d.setMinutes(0, 0, 0); nouveauRdv({ tiers: x.id, tiers_nom: x.nom, quand: d }); } return; }
     if (t.closest('[data-nouveau-rdv]')) { feuilleRdv(); return; }
     if (t.closest('[data-nouvelle-tache]')) { feuilleTache(); return; }
     const j = t.closest('[data-jour]'); if (j) { S.jour = j.dataset.jour; rendre(true); return; }
