@@ -103,62 +103,112 @@
   }
   const direEnvoi = (r) => ({ envoye: 'Devis accepté. Tylio est prévenu.', moi: 'Devis accepté.', echec: 'Devis accepté, mais le message à Tylio n’est pas parti. Réessayez depuis le dossier du rendez-vous.' }[r] || '');
 
-  // ---------- Formulaire : nouveau rendez-vous ou modification ----------
+  // ---------- Icônes et fichiers ----------
+  const IC = { route: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', tel: '<path d="M6 3h3l2 5-2.5 1.8a12 12 0 0 0 5.700 5.700L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z"/>', fiche: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    crayon: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/>', envoyer: '<path d="M21 4 3 11l7 3 3 7z"/><path d="M10 14 21 4"/>', plus: '<path d="M12 5v14M5 12h14"/>', photo: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10H3V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>', loupe: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>' };
+  const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
+  // Range des fichiers dans un dossier ; rend la liste des échecs, en clair.
+  async function deposer(ctx, rdv, l, avance = () => {}) {
+    const rates = []; let n = 0;
+    for (const f of l) {
+      n += 1; if (f.size > MAX_FICHIER) { rates.push(`« ${f.name} » dépasse 50 Mo.`); continue; } avance(`Envoi ${n} sur ${l.length} : ${f.name}`);
+      const propre = f.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'fichier'; const chemin = `${rdv}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${propre}`;
+      const r = await ctx.sb.storage.from(ESPACE).upload(chemin, f, { upsert: false, contentType: f.type || 'application/octet-stream' });
+      if (r.error) { rates.push(`« ${f.name} » non envoyé : ${r.error.message}`); continue; }
+      const r2 = await ctx.sb.from('agenda_fichiers').insert({ rdv, chemin, nom: f.name.slice(-200), type: f.type || null, taille: f.size });
+      if (r2.error) { await ctx.sb.storage.from(ESPACE).remove([chemin]); rates.push(`« ${f.name} » non enregistré : ${r2.error.message}`); }
+    }
+    return rates;
+  }
+
+  // ---------- Nouveau rendez-vous ou modification : grande feuille façon tablette, aperçu du dossier à gauche ----------
   // ctx : { sb, moi, admin, crm(), collegues(), notifier } ; d = valeurs de départ ; rend le rendez-vous enregistré, 'supprime' ou null.
+  const BUTS = ['Présenter nos produits', 'Prendre des mesures', 'Relancer un devis', 'Signer un devis', 'Livrer du matériel', 'Faire le point'];
+  const DUREES = [[30, '30 min'], [60, '1 h'], [90, '1 h 30'], [120, '2 h']];
   function formulaire(ctx, e, d = {}) {
     return new Promise((fini) => {
-      const v = { couleur: 'rg', ...d, ...(e || {}) }; const base = d.quand || new Date(); const db = ctx.crm(); const dossiers = !e || 'tiers' in e;
+      const v = { couleur: 'rg', ...d, ...(e || {}) }; const base = d.quand || new Date(); const db = ctx.crm();
       const deb = v.debut ? new Date(v.debut) : base, fin = v.fin ? new Date(v.fin) : new Date(+base + 36e5);
       const tiers = db ? (db.tiers || []).filter((t) => t.nom && t.etat !== 'ferme' && !t.generique) : [];
-      const dlg = document.createElement('dialog'); dlg.className = 'rv-dlg rv';
-      dlg.innerHTML = `<form novalidate><h2>${e ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h2>
-        ${dossiers ? `<label class="rv-champ">Entreprise<input name="tiers_nom" maxlength="200" list="rv-tiers" autocomplete="off" value="${esc(v.tiers_nom)}" placeholder="${tiers.length ? 'Tapez un nom, choisissez la fiche client' : 'Nom de l’entreprise'}"></label>
-        <datalist id="rv-tiers">${tiers.map((t) => `<option value="${esc(t.nom)}">${esc([t.cp, t.ville].filter(Boolean).join(' '))}</option>`).join('')}</datalist>
-        <label class="rv-champ">But du rendez-vous<input name="but" maxlength="300" autocomplete="off" value="${esc(v.but)}" placeholder="Présenter le catalogue, prendre des mesures…"></label>` : ''}
-        <label class="rv-champ">Titre dans l’agenda<input name="titre" maxlength="200" autocomplete="off" value="${esc(v.titre)}" placeholder="${dossiers ? 'Facultatif : le nom de l’entreprise est repris' : ''}"></label>
-        <label class="rv-case"><input type="checkbox" name="journee" ${v.journee ? 'checked' : ''}>Toute la journée</label>
-        <div class="rv-dates"><label class="rv-champ">Début<input type="date" name="d1" value="${jourISO(deb)}"></label><label class="rv-champ" data-h>Heure<input type="time" name="h1" value="${heure(deb)}"></label>
-          <label class="rv-champ">Fin<input type="date" name="d2" value="${jourISO(fin)}"></label><label class="rv-champ" data-h>Heure<input type="time" name="h2" value="${heure(fin)}"></label></div>
-        <label class="rv-champ">Adresse<input name="lieu" maxlength="300" autocomplete="off" value="${esc(v.lieu)}" placeholder="Remplie avec l’adresse de la fiche client"></label>
-        ${e ? '' : `<label class="rv-champ">Notes avant le rendez-vous<textarea name="description" maxlength="5000" rows="3">${esc(v.description)}</textarea></label>`}
-        ${ctx.admin ? `<label class="rv-champ">Agenda de<select name="proprietaire">${[{ id: ctx.moi.id, nom: 'Moi' }, ...ctx.collegues()].map((c) => `<option value="${esc(c.id)}" ${c.id === (v.proprietaire || ctx.moi.id) ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></label>` : ''}
-        <fieldset class="rv-couleurs"><legend>Couleur</legend>${COULEURS.map(([id, nom, c]) => `<label title="${nom}"><input type="radio" name="couleur" value="${id}" aria-label="${nom}" ${v.couleur === id ? 'checked' : ''}><i style="--c:${c}"></i></label>`).join('')}</fieldset>
-        <label class="rv-case"><input type="checkbox" name="prive" ${v.prive ? 'checked' : ''}>Privé : les collègues voient seulement « Occupé »</label>
-        <p class="rv-erreur" role="alert" hidden></p>
-        <div class="rv-actions"><button class="rv-b plein" type="submit">Enregistrer</button><button class="rv-b" type="button" data-annuler>Annuler</button>${e ? '<button class="rv-b danger" type="button" data-supprimer>Supprimer</button>' : ''}</div></form>`;
+      const derniere = new Map(); if (db) (db.commandes || []).forEach((c) => { if (c.tiers && String(c.date || '') > (derniere.get(c.tiers) || '')) derniere.set(c.tiers, String(c.date)); });
+      const recents = [...tiers].sort((a, b) => (derniere.get(b.id) || '').localeCompare(derniere.get(a.id) || ''));
+      const dlg = document.createElement('dialog'); dlg.className = 'rv-dlg rv rv-feuille';
+      dlg.innerHTML = `<form novalidate><aside class="rv-ap"><div data-ap-logo></div><h2 data-ap-nom></h2><p class="rv-but" data-ap-but></p><div class="rv-date" data-ap-date></div><p class="rv-gris" data-ap-lieu></p></aside>
+        <div class="rv-corps"><header><h2>${e ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h2><button type="button" class="rv-x" data-annuler aria-label="Fermer">×</button></header>
+        <section><h3>Avec qui ?</h3><label class="rv-rech">${ic('loupe')}<input name="tiers_nom" maxlength="200" autocomplete="off" aria-label="Entreprise" value="${esc(v.tiers_nom)}" placeholder="${tiers.length ? 'Chercher une entreprise' : 'Nom de l’entreprise'}"></label><div class="rv-choix" data-choix-tiers></div>
+          <label class="rv-champ">Adresse<input name="lieu" maxlength="300" autocomplete="off" value="${esc(v.lieu)}" placeholder="Remplie avec l’adresse de la fiche client"></label></section>
+        <section><h3>Pour quoi faire ?</h3><div class="rv-puces" data-buts>${BUTS.map((b) => `<button type="button" data-but="${b}">${b}</button>`).join('')}</div><input name="but" maxlength="300" autocomplete="off" aria-label="But du rendez-vous" value="${esc(v.but)}" placeholder="Ou écrivez le but du rendez-vous">
+          ${e ? '' : '<label class="rv-champ" data-devis-l hidden>Devis à présenter<select name="devis"></select></label>'}</section>
+        <section><h3>Quand ?</h3><div class="rv-jours" data-jours></div>
+          <div class="rv-heure"><label class="rv-champ">Date<input type="date" name="d1" value="${jourISO(deb)}"></label><label class="rv-champ" data-h>À<input type="time" name="h1" value="${heure(deb)}"></label><div class="rv-champ" data-h>Durée<div class="rv-seg" role="group" aria-label="Durée">${DUREES.map(([m, t]) => `<button type="button" data-duree="${m}">${t}</button>`).join('')}</div></div></div></section>
+        ${e ? '' : `<section><h3>À préparer</h3><textarea name="description" maxlength="5000" rows="3" aria-label="Notes avant le rendez-vous" placeholder="Points à voir, questions à poser, documents à apporter…">${esc(v.description)}</textarea>
+          <ul class="rv-joints" data-joints></ul><label class="rv-b">${ic('plus')}Joindre des fichiers<input type="file" multiple data-joindre></label></section>`}
+        <details class="rv-plus"><summary>Autres réglages</summary><label class="rv-champ">Titre dans l’agenda<input name="titre" maxlength="200" autocomplete="off" value="${esc(v.titre)}" placeholder="Facultatif : le nom de l’entreprise est repris"></label>
+          <label class="rv-case"><input type="checkbox" name="journee" ${v.journee ? 'checked' : ''}>Toute la journée</label><div class="rv-dates"><label class="rv-champ">Fin<input type="date" name="d2" value="${jourISO(fin)}"></label><label class="rv-champ" data-h>Heure<input type="time" name="h2" value="${heure(fin)}"></label></div>
+          ${ctx.admin ? `<label class="rv-champ">Agenda de<select name="proprietaire">${[{ id: ctx.moi.id, nom: 'Moi' }, ...ctx.collegues()].map((c) => `<option value="${esc(c.id)}" ${c.id === (v.proprietaire || ctx.moi.id) ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></label>` : ''}
+          <fieldset class="rv-couleurs"><legend>Couleur</legend>${COULEURS.map(([id, nom, c]) => `<label title="${nom}"><input type="radio" name="couleur" value="${id}" aria-label="${nom}" ${v.couleur === id ? 'checked' : ''}><i style="--c:${c}"></i></label>`).join('')}</fieldset>
+          <label class="rv-case"><input type="checkbox" name="prive" ${v.prive ? 'checked' : ''}>Privé : les collègues voient seulement « Occupé »</label></details>
+        <footer><p class="rv-erreur" role="alert" hidden></p><div class="rv-actions"><button class="rv-b plein" type="submit">${e ? 'Enregistrer' : 'Ajouter à l’agenda'}</button>${e ? '<button class="rv-b danger" type="button" data-supprimer>Supprimer</button>' : ''}</div></footer></div></form>`;
       document.body.append(dlg);
-      const f = dlg.firstElementChild, c = f.elements; let r = null;
-      const dire = (t) => { const p = f.querySelector('.rv-erreur'); p.textContent = t; p.hidden = !t; };
-      const trouver = () => { const n = c.tiers_nom ? plat(c.tiers_nom.value) : ''; const l = n ? tiers.filter((t) => plat(t.nom) === n) : []; return l.find((t) => t.id === v.tiers) || l[0] || null; };
-      const heures = () => f.querySelectorAll('[data-h]').forEach((x) => { x.hidden = c.journee.checked; });
-      let lieuAuto = v.tiers && (!v.lieu || v.lieu === adresseTiers(tiers.find((t) => t.id === v.tiers))) ? v.lieu || '' : '';
-      const remplir = () => { const t = trouver(); if (t && (!c.lieu.value || c.lieu.value === lieuAuto)) { lieuAuto = adresseTiers(t).slice(0, 300); c.lieu.value = lieuAuto; } };
-      if (c.tiers_nom) { c.tiers_nom.addEventListener('input', remplir); remplir(); }
-      c.journee.addEventListener('change', heures); heures();
-      // Changer le début déplace la fin : la durée reste la même.
-      let duree = fin - deb; const lireDate = (j, h) => new Date(`${j}T${h || '00:00'}`);
-      const suivre = () => { const a = lireDate(c.d1.value, c.h1.value); if (Number.isNaN(+a)) return; const b = new Date(+a + duree); c.d2.value = jourISO(b); c.h2.value = heure(b); };
-      [c.d1, c.h1].forEach((x) => x.addEventListener('change', suivre));
-      [c.d2, c.h2].forEach((x) => x.addEventListener('change', () => { const n = lireDate(c.d2.value, c.h2.value) - lireDate(c.d1.value, c.h1.value); if (n > 0) duree = n; }));
-      f.querySelector('[data-annuler]').addEventListener('click', () => dlg.close());
+      const f = dlg.firstElementChild, c = f.elements, $ = (x) => f.querySelector(x); let r = null, joints = [];
+      const dire = (t) => { const p = $('.rv-erreur'); p.textContent = t; p.hidden = !t; };
+      let choisi = v.tiers || null; // fiche choisie : deux clients peuvent porter le même nom
+      const trouver = () => { const n = plat(c.tiers_nom.value); const l = n ? tiers.filter((t) => plat(t.nom) === n) : []; return l.find((t) => t.id === choisi) || l[0] || null; };
+      const lireDate = (j, h) => new Date(`${j}T${h || '00:00'}`); let duree = fin - deb;
+      function apercu() {
+        const t = trouver(), nom = c.tiers_nom.value.trim() || c.titre.value.trim(), a = lireDate(c.d1.value, c.h1.value);
+        $('[data-ap-logo]').innerHTML = nom ? rond(t, nom, 'geant') : `<span class="rv-rond geant vide">${ic('plus')}</span>`; $('[data-ap-nom]').textContent = nom || 'Choisissez une entreprise'; $('[data-ap-but]').textContent = c.but.value.trim() || 'But à préciser'; $('[data-ap-lieu]').textContent = c.lieu.value.trim();
+        $('[data-ap-date]').innerHTML = Number.isNaN(+a) ? '' : tuileDate(a, c.journee.checked ? null : new Date(+a + duree));
+        f.querySelectorAll('[data-but]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.but === c.but.value.trim())); f.querySelectorAll('[data-duree]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.duree * 6e4 === duree));
+        const auj = new Date(); auj.setHours(12, 0, 0, 0); const dans = Number.isNaN(+a) ? 0 : Math.round((new Date(a).setHours(12, 0, 0, 0) - auj) / 864e5); const dep = dans >= 0 && dans < 14 ? auj : new Date(+a - 3 * 864e5);
+        $('[data-jours]').innerHTML = Array.from({ length: 14 }, (_, k) => { const x = new Date(dep.getFullYear(), dep.getMonth(), dep.getDate() + k); return `<button type="button" data-jour="${jourISO(x)}" aria-pressed="${jourISO(x) === c.d1.value}"><span>${fmt(x, { weekday: 'short' }).replace('.', '')}</span><b>${x.getDate()}</b><small>${fmt(x, { month: 'short' }).replace('.', '')}</small></button>`; }).join('');
+      }
+      // Résultats en ronds avec logo ; rien à montrer quand la fiche est choisie.
+      function proposer() {
+        const q = plat(c.tiers_nom.value), z = $('[data-choix-tiers]'); const l = trouver() || !tiers.length ? [] : q ? recents.filter((t) => plat(`${t.nom} ${t.alt || ''} ${t.ville || ''} ${t.cp || ''}`).includes(q)).slice(0, 8) : recents.slice(0, 8);
+        z.innerHTML = l.map((t) => `<button type="button" data-tiers="${esc(t.id)}">${rond(t, t.nom)}<span><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' '))}</small></span></button>`).join(''); z.hidden = !l.length;
+      }
+      let lieuAuto = v.tiers && v.lieu === adresseTiers(tiers.find((t) => t.id === v.tiers)) ? v.lieu : '';
+      function client() {
+        const t = trouver(); const auto = t ? adresseTiers(t).slice(0, 300) : ''; if (!c.lieu.value || c.lieu.value === lieuAuto) { lieuAuto = auto; c.lieu.value = auto; }
+        if (c.devis) { const l = t && db ? (db.propositions || []).filter((x) => x.tiers === t.id && ['ouvert', 'signee'].includes(x.etat)).sort((a, b) => String(b.date).localeCompare(String(a.date))) : []; const garde = c.devis.value || v.devis;
+          c.devis.innerHTML = `<option value="">Aucun</option>${l.map((x) => `<option value="${esc(x.id)}" ${x.id === garde ? 'selected' : ''}>${esc(x.ref)}, ${euros(ht(x))} HT${x.etat === 'signee' ? ', accepté' : ''}</option>`).join('')}`; $('[data-devis-l]').hidden = !l.length; }
+        proposer(); apercu();
+      }
+      const heures = () => { f.querySelectorAll('[data-h]').forEach((x) => { x.hidden = c.journee.checked; }); };
+      const suivre = () => { const a = lireDate(c.d1.value, c.h1.value); if (Number.isNaN(+a)) return; const b = new Date(+a + duree); c.d2.value = jourISO(b); c.h2.value = heure(b); }; // la durée reste la même
+      f.addEventListener('input', (ev) => { if (ev.target === c.tiers_nom) client(); else apercu(); });
+      c.journee.addEventListener('change', () => { heures(); apercu(); });
+      [c.d1, c.h1].forEach((x) => x.addEventListener('change', () => { suivre(); apercu(); }));
+      [c.d2, c.h2].forEach((x) => x.addEventListener('change', () => { const n = lireDate(c.d2.value, c.h2.value) - lireDate(c.d1.value, c.h1.value); if (n > 0) duree = n; apercu(); }));
+      f.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; const k = b.dataset;
+        if (k.tiers) { const t = tiers.find((x) => x.id === k.tiers); choisi = t.id; c.tiers_nom.value = t.nom; client(); }
+        else if (k.but) { c.but.value = c.but.value.trim() === k.but ? '' : k.but; apercu(); }
+        else if (k.jour) { c.d1.value = k.jour; suivre(); const z = $('[data-jours]'), y = z.scrollLeft; apercu(); z.scrollLeft = y; const n = $(`[data-jour="${k.jour}"]`); if (n) n.focus({ preventScroll: true }); }
+        else if (k.duree) { duree = +k.duree * 6e4; suivre(); apercu(); }
+        else if (k.oter) { joints.splice(+k.oter, 1); listerJoints(); }
+        else if ('annuler' in k) dlg.close(); });
+      const listerJoints = () => { $('[data-joints]').innerHTML = joints.map((x, k) => `<li>${esc(x.name)}<small>${taille(x.size)}</small><button type="button" class="rv-x" data-oter="${k}" aria-label="Retirer ${esc(x.name)}">×</button></li>`).join(''); };
+      const jo = $('[data-joindre]'); if (jo) jo.addEventListener('change', () => { joints.push(...jo.files); jo.value = ''; listerJoints(); });
+      client(); heures();
       dlg.addEventListener('close', () => { dlg.remove(); fini(r); });
       f.addEventListener('submit', async (ev) => {
-        ev.preventDefault(); const t = trouver(); const nom = c.tiers_nom ? c.tiers_nom.value.trim() : ''; const saisi = c.titre.value.trim(); const titre = (e && saisi === e.tiers_nom ? '' : saisi) || nom.slice(0, 200);
-        if (!titre) return dire('Indiquez une entreprise ou un titre.');
+        ev.preventDefault(); const t = trouver(); const nom = c.tiers_nom.value.trim(); const saisi = c.titre.value.trim(); const titre = (e && saisi === e.tiers_nom ? '' : saisi) || nom.slice(0, 200);
+        if (!titre) return dire('Indiquez une entreprise, ou un titre dans « Autres réglages ».');
         const j = c.journee.checked, a = lireDate(c.d1.value, j ? '00:00' : c.h1.value), b = j ? new Date(+lireDate(c.d2.value, '23:59') + 59999) : lireDate(c.d2.value, c.h2.value);
-        if (Number.isNaN(+a) || Number.isNaN(+b)) return dire('Indiquez le début et la fin.');
+        if (Number.isNaN(+a) || Number.isNaN(+b)) return dire('Indiquez la date et l’heure.');
         if (b < a) return dire('La fin doit être après le début.');
-        const l = { titre, journee: j, debut: a.toISOString(), fin: b.toISOString(), lieu: c.lieu.value.trim() || null, couleur: c.couleur.value || 'rg', prive: c.prive.checked, proprietaire: c.proprietaire ? c.proprietaire.value : (e ? e.proprietaire : ctx.moi.id) };
+        const l = { titre, journee: j, debut: a.toISOString(), fin: b.toISOString(), lieu: c.lieu.value.trim() || null, couleur: c.couleur.value || 'rg', prive: c.prive.checked, proprietaire: c.proprietaire ? c.proprietaire.value : (e ? e.proprietaire : ctx.moi.id), tiers: t ? t.id : null, tiers_nom: nom || null, but: c.but.value.trim() || null };
         if (c.description) l.description = c.description.value.trim() || null;
-        if (dossiers) { Object.assign(l, { tiers: t ? t.id : null, tiers_nom: nom || null, but: c.but.value.trim() || null });
-          if (!e && v.devis && t && t.id === v.tiers) l.devis = v.devis;
-          if (e && e.devis && l.tiers !== e.tiers) Object.assign(l, { devis: null, devis_message: null }); } // autre client : l'ancien devis n'a plus de sens
+        if (c.devis && c.devis.value) l.devis = c.devis.value;
+        if (e && e.devis && l.tiers !== e.tiers) Object.assign(l, { devis: null, devis_message: null }); // autre client : l'ancien devis n'a plus de sens
         dire(''); const bt = f.querySelector('[type=submit]'); bt.disabled = true;
         const x = e ? await ctx.sb.from('agenda').update(l).eq('id', e.id).select().maybeSingle() : await ctx.sb.from('agenda').insert(l).select().maybeSingle();
-        bt.disabled = false; if (x.error || !x.data) return dire(x.error ? x.error.message : 'Enregistrement refusé : cet agenda ne vous est pas ouvert.');
-        r = x.data; ctx.notifier(e ? 'Rendez-vous modifié.' : 'Rendez-vous ajouté.'); dlg.close();
+        if (x.error || !x.data) { bt.disabled = false; return dire(x.error ? x.error.message : 'Enregistrement refusé : cet agenda ne vous est pas ouvert.'); }
+        r = x.data; const rates = joints.length ? await deposer(ctx, r.id, joints, (m) => { bt.textContent = m; }) : [];
+        ctx.notifier(rates.length ? `Rendez-vous ajouté. ${rates.join(' ')}` : e ? 'Rendez-vous modifié.' : 'Rendez-vous ajouté.'); dlg.close();
       });
-      const sup = f.querySelector('[data-supprimer]');
+      const sup = $('[data-supprimer]');
       if (sup) sup.addEventListener('click', async () => {
         const { data: fich } = await ctx.sb.from('agenda_fichiers').select('*').eq('rdv', e.id); const n = (fich || []).length;
         if (!window.confirm(`Supprimer « ${nomRdv(e)} »${n ? `, ses notes et ${n > 1 ? `ses ${n} fichiers` : 'son fichier'}` : ' et ses notes'} ?`)) return;
@@ -166,9 +216,11 @@
         const { error } = await ctx.sb.from('agenda').delete().eq('id', e.id); if (error) return dire(error.message);
         r = 'supprime'; ctx.notifier('Rendez-vous supprimé.'); dlg.close();
       });
-      dlg.showModal(); if (!e && c.tiers_nom && !v.tiers_nom) c.tiers_nom.focus();
+      dlg.showModal(); if (!e && !v.tiers_nom && !ctx.mobile) c.tiers_nom.focus();
     });
   }
+  // Tuile de date façon calendrier : jour, numéro, mois, heures.
+  const tuileDate = (a, b) => `<span class="rv-cal"><small>${fmt(a, { weekday: 'short' }).replace('.', '')}</small><b>${a.getDate()}</b></span><span><b>${b ? `${heure(a)} – ${heure(b)}` : 'Toute la journée'}</b><small>${maj(fmt(a, { month: 'long', year: 'numeric' }))}</small></span>`;
 
   // ---------- Messages : 4 000 caractères au plus, des notes plus longues partent en plusieurs messages ----------
   function messagesNotes(e, avant, apres) {
@@ -316,22 +368,27 @@
       if (error || !e) { hote.innerHTML = attente(error ? `Dossier indisponible : ${error.message}` : 'Ce rendez-vous n’existe plus, ou il ne vous est pas ouvert.'); return; }
       const t = tiersDe(e), complet = 'tiers' in e, apres = 'compte_rendu' in e; const tel = t && (t.tel || t.mobile || t.portable); const autres = ctx.collegues();
       D1 = { e, sale: new Set(), minuteur: 0, envoi: Promise.resolve(true), fichiers: [] };
-      hote.innerHTML = `<header class="rv-dossier-t">${rond(t, nomRdv(e), 'grand')}<div><p class="rv-quand">${esc(maj(quand(e)))}</p><h1>${esc(nomRdv(e))}</h1><p class="rv-but">${esc(e.but || (e.tiers_nom && e.titre !== e.tiers_nom ? e.titre : '') || 'But à préciser')}</p>${lieuDe(e) ? `<p class="rv-gris">${esc(lieuDe(e))}</p>` : ''}${e.prive ? '<p class="rv-gris">Rendez-vous privé.</p>' : ''}
-          <div class="rv-actions">${itineraire(e)}${tel ? `<a class="rv-b" href="tel:${esc(String(tel).replace(/[^\d+]/g, ''))}">Appeler le ${esc(tel)}</a>` : ''}${t && ctx.ouvrirCrm ? '<button type="button" class="rv-b" data-fiche>Fiche client</button>' : ''}<button type="button" class="rv-b" data-modifier>Modifier</button></div></div></header>
-        <div class="rv-cols"><section><div class="rv-titre"><h2>Notes</h2><span class="rv-gris" data-etat role="status"></span></div>
-            <label class="rv-champ">Avant le rendez-vous<textarea name="description" maxlength="5000" rows="5" placeholder="Points à préparer, questions à poser, documents à apporter…">${esc(e.description)}</textarea></label>
-            ${apres ? `<label class="rv-champ">Pendant et après le rendez-vous<textarea name="compte_rendu" maxlength="5000" rows="9" placeholder="Ce qui a été vu, décisions, suites à donner…">${esc(e.compte_rendu)}</textarea></label>` : ''}
-            ${autres.length ? `<details class="rv-envoi"><summary class="rv-b">Envoyer par messagerie</summary><div><fieldset><legend>Notes à envoyer</legend><label class="rv-case"><input type="checkbox" data-quoi="description">Avant le rendez-vous</label>${apres ? '<label class="rv-case"><input type="checkbox" data-quoi="compte_rendu">Pendant et après</label>' : ''}</fieldset>
-              <fieldset><legend>À qui</legend>${autres.map((c) => `<label class="rv-case"><input type="checkbox" data-vers="${esc(c.id)}">${esc(c.nom)}</label>`).join('')}</fieldset>${e.prive ? '<p class="rv-gris">Rendez-vous privé : l’entreprise, le but et l’adresse seront visibles dans le message.</p>' : ''}
-              <button type="button" class="rv-b plein" data-envoyer>Envoyer</button><p class="rv-gris" data-envoi-etat role="status"></p></div></details>` : ''}</section>
-          ${complet ? `<section><div class="rv-titre"><h2>Fichiers et images</h2></div><div data-fichiers></div>
-            <div class="rv-actions"><label class="rv-b plein">Ajouter des fichiers<input type="file" multiple data-ajout></label>${ctx.mobile ? '<label class="rv-b">Prendre une photo<input type="file" accept="image/*" capture="environment" data-ajout></label>' : ''}</div><p class="rv-gris" data-ajout-etat role="status"></p>
-            <div class="rv-titre rv-devis-t"><h2>Devis</h2></div><div data-devis></div></section>` : ''}</div>`;
+      const pos = posDe(e), enCours = new Date(e.debut) <= new Date(); const rond2 = (n, t2, attr, lien) => (lien ? `<a class="rv-act" ${attr}><i>${ic(n)}</i>${t2}</a>` : `<button type="button" class="rv-act" ${attr}><i>${ic(n)}</i>${t2}</button>`);
+      hote.innerHTML = `<article class="rv-tab ouvre"><aside class="rv-tab-g"><div class="rv-id">${rond(t, nomRdv(e), 'geant')}<h1>${esc(nomRdv(e))}</h1><p class="rv-but">${esc(butDe(e))}</p>${e.prive ? '<p class="rv-gris">Rendez-vous privé</p>' : ''}</div>
+          <div class="rv-acts">${lieuDe(e) ? rond2('route', 'Itinéraire', `target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lieuDe(e))}"`, 1) : ''}${tel ? rond2('tel', 'Appeler', `href="tel:${esc(String(tel).replace(/[^\d+]/g, ''))}" title="${esc(tel)}"`, 1) : ''}${t && ctx.ouvrirCrm ? rond2('fiche', 'Fiche', 'data-fiche') : ''}${rond2('crayon', 'Modifier', 'data-modifier')}</div>
+          <div class="rv-date">${tuileDate(new Date(e.debut), e.journee ? null : new Date(e.fin))}</div>${pos ? '<div class="rv-carte rv-mini" data-carte role="region" aria-label="Lieu du rendez-vous"></div>' : ''}${lieuDe(e) ? `<p class="rv-gris rv-lieu">${esc(lieuDe(e))}${pos ? `, à ${km(distance(centre, pos))}` : ''}</p>` : ''}</aside>
+        <div class="rv-tab-d"><section class="rv-wid"><div class="rv-titre"><h2>Notes</h2>${apres ? `<div class="rv-seg" role="group" aria-label="Notes affichées"><button type="button" data-note="description" aria-pressed="${!enCours}">Avant</button><button type="button" data-note="compte_rendu" aria-pressed="${enCours}">Pendant et après</button></div>` : ''}</div>
+            <textarea class="rv-note" name="description" maxlength="5000" rows="9" aria-label="Notes avant le rendez-vous" placeholder="Points à préparer, questions à poser, documents à apporter…" ${apres && enCours ? 'hidden' : ''}>${esc(e.description)}</textarea>
+            ${apres ? `<textarea class="rv-note" name="compte_rendu" maxlength="5000" rows="9" aria-label="Notes pendant et après le rendez-vous" placeholder="Ce qui a été vu, décisions, suites à donner…" ${enCours ? '' : 'hidden'}>${esc(e.compte_rendu)}</textarea>` : ''}
+            <div class="rv-pied"><span class="rv-gris" data-etat role="status"></span></div>
+            ${autres.length ? `<details class="rv-envoi"><summary class="rv-b">${ic('envoyer')}Envoyer à un collègue</summary><div><fieldset><legend>À qui</legend><div class="rv-gens">${autres.map((c) => `<label><input type="checkbox" data-vers="${esc(c.id)}"><span class="rv-rond"><b>${esc(initiales(c.nom))}</b></span><em>${esc(c.nom)}</em></label>`).join('')}</div></fieldset><fieldset><legend>Notes à envoyer</legend><label class="rv-case"><input type="checkbox" data-quoi="description">Avant le rendez-vous</label>${apres ? '<label class="rv-case"><input type="checkbox" data-quoi="compte_rendu">Pendant et après</label>' : ''}</fieldset>
+              ${e.prive ? '<p class="rv-gris">Rendez-vous privé : l’entreprise, le but et l’adresse seront visibles dans le message.</p>' : ''}<button type="button" class="rv-b plein" data-envoyer>Envoyer</button><p class="rv-gris" data-envoi-etat role="status"></p></div></details>` : ''}</section>
+          ${complet ? `<section class="rv-wid"><div class="rv-titre"><h2>Fichiers et photos</h2><div class="rv-actions">${ctx.mobile ? `<label class="rv-b">${ic('photo')}Photo<input type="file" accept="image/*" capture="environment" data-ajout></label>` : ''}<label class="rv-b plein">${ic('plus')}Ajouter<input type="file" multiple data-ajout></label></div></div><div data-fichiers></div><p class="rv-gris" data-ajout-etat role="status"></p></section>
+            <section class="rv-wid"><div class="rv-titre"><h2>Devis</h2></div><div data-devis></div></section>` : ''}</div></article>`;
+      if (pos) poserCarte(hote.querySelector('[data-carte]'), [e], [], () => {});
+      hote.querySelector('.rv-tab').addEventListener('animationend', (ev) => ev.currentTarget.classList.remove('ouvre')); // FMD Mobile replace l'écran à chaque nouveauté : l'ouverture ne se rejoue pas
       const $ = (s) => hote.querySelector(s);
+      hote.querySelectorAll('[data-note]').forEach((b) => b.addEventListener('click', () => { hote.querySelectorAll('[data-note]').forEach((x) => x.setAttribute('aria-pressed', x === b)); hote.querySelectorAll('.rv-note').forEach((x) => { x.hidden = x.name !== b.dataset.note; }); }));
       hote.querySelectorAll('textarea').forEach((x) => { x.addEventListener('input', () => { D1.sale.add(x.name); $('[data-etat]').textContent = 'Modification…'; clearTimeout(D1.minuteur); D1.minuteur = setTimeout(enregistrer, 900); }); x.addEventListener('blur', enregistrer); });
       $('[data-modifier]').addEventListener('click', async () => { await enregistrer(); const r = await formulaire(ctx, D1.e); if (r) { ctx.change(); if (r === 'supprime') ctx.retour(); else { D1 = null; ouvrirDossier(id); } } });
       const fi = $('[data-fiche]'); if (fi) fi.addEventListener('click', () => ctx.ouvrirCrm(`tiers/fiche/${t.id}`));
       brancherEnvoi();
+      if (!pos && lieuDe(e) && !(cleAdresse(lieuDe(e)) in POS)) situer([lieuDe(e)]).then(() => { if (D1 && D1.e.id === id && !D1.sale.size && posDe(e) && !hote.contains(document.activeElement)) ouvrirDossier(id); }).catch(() => {});
       if (complet) {
         hote.querySelectorAll('[data-ajout]').forEach((x) => x.addEventListener('change', () => { ajouter([...x.files]); x.value = ''; }));
         const z = $('[data-fichiers]').parentNode; z.addEventListener('dragover', (ev) => { if (ev.dataTransfer.types.includes('Files')) { ev.preventDefault(); z.classList.add('depot'); } }); z.addEventListener('dragleave', () => z.classList.remove('depot'));
@@ -342,7 +399,7 @@
     // Notes : seuls les champs changés sont écrits ; un envoi à la fois ; en cas d'échec la saisie reste à enregistrer.
     function enregistrer() {
       const x = D1; if (!x) return Promise.resolve(true); clearTimeout(x.minuteur);
-      const valeurs = {}; hote.querySelectorAll('.rv-cols textarea[name]').forEach((c) => { if (x.sale.has(c.name)) valeurs[c.name] = c.value.trim() || null; });
+      const valeurs = {}; hote.querySelectorAll('.rv-tab textarea[name]').forEach((c) => { if (x.sale.has(c.name)) valeurs[c.name] = c.value.trim() || null; });
       if (!Object.keys(valeurs).length) return x.envoi;
       x.sale.clear();
       x.envoi = x.envoi.then(async () => {
@@ -362,7 +419,7 @@
         const b = ev.currentTarget; b.disabled = true; etat('Envoi…');
         if (!(await enregistrer())) { b.disabled = false; return etat('Rien n’est envoyé : les notes ne sont pas enregistrées.'); }
         const l = messagesNotes(D1.e, avant, apres), oui = [], non = [];
-        for (const c of vers) { let ok = true; for (const m of l) { ok = await ctx.envoyer(c.dataset.vers, m); if (!ok) break; } (ok ? oui : non).push(c.parentNode.textContent.trim()); if (ok) c.checked = false; }
+        for (const c of vers) { let ok = true; for (const m of l) { ok = await ctx.envoyer(c.dataset.vers, m); if (!ok) break; } (ok ? oui : non).push(c.parentNode.querySelector('em').textContent); if (ok) c.checked = false; }
         b.disabled = false; etat([oui.length && `Envoyé à ${oui.join(', ')}.`, non.length && `Non envoyé à ${non.join(', ')}.`].filter(Boolean).join(' '));
       });
     }
@@ -370,7 +427,7 @@
       const x = D1, z = hote.querySelector('[data-fichiers]'); if (!x || !z) return;
       const { data, error } = await ctx.sb.from('agenda_fichiers').select('*').eq('rdv', x.e.id).order('created_at'); if (D1 !== x) return;
       if (error) { z.innerHTML = attente(`Fichiers indisponibles : ${error.message}`); return; }
-      x.fichiers = data || []; if (!x.fichiers.length) { z.innerHTML = attente('Aucun fichier. Photos de chantier, plans, documents du client : tout peut être rangé ici.'); return; }
+      x.fichiers = data || []; if (!x.fichiers.length) { z.innerHTML = attente(`${ctx.mobile ? 'Rangez' : 'Glissez'} ici les photos de chantier, les plans et les documents du client.`); return; }
       const liens = {}; await Promise.all(x.fichiers.map(async (f) => { const r = await ctx.sb.storage.from(ESPACE).createSignedUrl(f.chemin, 3600); if (r.data) liens[f.id] = r.data.signedUrl; })); if (D1 !== x) return;
       const image = (f) => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(f.type || '');
       z.innerHTML = `<ul class="rv-fichiers">${x.fichiers.map((f) => `<li>${image(f) && liens[f.id] ? `<button type="button" class="rv-img" data-voir="${esc(f.id)}" aria-label="Agrandir ${esc(f.nom)}"><img src="${esc(liens[f.id])}" alt="${esc(f.nom)}" loading="lazy"></button>` : `<a class="rv-img" ${liens[f.id] ? `href="${esc(liens[f.id])}" target="_blank" rel="noopener"` : ''}><b>${esc((/\.([a-z0-9]{1,5})$/i.exec(f.nom) || [, 'fichier'])[1].toUpperCase())}</b></a>`}
@@ -380,15 +437,8 @@
         const r = await ctx.sb.storage.from(ESPACE).remove([f.chemin]); const r2 = r.error ? r : await ctx.sb.from('agenda_fichiers').delete().eq('id', f.id); if (r2.error) ctx.notifier('Non supprimé : ' + r2.error.message); chargerFichiers(); }));
     }
     async function ajouter(l) {
-      const x = D1; const etat = (t) => { const z = D1 === x && hote.querySelector('[data-ajout-etat]'); if (z) z.textContent = t; else if (t) ctx.notifier(t); }; const rates = []; let n = 0;
-      for (const f of l) {
-        n += 1; if (f.size > MAX_FICHIER) { rates.push(`« ${f.name} » dépasse 50 Mo.`); continue; } etat(`Envoi ${n} sur ${l.length} : ${f.name}`);
-        const propre = f.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'fichier'; const chemin = `${x.e.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${propre}`;
-        const r = await ctx.sb.storage.from(ESPACE).upload(chemin, f, { upsert: false, contentType: f.type || 'application/octet-stream' });
-        if (r.error) { rates.push(`« ${f.name} » non envoyé : ${r.error.message}`); continue; }
-        const r2 = await ctx.sb.from('agenda_fichiers').insert({ rdv: x.e.id, chemin, nom: f.name.slice(-200), type: f.type || null, taille: f.size });
-        if (r2.error) { await ctx.sb.storage.from(ESPACE).remove([chemin]); rates.push(`« ${f.name} » non enregistré : ${r2.error.message}`); }
-      }
+      const x = D1; const etat = (t) => { const z = D1 === x && hote.querySelector('[data-ajout-etat]'); if (z) z.textContent = t; else if (t) ctx.notifier(t); };
+      const rates = await deposer(ctx, x.e.id, l, etat);
       etat(rates.join(' ')); if (D1 === x) chargerFichiers();
     }
     function dessinerDevis() {
@@ -425,7 +475,7 @@
     // Changement venu d'un autre appareil : une note en cours de saisie n'est jamais remplacée.
     async function relire() {
       const x = D1; if (!x) return; const { data } = await ctx.sb.from('agenda').select('*').eq('id', x.e.id).maybeSingle(); if (D1 !== x || !data) return;
-      hote.querySelectorAll('.rv-cols textarea[name]').forEach((c) => { if (!x.sale.has(c.name) && document.activeElement !== c && c.value.trim() !== (data[c.name] || '')) c.value = data[c.name] || ''; });
+      hote.querySelectorAll('.rv-tab textarea[name]').forEach((c) => { if (!x.sale.has(c.name) && document.activeElement !== c && c.value.trim() !== (data[c.name] || '')) c.value = data[c.name] || ''; });
       x.e = data; if (!hote.querySelector('[data-devis]')?.contains(document.activeElement)) dessinerDevis(); chargerFichiers();
     }
     function quitter() { enregistrer(); fermerCarte(); if (D1) clearTimeout(D1.minuteur); D1 = null; ecran = null; }
