@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.350"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.351"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -681,13 +681,47 @@
         <div class="droite"><div class="bascule" role="group" aria-label="Vue">${[['jour', 'Jour'], ['semaine', 'Semaine'], ['mois', 'Mois']].map(([k, t]) => `<button type="button" data-ag-vue="${k}" class="${v === k ? 'actif' : ''}">${t}</button>`).join('')}</div><button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Événement</button></div></header>
       <div class="ag-page"><aside class="ag-cote">${cote}</aside><section class="widget ag-vue">${bandeau}${vue}${AG.cle ? '' : '<p class="vide ag-charge">Chargement…</p>'}</section></div>`;
   }
-  function feuilleEvt(id) {
+  // Notes avant / après le rendez-vous et envoi par messagerie (24/12/2026, comme app/js/agenda.js) : sur mes rendez-vous.
+  // Le compte rendu est lu dans la table (agenda_voir ne le renvoie pas : les collègues ne le voient pas).
+  async function feuilleEvt(id) {
     const e = AG.evts.find((x) => x.id === id) || S.evts.find((x) => x.id === id); if (!e) return;
+    let notes = '';
+    if ((e._qui || e.proprietaire) === moi()) {
+      const { data } = await sb.from('agenda').select('*').eq('id', id).maybeSingle();
+      if (data) {
+        const autres = S.profils.filter((p) => p.id !== moi() && p.actif !== false); const apres = 'compte_rendu' in data; // absent : SQL pas encore exécuté
+        notes = `<form data-form-evt-notes="${esc(id)}" style="display:flex;flex-direction:column;gap:10px">
+          <label class="champ">Avant le rendez-vous<textarea name="description" maxlength="5000" rows="3" placeholder="Points à préparer, questions à poser…">${esc(data.description || '')}</textarea></label>
+          ${apres ? `<label class="champ">Après le rendez-vous<textarea name="compte_rendu" maxlength="5000" rows="4" placeholder="Ce qui a été vu, décisions, suites à donner…">${esc(data.compte_rendu || '')}</textarea></label>` : ''}
+          ${autres.length ? `<div class="champ">Envoyer par messagerie à${autres.map((p) => `<label class="nt-case"><input type="checkbox" name="vers_${esc(p.id)}" value="${esc(p.id)}"> ${esc(nomDe(p))}</label>`).join('')}</div>` : ''}
+          <button class="btn-metal evt-envoi" type="submit"><span>Enregistrer</span><span>Enregistrer et envoyer</span></button></form>`;
+      }
+    }
     const d = new Date(e.debut), f = new Date(e.fin); const qui = e._qui || e.proprietaire;
     ouvrirFeuille(`<h3>${esc(e.titre || 'Sans titre')}</h3><p class="vide" style="padding:0">${esc(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))} · ${e.journee ? 'Toute la journée' : `${heureFR(e.debut)} – ${heureFR(f.toISOString())}`}</p>
       ${e.lieu ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.lieu)}" target="_blank" rel="noopener">${ico('carte', 18)}${esc(e.lieu)}</a>` : ''}
-      ${e.description ? `<p style="margin:0;white-space:pre-wrap">${esc(e.description)}</p>` : ''}${qui && qui !== moi() ? `<p class="vide" style="padding:0">Agenda de ${esc(nomDe(profil(qui)))}${e.masque ? ' (événement privé)' : ''}</p>` : ''}
+      ${notes || (e.description ? `<p style="margin:0;white-space:pre-wrap">${esc(e.description)}</p>` : '')}${qui && qui !== moi() ? `<p class="vide" style="padding:0">Agenda de ${esc(nomDe(profil(qui)))}${e.masque ? ' (événement privé)' : ''}</p>` : ''}
       <button class="btn-verre" type="button" data-fermer>Fermer</button>`);
+  }
+  async function enregistrerNotesEvt(f) {
+    const b = f.querySelector('[type=submit]'); if (b.disabled) return;
+    const avant = f.description.value.trim(), apres = f.compte_rendu ? f.compte_rendu.value.trim() : '';
+    const vers = [...f.querySelectorAll('[name^=vers_]:checked')].map((c) => c.value);
+    if (vers.length && !avant && !apres) { toast('Écrivez une note avant de l’envoyer.'); return; }
+    const ligne = { description: avant || null }; if (f.compte_rendu) ligne.compte_rendu = apres || null;
+    b.disabled = true;
+    const { data: e, error } = await sb.from('agenda').update(ligne).eq('id', f.dataset.formEvtNotes).select().maybeSingle();
+    if (error || !e) { b.disabled = false; toast('Non enregistré : ' + (error ? error.message : 'accès refusé.')); return; }
+    const jour = new Date(e.debut).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const texte = [`📅 ${e.titre}\n${jour} · ${e.journee ? 'toute la journée' : `${heureFR(e.debut)} – ${heureFR(e.fin)}`}${e.lieu ? `\n${e.lieu}` : ''}`,
+      avant && `AVANT LE RENDEZ-VOUS\n${avant}`, apres && `APRÈS LE RENDEZ-VOUS\n${apres}`].filter(Boolean).join('\n\n');
+    const envoyes = [], rates = [];
+    for (const a of vers) { // 4 000 caractères au plus par message : le reste part dans un deuxième
+      try { for (let i = 0; i < texte.length; i += 3900) await inserer({ de: moi(), a, texte: texte.slice(i, i + 3900) }); envoyes.push(nomDe(profil(a))); }
+      catch { rates.push(nomDe(profil(a))); }
+    }
+    S.feuille = null; await chargerAgenda(); AG.cle = ''; rendre(true);
+    toast(['Notes enregistrées.', envoyes.length && `Envoyées à ${envoyes.join(', ')}.`, rates.length && `Non envoyées à ${rates.join(', ')}.`].filter(Boolean).join(' '));
   }
   function clicAgenda(t, e) {
     if (S.route !== 'agenda') return false;
@@ -2825,6 +2859,7 @@
         else toast(existe ? `Déjà au catalogue : ${p.ref} ${p.libelle || ''}.` : `Produit ${p.ref} créé.${prixNet(p) > 0 ? '' : ' Prix de vente à compléter sur le PC.'}${+p.stock > 0 ? '' : ' Pas de stock : il ne peut pas encore être ajouté.'}`); }
       catch (er) { b.disabled = false; toast('Produit non créé : ' + er.message); } return;
     }
+    if (f.matches('[data-form-evt-notes]')) { await enregistrerNotesEvt(f); return; }
     if (f.matches('[data-form-rdv]')) {
       const debut = new Date(`${f.date.value}T${f.debut.value}`); let fin = new Date(`${f.date.value}T${f.fin.value}`); if (fin <= debut) fin = new Date(debut.getTime() + 3600000);
       const { error } = await sb.from('agenda').insert({ titre: f.titre.value.trim(), lieu: f.lieu.value.trim() || null, debut: debut.toISOString(), fin: fin.toISOString(), journee: false, couleur: 'rg' });
