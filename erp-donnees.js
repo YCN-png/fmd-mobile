@@ -112,6 +112,12 @@
   D.colisPret = (c) => !!c.colis_pret && c.etat === 'en_cours';
   D.etapesCommande = (c) => ['Commandée', 'En préparation', 'Colis prêt', /retrait/i.test(c.expedition || '') ? 'Retirée' : 'Livrée'];
   D.etapeCommande = (c) => ({ validee: 1, en_cours: D.colisPret(c) ? 3 : 2, livree: 4, facturee: 4 }[c.etat] || 0);
+  // Livraison partielle (24/12/2026, js/erp-livraisons.js) : l.livre = quantité déjà partie de la ligne d'une commande client.
+  D.livreLigne = (l) => Math.max(0, Math.min(+l.qte || 0, +l.livre || 0));
+  D.resteLigne = (l) => D.arrondi((+l.qte || 0) - D.livreLigne(l));
+  D.resteCommande = (c) => D.arrondi((c.lignes || []).reduce((s, l) => s + Math.max(0, D.resteLigne(l)), 0));
+  D.livraisonEntamee = (c) => (c.lignes || []).some((l) => D.livreLigne(l) > 0);
+  D.livreeEnPartie = (c) => ['validee', 'en_cours'].includes(c.etat) && D.livraisonEntamee(c);
   D.etatCommande = (c) => (c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
   // Commandes à facturer (facturation de fin de mois) : validées, en cours ou livrées, sans facture
   D.commandeNonFacturee = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((l) => l.type === 'fact');
@@ -503,7 +509,8 @@
   // propositions en brouillon, ouvertes ou signées sans commande (sinon elles compteraient deux fois). Attendu : commandes
   // fournisseurs passées pas encore reçues. Virtuel = physique − réservé + attendu.
   const qteDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id).reduce((a, l) => a + (+l.qte || 0), 0);
-  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id), 0)
+  const livreDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id && l.livre).reduce((a, l) => a + D.livreLigne(l), 0); // déjà parti : plus réservé
+  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0)
     + (db.propositions || []).filter((p) => ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
