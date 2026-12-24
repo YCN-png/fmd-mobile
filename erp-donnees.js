@@ -171,7 +171,12 @@
   D.etatFacture = (f) => (f.payee ? 'payee' : (f.echeance < D.auj() ? 'retard' : 'impayee'));
 
   // ---------- accès ----------
-  D.tiers = (db, id) => db.tiers.find((t) => t.id === id);
+  // Compte fusionné dans un autre (24/12/2026, js/fusion-tiers.js) : son ancien id mène au compte gardé (lien d'un message,
+  // rendez-vous de l'agenda, commande de la boutique). Id inconnu : rendu tel quel.
+  D.idTiers = (db, id) => { const fait = new Set(); let i = id;
+    while (!db.tiers.some((t) => t.id === i)) { const x = i; const f = (db.fusions || []).find((y) => y.source_id === x && !y.annulee); if (!f || fait.has(f.dans)) return id; i = f.dans; fait.add(i); }
+    return i; };
+  D.tiers = (db, id) => { const t = db.tiers.find((x) => x.id === id); if (t || !id || !(db.fusions || []).length) return t; const i = D.idTiers(db, id); return i === id ? undefined : db.tiers.find((x) => x.id === i); };
   // 23/12/2026 (5 000 factures affichées à la fois) : place de chaque produit gardée par tableau, vérifiée à chaque lecture ; tableau
   // modifié → recherche complète. Avant : 84 000 fiches parcourues pour chaque ligne de chaque document.
   const PLACES = new WeakMap();

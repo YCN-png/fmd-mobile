@@ -213,7 +213,8 @@
       document.body.append(dlg);
       const f = dlg.firstElementChild, c = f.elements, $ = (x) => f.querySelector(x); let r = null, joints = [];
       const dire = (t) => { const p = $('.rv-erreur'); p.textContent = t; p.hidden = !t; };
-      let choisi = v.tiers || null; // fiche choisie : deux clients peuvent porter le même nom
+      let choisi = (v.tiers && db && (window.FMDERP.tiers(db, v.tiers) || {}).id) || v.tiers || null; // fiche choisie : deux clients peuvent porter le même nom
+      if (choisi !== (v.tiers || null)) c.tiers_nom.value = tiers.find((t) => t.id === choisi)?.nom || v.tiers_nom; // compte fusionné depuis : le compte gardé
       const trouver = () => { const n = plat(c.tiers_nom.value); const l = n ? tiers.filter((t) => plat(t.nom) === n) : []; return l.find((t) => t.id === choisi) || l[0] || null; };
       const lireDate = (j, h) => new Date(`${j}T${h || '00:00'}`); let duree = fin - deb;
       function apercu() {
@@ -262,7 +263,7 @@
         const l = { titre, journee: j, debut: a.toISOString(), fin: b.toISOString(), lieu: c.lieu.value.trim() || null, couleur: c.couleur.value || 'rg', prive: c.prive.checked, proprietaire: c.proprietaire ? c.proprietaire.value : (e ? e.proprietaire : ctx.moi.id), tiers: t ? t.id : null, tiers_nom: nom || null, but: c.but.value.trim() || null };
         if (c.description) l.description = c.description.value.trim() || null;
         if (c.devis && c.devis.value) l.devis = c.devis.value;
-        if (e && e.devis && l.tiers !== e.tiers) Object.assign(l, { devis: null, devis_message: null }); // autre client : l'ancien devis n'a plus de sens
+        if (e && e.devis && l.tiers !== e.tiers && l.tiers !== ((db && e.tiers && window.FMDERP.tiers(db, e.tiers)) || {}).id) Object.assign(l, { devis: null, devis_message: null }); // autre client : l'ancien devis n'a plus de sens
         dire(''); const bt = f.querySelector('[type=submit]'); bt.disabled = true;
         const x = e ? await ctx.sb.from('agenda').update(l).eq('id', e.id).select().maybeSingle() : await ctx.sb.from('agenda').insert(l).select().maybeSingle();
         if (x.error || !x.data) { bt.disabled = false; return dire(x.error ? x.error.message : 'Enregistrement refusé : cet agenda ne vous est pas ouvert.'); }
@@ -296,7 +297,8 @@
     let ecran = null, rdvs = [], carte = null, detruit = false, D1 = null; // D1 = dossier ouvert
     let centre = MAGASIN, rayon = +lire('fmd-rdv-rayon') || 10, periode = 'semaine', nbProches = 6;
     hote.classList.add('rv');
-    const tiersDe = (e) => { const db = ctx.crm(); return e && e.tiers && db ? (db.tiers || []).find((t) => t.id === e.tiers) || null : null; };
+    const tiersDe = (e) => { const db = ctx.crm(); return e && e.tiers && db ? window.FMDERP.tiers(db, e.tiers) || null : null; }; // suit un compte fusionné
+    const idTiers = (e) => (tiersDe(e) || {}).id || e.tiers;
     const lieuDe = (e) => { const t = tiersDe(e); return e.lieu || adresseTiers(t); };
     const posDe = (e) => { const t = tiersDe(e); return (e.lieu && position(e.lieu)) || (t && position(t)) || null; };
     // Adresse située : le trajet s'ouvre sur la carte, avec les entreprises à voir en route. Sinon Google Maps cherche l'adresse.
@@ -314,7 +316,7 @@
     }
     const duJour = () => { const j = jourISO(new Date()); return rdvs.filter((e) => jourISO(new Date(e.debut)) <= j && jourISO(new Date(e.fin)) >= j); };
     const avenir = () => { const n = new Date(); return rdvs.filter((e) => new Date(e.fin) >= n); };
-    const suggestions = () => proches(ctx.crm(), centre, rayon, new Set(avenir().map((e) => e.tiers).filter(Boolean)));
+    const suggestions = () => proches(ctx.crm(), centre, rayon, new Set(avenir().map(idTiers).filter(Boolean)));
     // Adresses des rendez-vous et des clients situées en arrière-plan : l'écran s'affiche sans attendre.
     let etatGeo = '';
     const dessiner = () => { if (!detruit && ecran === 'accueil') dessinerAccueil(); else if (!detruit && ecran === 'carte') dessinerCarte(); };
@@ -439,7 +441,7 @@
             : etatGeo ? '' : attente(`Aucun client à relancer à moins de ${rayon} km. Agrandissez la distance.`)}</section>
         ${listes.length ? `<section class="rv-cols">${listes.map(([t, l]) => `<div><h2>${t}</h2><ol class="rv-liste">${l.map((e) => ligneRdv(e, true)).join('')}</ol></div>`).join('')}</section>` : ''}
         <section><h2>Organiser</h2><div class="rv-raccourcis">${[['nouveau', 'Nouveau rendez-vous', 'Entreprise, but, adresse', 'toolbox'], ['semaine', 'Ma semaine', 'Heure par heure', 'metre'], ['mois', 'Mon mois', 'Rendez-vous et tâches', 'box'], ['carte', 'Carte des clients', 'Toutes les fiches du CRM', 'loupe']].map(([k, t, x, i]) => `<button type="button" ${k === 'nouveau' ? 'data-nouveau' : `data-vers-vue="${k}"`}><img src="${OBJETS}${i}.webp" alt=""><b>${t}</b><span>${x}</span></button>`).join('')}</div></section>`;
-      poserCarte(hote.querySelector('[data-carte]'), [...jour, ...suite.filter((e) => !jour.includes(e))].slice(0, 40), fichesSituees(new Set(suite.map((e) => e.tiers))), (x) => { if (x.rdv) ctx.ouvrirDossier(x.rdv[0].id); else { trajet = null; vise = { tiers: x.fiche.id }; ctx.allerVue('carte'); } }, sug.slice(0, 12).map((x) => position(x.t)).map((p) => [p.lat, p.lon])); brancherLegende(); brancherArrivee();
+      poserCarte(hote.querySelector('[data-carte]'), [...jour, ...suite.filter((e) => !jour.includes(e))].slice(0, 40), fichesSituees(new Set(suite.map(idTiers))), (x) => { if (x.rdv) ctx.ouvrirDossier(x.rdv[0].id); else { trajet = null; vise = { tiers: x.fiche.id }; ctx.allerVue('carte'); } }, sug.slice(0, 12).map((x) => position(x.t)).map((p) => [p.lat, p.lon])); brancherLegende(); brancherArrivee();
       hote.querySelectorAll('[data-aller]').forEach((b) => b.addEventListener('click', () => allerChez(rdvs.find((e) => e.id === b.dataset.aller))));
       hote.querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => ctx.ouvrirDossier(b.dataset.dossier)));
       hote.querySelectorAll('[data-nouveau]').forEach((b) => b.addEventListener('click', () => ctx.planifier({ quand: creneauLibre() })));
@@ -462,7 +464,7 @@
       const arrets = T.l.map((e) => ({ e, p: posDe(e), debut: +new Date(e.debut), fin: +new Date(e.fin), fixe: !e.journee })).filter((x) => x.p); const sans = T.l.filter((e) => !posDe(e));
       z.hidden = false; if (carte) carte.invalidateSize();
       if (!arrets.length) { z.innerHTML = `<h3>${esc(T.titre)}</h3><p class="rv-gris">${etatGeo ? 'Recherche des adresses…' : 'L’adresse de ces rendez-vous n’est pas reconnue. Corrigez-la dans le dossier pour préparer le trajet.'}</p>`; return; }
-      ajoutsTournee.forEach((t) => { if (position(t) && !T.l.some((e) => e.tiers === t.id)) arrets.push({ e: { tiers: t.id, tiers_nom: t.nom }, t, p: position(t), debut: 0, fin: 0, fixe: false }); });
+      ajoutsTournee.forEach((t) => { if (position(t) && !T.l.some((e) => idTiers(e) === t.id)) arrets.push({ e: { tiers: t.id, tiers_nom: t.nom }, t, p: position(t), debut: 0, fin: 0, fixe: false }); });
       const depart = centre, pts = (l) => [depart, ...l.map((x) => x.p), ...(retour ? [depart] : [])];
       z.innerHTML = `<h3>${esc(T.titre)}</h3><p class="rv-gris" role="status">Calcul du meilleur trajet…</p>`;
       const ordreH = ordreHoraires(depart, arrets, retour); let H = null, C = null; const cout = (m) => m.km + m.min; // autant de poids aux kilomètres (carburant) qu'aux minutes
@@ -481,7 +483,7 @@
             if (i) partir += ` Ajoutez le temps passé ${i > 1 ? `aux ${i} visites` : 'à la visite'} d’avant.`; }
           route = 0; avant = x; }); }
       const depot = { texte: depart.adresse || depart.nom, p: depart, ici: depart.ici };
-      const enRoute = m && ctx.crm() ? surLaRoute(ctx.crm(), m.trace, ecartRoute, new Set([...avenir().map((e) => e.tiers), ...ajoutsTournee.map((t) => t.id)].filter(Boolean))) : null;
+      const enRoute = m && ctx.crm() ? surLaRoute(ctx.crm(), m.trace, ecartRoute, new Set([...avenir().map(idTiers), ...ajoutsTournee.map((t) => t.id)].filter(Boolean))) : null;
       const liens = liensGoogle([depot, ...l.map((x) => ({ texte: lieuDe(x.e), p: x.p })), ...(retour ? [depot] : [])], ctx.mobile ? 3 : 9);
       z.innerHTML = `<h3>${esc(T.titre)}</h3>${m ? `<p class="rv-t-total"><b>${km(m.km)}</b><span>${duree(m.min)} de route</span></p>` : '<p class="rv-gris">Distances indisponibles pour le moment. Le trajet s’ouvre quand même dans Google Maps.</p>'}
         ${memes ? (m && l.length > 1 ? '<p class="rv-gris">Vos horaires suivent déjà le trajet le plus économique.</p>' : '') : `<div class="rv-seg" role="group" aria-label="Ordre des visites"><button type="button" data-mode="horaires" aria-pressed="${choisi === H}">Mes horaires</button><button type="button" data-mode="court" aria-pressed="${choisi === C}">Le plus économique</button></div>
@@ -516,7 +518,7 @@
         ${barreArrivee()}${legende()}
         ${etatGeo ? `<p class="rv-gris" role="status">${esc(etatGeo)}</p>` : ''}<div class="rv-grande"><div class="rv-carte" data-carte role="region" aria-label="Carte des entreprises"></div><aside data-choix hidden></aside></div>
         <p class="rv-gris">${l.length ? `${l.length} rendez-vous` : 'Aucun rendez-vous sur cette période'}.${!etatGeo && sans.length ? ` Sans adresse reconnue, donc absent de la carte : ${sans.map((e) => esc(nomRdv(e))).join(', ')}.` : ''}</p>`;
-      poserCarte(hote.querySelector('[data-carte]'), l, fichesSituees(new Set(l.map((e) => e.tiers))), (x) => { trajet = null; vise = x.rdv ? { rdv: x.rdv.map((e) => e.id) } : { tiers: x.fiche.id }; dessinerChoix(); }); brancherLegende();
+      poserCarte(hote.querySelector('[data-carte]'), l, fichesSituees(new Set(l.map(idTiers))), (x) => { trajet = null; vise = x.rdv ? { rdv: x.rdv.map((e) => e.id) } : { tiers: x.fiche.id }; dessinerChoix(); }); brancherLegende();
       brancherArrivee();
       hote.querySelectorAll('[data-periode]').forEach((b) => b.addEventListener('click', () => { periode = b.dataset.periode; dessinerCarte(); }));
       brancherDepart(hote, dessinerCarte); if (trajet) dessinerTrajet(); else if (vise) dessinerChoix(true);
@@ -544,7 +546,7 @@
       try { direct = await mesurer([centre, J.p]); const ecart = leLongDe(direct.trace); l = l.map((t) => ({ t, av: ecart(position(t)).av })).sort((a, b) => a.av - b.av).map((x) => x.t); m = l.length ? await mesurer([centre, ...l.map(position), J.p]) : direct; } catch { /* sans mesure : lien Google Maps seul */ }
       if (detruit || num !== numTrajet || !z.isConnected) return;
       const depot = { texte: centre.adresse || centre.nom, p: centre, ici: centre.ici }, liens = liensGoogle([depot, ...l.map((t) => ({ texte: adresseTiers(t), p: position(t) })), { texte: J.texte, p: J.p }], ctx.mobile ? 3 : 9);
-      const exclus = new Set([...avenir().map((e) => e.tiers), ...J.ajouts.map((t) => t.id), J.t && J.t.id].filter(Boolean)); const haut = z.scrollTop, enRoute = direct && ctx.crm() ? surLaRoute(ctx.crm(), direct.trace, ecartRoute, exclus) : null;
+      const exclus = new Set([...avenir().map(idTiers), ...J.ajouts.map((t) => t.id), J.t && J.t.id].filter(Boolean)); const haut = z.scrollTop, enRoute = direct && ctx.crm() ? surLaRoute(ctx.crm(), direct.trace, ecartRoute, exclus) : null;
       z.innerHTML = `${tete}${m ? `<p class="rv-t-total"><b>${km(m.km)}</b><span>${duree(m.min)} de route</span></p>${m !== direct ? `<p class="rv-gris">Détour : ${km(Math.max(0, m.km - direct.km))} et ${duree(Math.max(0, m.min - direct.min))} de plus que le trajet direct.</p>` : ''}` : '<p class="rv-gris">Distance indisponible pour le moment. Le trajet s’ouvre quand même dans Google Maps.</p>'}
         <div class="rv-actions">${liens.map((u, i) => `<a class="rv-b plein" target="_blank" rel="noopener" data-google href="${esc(u)}">${liens.length > 1 ? `Google Maps, partie ${i + 1}` : 'Ouvrir dans Google Maps'}</a>`).join('')}</div>
         ${l.length ? `<ol class="rv-etapes">${l.map((t, i) => ligneAjout(t, i, m && m.etapes[i])).join('')}<li><div><i>${l.length + 1}</i>${rond(J.t, J.nom)}<span class="rv-l"><b>${esc(J.nom)}</b><span>${m ? `${km(m.etapes[l.length].km)}, ${duree(m.etapes[l.length].min)} de route` : 'Arrivée'}</span></span></div></li></ol>` : ''}
@@ -639,7 +641,7 @@
       if (!db) { z.innerHTML = attente('Les devis ne sont pas encore chargés, ou votre compte n’a pas accès au CRM.'); return; }
       if (!e.tiers) { z.innerHTML = attente('Choisissez d’abord l’entreprise avec « Modifier » pour lier un de ses devis.'); return; }
       const NOMS = { brouillon: 'Brouillon', ouvert: 'En attente du client', signee: 'Accepté', facturee: 'Facturé', non_signee: 'Refusé' };
-      const l = (db.propositions || []).filter((d) => d.tiers === e.tiers).sort((a, b) => String(b.date).localeCompare(String(a.date))); const d = l.find((y) => y.id === e.devis);
+      const l = (db.propositions || []).filter((d) => d.tiers === idTiers(e)).sort((a, b) => String(b.date).localeCompare(String(a.date))); const d = l.find((y) => y.id === e.devis);
       const accepte = d && ['signee', 'facturee'].includes(d.etat); const g = gestionnaire(); const nomG = g ? g.nom.split(' ')[0] : 'Tylio';
       z.innerHTML = l.length ? `<label class="rv-champ">Devis lié à ce rendez-vous<select data-choix-devis><option value="">Aucun</option>${l.map((y) => `<option value="${esc(y.id)}" ${y.id === e.devis ? 'selected' : ''}>${esc(y.ref)}, ${euros(ht(y))} HT, ${NOMS[y.etat] || esc(y.etat)}</option>`).join('')}</select></label>
         ${!d ? '' : `<div class="rv-actions">${d.etat === 'ouvert' ? `<button type="button" class="rv-b plein" data-accepter>Le client accepte le devis</button>` : accepte && !e.devis_message ? `<button type="button" class="rv-b plein" data-accepter>Prévenir ${esc(nomG)}</button>` : ''}${ctx.ouvrirCrm ? '<button type="button" class="rv-b" data-voir-devis>Voir le devis</button>' : ''}</div>
