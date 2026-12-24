@@ -4,11 +4,12 @@
 // - Dossier : notes avant / après enregistrées toutes seules, fichiers et images, devis lié, envoi par messagerie.
 // - Devis accepté : la proposition passe en « Signée » dans le CRM et Tylio reçoit un seul message (agenda.devis_message).
 // - Carte : fond IGN, un rond avec le logo de chaque entreprise. Adresses situées par le service de l'État (data.geopf.fr).
+// - Tournée du jour : ordre des visites calculé ici, route mesurée par l'IGN (positions seulement), lien Google Maps tout prêt.
 // - La position de l'appareil n'est demandée qu'au clic, reste sur l'appareil et n'est jamais enregistrée en ligne.
 // Données : infra/vps/agenda/*.sql (table agenda, agenda_fichiers, espace privé « rendez-vous »).
 (function () {
   'use strict';
-  const MAGASIN = { lat: 47.487904, lon: -0.546032, nom: 'le magasin FMD' };
+  const MAGASIN = { lat: 47.487904, lon: -0.546032, nom: 'le magasin FMD', adresse: '3 quai Félix Faure, Angers' };
   const GEO = 'https://data.geopf.fr/geocodage/search';
   const TUILES = 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
   const ESPACE = 'rendez-vous', MAX_FICHIER = 50 * 1024 * 1024;
@@ -67,6 +68,49 @@
       ecrire('fmd-positions', JSON.stringify(POS)); return true;
     });
     geoEnCours = suite.catch(() => {}); return suite;
+  }
+
+  // ---------- Tournée : ordre des visites, route, lien Google Maps ----------
+  const ROUTE = 'https://data.geopf.fr/navigation/itineraire';
+  const duree = (min) => { const m = Math.max(1, Math.round(min)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + pad(m % 60) : ''}`; };
+  const longueur = (depart, l, retour) => { let d = 0, p = depart; l.forEach((x) => { d += distance(p, x.p); p = x.p; }); return retour && l.length ? d + distance(p, depart) : d; };
+  // Arrêts = [{ p, debut (ms), fixe }]. « horaires » : les rendez-vous à heure fixe gardent leur ordre, les autres se glissent là où ils coûtent le moins.
+  function ordreHoraires(depart, arrets, retour) {
+    let l = arrets.filter((x) => x.fixe).sort((a, b) => a.debut - b.debut);
+    arrets.filter((x) => !x.fixe).forEach((x) => { let m = null; for (let i = 0; i <= l.length; i++) { const e = [...l.slice(0, i), x, ...l.slice(i)], d = longueur(depart, e, retour); if (!m || d < m.d - 1e-9) m = { d, e }; } l = m.e; });
+    return l;
+  }
+  // Les ordres les plus courts à vol d'oiseau, quelle que soit l'heure (au plus « nb ») : la route réelle les départage ensuite.
+  function ordresCourts(depart, arrets, retour, nb = 3) {
+    if (arrets.length > 7) { // plus proche voisin, puis inversions de tronçons tant qu'elles raccourcissent
+      const reste = [...arrets]; let l = [], p = depart; while (reste.length) { reste.sort((a, b) => distance(p, a.p) - distance(p, b.p)); const x = reste.shift(); l.push(x); p = x.p; }
+      for (let mieux = true; mieux;) { mieux = false; for (let i = 0; i < l.length - 1; i++) for (let j = i + 1; j < l.length; j++) { const e = [...l.slice(0, i), ...l.slice(i, j + 1).reverse(), ...l.slice(j + 1)]; if (longueur(depart, e, retour) < longueur(depart, l, retour) - 1e-6) { l = e; mieux = true; } } }
+      return [l];
+    }
+    const tous = []; const suite = (l, reste) => { if (!reste.length) { tous.push(l); return; } reste.forEach((x, i) => suite([...l, x], [...reste.slice(0, i), ...reste.slice(i + 1)])); }; suite([], arrets);
+    const retards = (l) => { let n = 0; const f = l.filter((x) => x.fixe); f.forEach((a, i) => f.slice(i + 1).forEach((b) => { if (b.debut < a.debut) n++; })); return n; }; // à longueur égale, le sens le plus proche des horaires
+    const notes = tous.map((l) => ({ l, d: Math.round(longueur(depart, l, retour) * 1000), r: retards(l) })).sort((a, b) => a.d - b.d || a.r - b.r);
+    const pris = []; for (const { l } of notes) { if (pris.length >= nb) break; if (!(retour && pris.some((q) => q.every((x, i) => x === l[l.length - 1 - i])))) pris.push(l); } return pris;
+  }
+  const MESURES = new Map(); // points → promesse { km, min, etapes: [{ km, min }], trace }
+  function mesurer(points) {
+    const xy = points.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`), cle = xy.join('|');
+    if (!MESURES.has(cle)) {
+      const q = new URLSearchParams({ resource: 'bdtopo-osrm', profile: 'car', optimization: 'fastest', start: xy[0], end: xy[xy.length - 1], getSteps: 'false', geometryFormat: 'geojson', distanceUnit: 'kilometer', timeUnit: 'minute', crs: 'EPSG:4326' }); if (xy.length > 2) q.set('intermediates', xy.slice(1, -1).join('|'));
+      const m = fetch(`${ROUTE}?${q}`).then(async (r) => { if (!r.ok) throw new Error(`service des itinéraires indisponible (${r.status})`); const d = await r.json();
+        return { km: d.distance, min: d.duration, etapes: d.portions.map((p) => ({ km: p.distance, min: p.duration })), trace: d.geometry.coordinates.map(([x, y]) => [y, x]) }; });
+      m.catch(() => MESURES.delete(cle)); MESURES.set(cle, m);
+    }
+    return MESURES.get(cle);
+  }
+  // Google Maps accepte 9 étapes entre le départ et l'arrivée (3 dans le navigateur d'un téléphone) : au-delà, plusieurs liens qui se suivent.
+  // points = [{ texte, p, ici }] ; « ici » = position de l'appareil, que Google retrouve tout seul.
+  function liensGoogle(points, etapes) {
+    const net = (t) => String(t || '').replace(/[|\s]+/g, ' ').trim(); const l = points.filter((x, i) => !i || net(x.texte) !== net(points[i - 1].texte)); const liens = [];
+    const url = (b, ecrit) => { const q = new URLSearchParams({ api: '1', travelmode: 'driving' }); if (!b[0].ici) q.set('origin', ecrit(b[0])); q.set('destination', ecrit(b[b.length - 1])); if (b.length > 2) q.set('waypoints', b.slice(1, -1).map(ecrit).join('|')); return `https://www.google.com/maps/dir/?${q}`; };
+    const xy = (x) => `${x.p.lat.toFixed(6)},${x.p.lon.toFixed(6)}`;
+    for (let i = 0; i < l.length - 1; i += etapes + 1) { const b = l.slice(i, i + etapes + 2), u = url(b, (x) => (x.ici ? xy(x) : net(x.texte))); liens.push(u.length <= 2000 ? u : url(b, xy)); }
+    return liens;
   }
 
   // ---------- Clients à voir près d'ici. Pur calcul. ----------
@@ -278,7 +322,7 @@
     }
 
     // ---------- position de départ ----------
-    const chercherPosition = () => new Promise((ok, ko) => { if (!navigator.geolocation) return ko(new Error('absente')); navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, nom: 'Votre position' }), ko, { enableHighAccuracy: true, timeout: 12000, maximumAge: 120000 }); });
+    const chercherPosition = () => new Promise((ok, ko) => { if (!navigator.geolocation) return ko(new Error('absente')); navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, nom: 'Votre position', ici: true }), ko, { enableHighAccuracy: true, timeout: 12000, maximumAge: 120000 }); });
     async function maPosition(silencieux) {
       try { centre = await chercherPosition(); ecrire('fmd-rdv-gps', '1'); return true; }
       catch (e) { if (!silencieux) ctx.notifier(e && e.code === 1 ? 'Position refusée. Autorisez-la dans les réglages de l’appareil, ou tapez une adresse.' : 'Position introuvable sur cet appareil. Tapez une adresse de départ.'); return false; }
@@ -313,9 +357,9 @@
       const titre = n ? `${n} <span>rendez-vous</span> ${jour.length > n ? 'encore ' : ''}aujourd’hui.` : jour.length ? 'Journée terminée.' : 'Rien de prévu aujourd’hui.';
       const listes = [['Ensuite', ailleurs], ['Derniers dossiers', recents]].filter(([, l]) => l.length);
       hote.innerHTML = `<section class="rv-une"><div><h1>${titre}</h1><p>${pro ? `${n ? 'Le prochain' : 'Prochain rendez-vous'} : <b>${esc(nomRdv(pro))}</b>, ${esc(n ? quand(pro).replace('aujourd’hui, ', '') : quand(pro))}. ${esc(butDe(pro))}.` : sug.length ? `${sug.length} client${sug.length > 1 ? 's' : ''} à voir à moins de ${rayon} km.` : 'Ajoutez un rendez-vous, il apparaîtra ici et sur la carte.'}</p>
-          <div class="rv-actions">${pro ? `<button type="button" class="rv-b plein" data-dossier="${esc(pro.id)}">Ouvrir le dossier</button>${itineraire(pro)}<button type="button" class="rv-b" data-nouveau>Nouveau rendez-vous</button>` : '<button type="button" class="rv-b plein" data-nouveau>Nouveau rendez-vous</button>'}</div></div><img src="${OBJETS}wheel.webp" alt=""></section>
+          <div class="rv-actions">${pro ? `<button type="button" class="rv-b plein" data-dossier="${esc(pro.id)}">Ouvrir le dossier</button>${itineraire(pro)}<button type="button" class="rv-b" data-nouveau>Nouveau rendez-vous</button>` : '<button type="button" class="rv-b plein" data-nouveau>Nouveau rendez-vous</button>'}</div></div><img src="${OBJETS}agenda.webp" alt=""></section>
         ${jour.length ? `<section><div class="rv-titre"><h2>Ma journée</h2></div><ol class="rv-journee">${jour.map(carteRdv).join('')}</ol></section>` : ''}
-        <section><div class="rv-titre"><h2>Mes entreprises sur la carte</h2><button type="button" class="rv-b" data-voir-carte>Agrandir</button></div><div class="rv-carte rv-carte-accueil" data-carte role="region" aria-label="Carte des rendez-vous"></div></section>
+        <section><div class="rv-titre"><h2>Mes entreprises sur la carte</h2><button type="button" class="rv-b" data-voir-carte>Agrandir</button></div><div class="rv-trajet"><div class="rv-tournee" data-tournee hidden></div><div class="rv-carte rv-carte-accueil" data-carte role="region" aria-label="Carte des rendez-vous"></div></div></section>
         <section><div class="rv-titre"><h2>À voir près d’ici</h2><div class="rv-seg" role="group" aria-label="Distance">${[5, 10, 25, 50].map((r) => `<button type="button" data-rayon="${r}" aria-pressed="${r === rayon}">${r} km</button>`).join('')}</div></div>${barreDepart()}
           ${etatGeo ? `<p class="rv-gris" role="status">${esc(etatGeo)}</p>` : ''}
           ${!db ? attente('Les fiches clients ne sont pas encore chargées, ou votre compte n’a pas accès au CRM.') : sug.length ? `<ul class="rv-proches">${sug.slice(0, nbProches).map((x, i) => `<li>${rond(x.t, x.t.nom, 'grand')}<span class="rv-km">${km(x.d)}</span><h3>${esc(x.t.nom)}</h3><p>${esc(x.but)}</p><small>${esc(x.detail)}</small><button type="button" class="rv-b" data-planifier="${i}">Planifier</button></li>`).join('')}</ul>${sug.length > nbProches ? `<button type="button" class="rv-b" data-plus>Voir les ${sug.length - nbProches} autres</button>` : ''}`
@@ -330,7 +374,56 @@
       hote.querySelectorAll('[data-planifier]').forEach((b) => b.addEventListener('click', () => planifier(sug[+b.dataset.planifier])));
       hote.querySelectorAll('[data-rayon]').forEach((b) => b.addEventListener('click', () => { rayon = +b.dataset.rayon; nbProches = 6; ecrire('fmd-rdv-rayon', rayon); dessinerAccueil(); }));
       const plus = hote.querySelector('[data-plus]'); if (plus) plus.addEventListener('click', () => { nbProches += 20; dessinerAccueil(); });
-      brancherDepart(hote, dessinerAccueil);
+      brancherDepart(hote, dessinerAccueil); dessinerTournee();
+    }
+    // Tournée : les rendez-vous qui restent aujourd'hui, sinon ceux du prochain jour prévu. L'agenda n'est jamais modifié.
+    let modeTournee = 'horaires', retour = lire('fmd-rdv-retour') !== '0', numTournee = 0;
+    function rdvsTournee() {
+      const n = new Date(), auj = duJour().filter((e) => new Date(e.fin) >= n && lieuDe(e)); if (auj.length) return { l: auj, titre: 'Ma tournée du jour', auj: true };
+      const suite = avenir().filter((e) => jourISO(new Date(e.debut)) > jourISO(n) && lieuDe(e)); if (!suite.length) return null; const j = jourISO(new Date(suite[0].debut)), d = new Date(suite[0].debut);
+      return { l: suite.filter((e) => jourISO(new Date(e.debut)) === j), titre: j === jourISO(new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1)) ? 'Ma tournée de demain' : `Ma tournée du ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}`, auj: false };
+    }
+    async function dessinerTournee() {
+      const num = ++numTournee, z = hote.querySelector('[data-tournee]'), T = rdvsTournee(); if (!z || !T) return;
+      const arrets = T.l.map((e) => ({ e, p: posDe(e), debut: +new Date(e.debut), fin: +new Date(e.fin), fixe: !e.journee })).filter((x) => x.p), sans = T.l.filter((e) => !posDe(e));
+      z.hidden = false; if (carte) carte.invalidateSize();
+      if (!arrets.length) { z.innerHTML = `<h3>${esc(T.titre)}</h3><p class="rv-gris">${etatGeo ? 'Recherche des adresses…' : 'L’adresse de ces rendez-vous n’est pas reconnue. Corrigez-la dans le dossier pour préparer le trajet.'}</p>`; return; }
+      const depart = centre, pts = (l) => [depart, ...l.map((x) => x.p), ...(retour ? [depart] : [])];
+      z.innerHTML = `<h3>${esc(T.titre)}</h3><p class="rv-gris" role="status">Calcul du meilleur trajet…</p>`;
+      const ordreH = ordreHoraires(depart, arrets, retour); let H = null, C = null; const cout = (m) => m.km + m.min; // autant de poids aux kilomètres (carburant) qu'aux minutes
+      try { H = { l: ordreH, m: await mesurer(pts(ordreH)) }; C = H;
+        if (arrets.length > 1) for (const l of ordresCourts(depart, arrets, retour)) { const m = await mesurer(pts(l)); if (cout(m) < cout(C.m) - 0.5) C = { l, m }; }
+      } catch { if (!H) H = C = { l: ordreH, m: null }; }
+      if (detruit || num !== numTournee || !z.isConnected) return;
+      const memes = C === H || (H.m.km - C.m.km < 1 && H.m.min - C.m.min < 2), choisi = memes || modeTournee === 'horaires' ? H : C, { l, m } = choisi;
+      const gain = memes ? '' : [H.m.km - C.m.km >= 1 ? km(H.m.km - C.m.km) : '', H.m.min - C.m.min >= 1 ? duree(H.m.min - C.m.min) : ''].filter(Boolean).join(' et ');
+      // Heure de départ et trajets trop justes : seulement dans l'ordre des horaires.
+      const alertes = new Map(); let partir = '';
+      if (m && choisi === H) { let route = 0, avant = null;
+        l.forEach((x, i) => { route += m.etapes[i].min; if (!x.fixe) return;
+          if (avant) { const libre = Math.max(0, (x.debut - avant.fin) / 6e4); if (route > libre + 1) alertes.set(x, `Trop juste : ${duree(route)} de route, ${libre ? duree(libre) : 'aucun temps'} avant ce rendez-vous`); }
+          else { const h = new Date(x.debut - route * 6e4); partir = T.auj && +h < Date.now() ? `En partant maintenant, arrivée vers <b>${heure(new Date(Date.now() + route * 6e4))}</b> chez ${esc(nomRdv(x.e))}.` : `Partez à <b>${heure(h)}</b> pour être à l’heure chez ${esc(nomRdv(x.e))}.`;
+            if (i) partir += ` Ajoutez le temps passé ${i > 1 ? `aux ${i} visites` : 'à la visite'} d’avant.`; }
+          route = 0; avant = x; }); }
+      const depot = { texte: depart.adresse || depart.nom, p: depart, ici: depart.ici };
+      const liens = liensGoogle([depot, ...l.map((x) => ({ texte: lieuDe(x.e), p: x.p })), ...(retour ? [depot] : [])], ctx.mobile ? 3 : 9);
+      z.innerHTML = `<h3>${esc(T.titre)}</h3>${m ? `<p class="rv-t-total"><b>${km(m.km)}</b><span>${duree(m.min)} de route</span></p>` : '<p class="rv-gris">Distances indisponibles pour le moment. Le trajet s’ouvre quand même dans Google Maps.</p>'}
+        ${memes ? (m && l.length > 1 ? '<p class="rv-gris">Vos horaires suivent déjà le trajet le plus économique.</p>' : '') : `<div class="rv-seg" role="group" aria-label="Ordre des visites"><button type="button" data-mode="horaires" aria-pressed="${choisi === H}">Mes horaires</button><button type="button" data-mode="court" aria-pressed="${choisi === C}">Le plus économique</button></div>
+          <p class="rv-gris">${choisi === C ? `<b>${gain} en moins.</b> Cet ordre ne suit pas vos horaires : pensez à déplacer les rendez-vous concernés.` : `L’ordre le plus économique ferait gagner <b>${gain}</b>, en changeant vos horaires.`}</p>`}
+        ${partir ? `<p class="rv-t-partir">${partir}</p>` : ''}
+        <div class="rv-actions">${liens.map((u, i) => `<a class="rv-b plein" target="_blank" rel="noopener" data-google href="${esc(u)}">${liens.length > 1 ? `Google Maps, partie ${i + 1}` : 'Ouvrir dans Google Maps'}</a>`).join('')}</div>
+        <ol>${l.map((x, i) => `<li><button type="button" data-dossier="${esc(x.e.id)}"><i>${i + 1}</i>${rond(tiersDe(x.e), nomRdv(x.e))}<span class="rv-l"><b>${esc(nomRdv(x.e))}</b><span>${x.fixe ? heure(new Date(x.debut)) : 'Dans la journée'}${m ? `, ${km(m.etapes[i].km)}, ${duree(m.etapes[i].min)} de route` : ''}</span>${x.p.approche ? '<span>Adresse approchée</span>' : ''}${alertes.has(x) ? `<em>${alertes.get(x)}</em>` : ''}</span></button></li>`).join('')}</ol>
+        ${sans.length ? `<p class="rv-gris">Adresse non reconnue, donc hors du trajet : ${sans.map((e) => esc(nomRdv(e))).join(', ')}.</p>` : ''}
+        <p class="rv-t-depart">Départ : <b>${esc(depart.nom)}</b> <button type="button" data-changer>Changer</button></p><label class="rv-case"><input type="checkbox" data-retour ${retour ? 'checked' : ''}> Revenir au point de départ</label>`;
+      z.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { modeTournee = b.dataset.mode; dessinerTournee(); }));
+      z.querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => ctx.ouvrirDossier(b.dataset.dossier)));
+      z.querySelector('[data-retour]').addEventListener('change', (ev) => { retour = ev.target.checked; ecrire('fmd-rdv-retour', retour ? '1' : '0'); dessinerTournee(); });
+      z.querySelector('[data-changer]').addEventListener('click', () => { const f = hote.querySelector('[data-depart]'); f.scrollIntoView({ block: 'center' }); f.adresse.focus({ preventScroll: true }); });
+      if (!carte) return; if (carte.fmdTrajet) carte.fmdTrajet.remove();
+      const ligne = m ? m.trace : pts(l).map((p) => [p.lat, p.lon]); const g = carte.fmdTrajet = window.L.layerGroup().addTo(carte);
+      [['#080808', 9, .75], ['#F7DAC5', 4.5, 1]].forEach(([color, weight, opacity]) => window.L.polyline(ligne, { color, weight, opacity, interactive: false, dashArray: m ? null : '4 9' }).addTo(g));
+      l.forEach((x, i) => window.L.marker([x.p.lat, x.p.lon], { interactive: false, keyboard: false, zIndexOffset: 900, icon: window.L.divIcon({ className: 'rv-marque rv-num', html: `<i>${i + 1}</i>`, iconSize: null }) }).addTo(g));
+      carte.invalidateSize(); carte.fitBounds(window.L.latLngBounds(ligne), { padding: [46, 46], maxZoom: 15, animate: false });
     }
     // Prochain créneau libre d'une heure, entre 8 h et 18 h, du lundi au vendredi.
     function creneauLibre() {
@@ -483,5 +576,5 @@
     return { afficher, planifierClient, relire: () => (ecran === 'dossier' ? relire() : ecran ? afficher(ecran) : null), quitter, detruire() { quitter(); detruit = true; } };
   }
 
-  window.FMDRdv = { monter, formulaire, demarrer(o) { G = o; }, devisAccepte, direEnvoi, _: { proches, situer, position, lignesCsv, messagesNotes } };
+  window.FMDRdv = { monter, formulaire, demarrer(o) { G = o; }, devisAccepte, direEnvoi, _: { ordreHoraires, ordresCourts, liensGoogle, proches, situer, position, lignesCsv, messagesNotes } };
 })();
