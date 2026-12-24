@@ -116,10 +116,14 @@
     // Facture de fin de mois (plusieurs commandes) : une rubrique par commande, séparée visuellement, avec ses sous-totaux
     const parCommande = type === 'fact' && Array.isArray(d.commandes) && d.commandes.length > 0;
     if (parCommande) d.commandes.forEach((c) => { parCle[c.id] = { titre: `Commande N° ${c.ref} du ${D.jour(c.date)}${c.ref_client ? ` · votre réf. ${c.ref_client}` : ''}`, cmd: true, lignes: [] }; groupes.push(parCle[c.id]); });
-    if (!parCommande) d.lignes.forEach((l) => { const p = l.produit && D.produit(db, l.produit); const cle = p ? p.categorie : 'autres';
+    // Commande client avec des articles commandés au fournisseur (24/12/2026) : rubriques = provenance, toujours écrites.
+    // Le nom du fournisseur n'apparaît jamais sur le document du client.
+    const prov = type === 'cmd' ? D.provenances(d) : null;
+    if (prov) groupes.push(...prov.map(([titre, lignes]) => ({ titre, lignes })));
+    if (!parCommande && !prov) d.lignes.forEach((l) => { const p = l.produit && D.produit(db, l.produit); const cle = p ? p.categorie : 'autres';
       if (!parCle[cle]) { parCle[cle] = { titre: p ? D.categorie(p.categorie) : 'Prestations et divers', lignes: [] }; groupes.push(parCle[cle]); } parCle[cle].lignes.push(l); });
     if (parCommande) d.lignes.forEach((l) => { const g = parCle[l.cmd] || parCle.autres || (parCle.autres = groupes[groupes.push({ titre: 'Autres lignes', cmd: true, lignes: [] }) - 1]); g.lignes.push(l); });
-    const plusieurs = groupes.length > 1 || parCommande;
+    const plusieurs = groupes.length > 1 || parCommande || !!prov;
     // 18/12/2026 (demande : « sur le PDF des devis et factures n'affiche pas les remises ») : documents clients = prix unitaire
     // APRÈS remise, sans colonne Remise. Les commandes fournisseurs (achat, litige) gardent la colonne Remise.
     const avecRemise = type === 'achat' || type === 'litige'; const NC = avecRemise ? 7 : 6;

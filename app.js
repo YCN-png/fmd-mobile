@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.368"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.372"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1191,10 +1191,11 @@
   // Modifier un devis / une commande déjà validé(e) (15/12/2026, demande : « quand je valide un devis je veux pouvoir quand même
   // le modifier, sur la même page »). Possible tant que rien n'en découle : devis brouillon ou ouvert, commande brouillon ou validée,
   // sans commande ni facture liée, pas importé. Le document garde son numéro ; il est rouvert dans le panier (étape Produits).
-  const modifiable = (k, d) => !!d && !d.importe && !(d.liens || []).some((x) => x.type === 'cmd' || x.type === 'fact')
+  // 24/12/2026 : commande avec des articles commandés au fournisseur (l.cf) : à modifier sur le PC, qui tient les deux commandes d'accord.
+  const modifiable = (k, d) => !!d && !d.importe && !(d.lignes || []).some((l) => l.cf) && !(d.liens || []).some((x) => x.type === 'cmd' || x.type === 'fact')
     && ((k === 'propositions' && ['brouillon', 'ouvert'].includes(d.etat)) || (k === 'commandes' && ['brouillon', 'validee'].includes(d.etat) && !d.facturee));
   async function modifierDoc(cle) {
-    const [k, id] = cle.split(':'); const d = docPar(k, id); if (!modifiable(k, d)) { toast('Ce document ne peut plus être modifié ici (commande ou facture déjà faite) : voir le PC.'); return; }
+    const [k, id] = cle.split(':'); const d = docPar(k, id); if (!modifiable(k, d)) { toast('Ce document ne peut plus être modifié ici (commande ou facture déjà faite, ou article commandé au fournisseur) : voir le PC.'); return; }
     const manque = [...new Set((d.lignes || []).map((l) => l.produit).filter((x) => x && !S.produitsCache[x]))];
     try { for (let i = 0; i < manque.length; i += 150) { const { data } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } } catch { /* prix relus plus tard */ }
     if (S.devisCat !== 'tout') { S.devisCat = 'tout'; S.produitsCharges = false; }
@@ -2062,7 +2063,7 @@
   // Rupture de stock (18/12/2026, même règle que le PC : FMDERP.manqueStock) : pas de proposition ni de commande sur un
   // article qui n'est pas en stock, ni plus que le stock physique (quantité totale de l'article sur le document).
   const qteDoc = (d, id, sauf) => d.lignes.reduce((a, x) => a + (x !== sauf && x.produit === id ? +x.qte || 0 : 0), 0);
-  const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte) : '');
+  const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte, window.FMDERP.misDeCote(S.crm || {}, p && p.id)) : ''); // sans ce qui est mis de côté pour des clients
   // Boîtage de vente (22/12/2026, même règle que le PC : erp-donnees.js) : stock à l'unité, quantité vendue par multiple.
   const FD = () => window.FMDERP;
   const texteBoitage = (p, qte) => (p ? FD().texteBoitage(p, qte) : '');

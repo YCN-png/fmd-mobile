@@ -153,6 +153,21 @@
   D.etatCommande = (c) => (c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
   // Commandes à facturer (facturation de fin de mois) : validées, en cours ou livrées, sans facture
   D.commandeNonFacturee = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((l) => l.type === 'fact');
+  // Facture déjà faite sur une commande client (24/12/2026) : { ref } ('' si le n° est inconnu), sinon null.
+  // index (facultatif) = D.indexFactures(db), pour contrôler beaucoup de commandes d'un coup.
+  D.indexFactures = (db) => { const m = new Map(); (db.factures || []).forEach((f) => [f.id, f.cmd, ...(f.liens || []).map((x) => x.id)].forEach((id) => { if (id && !m.has(id)) m.set(id, f); })); return m; };
+  D.factureDeCommande = (db, c, index = D.indexFactures(db)) => { const ids = (c.liens || []).filter((x) => x.type === 'fact').map((x) => x.id);
+    const f = [c.id, ...ids].map((id) => index.get(id)).find(Boolean);
+    return f ? { ref: f.ref || '' } : ids.length || c.facturee || c.etat === 'facturee' ? { ref: '' } : null; };
+  // Commande importée de l'ancien logiciel (24/12/2026) : payée ou non, choisi à la main sur la fiche (c.reglement : { paye, date, mode, par, le }).
+  // Sans choix : état des factures importées liées ; sans facture liée : null (non renseigné). Indicatif : ni facture, ni montant, ni encours touchés.
+  D.paiementImporte = (db, c, index) => {
+    if (!c.importe) return null;
+    if (c.reglement) return c.reglement;
+    const ids = (c.liens || []).filter((x) => x.type === 'fact').map((x) => x.id);
+    const fs = (index ? ids.map((id) => index.get(id)).filter(Boolean) : (db.factures || []).filter((f) => ids.includes(f.id))).filter((f) => !f.avoir);
+    return fs.length ? { paye: fs.every((f) => f.payee), date: fs[0].paiement || '', auto: true } : null;
+  };
   D.etatFacture = (f) => (f.payee ? 'payee' : (f.echeance < D.auj() ? 'retard' : 'impayee'));
 
   // ---------- accès ----------
@@ -564,11 +579,23 @@
     + (db.propositions || []).filter((p) => ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
+  // Commande au fournisseur depuis une commande client (24/12/2026, js/erp-commande-fournisseur.js) : l.cf = { id, tiers, recu }.
+  // Mis de côté = reçu pour une commande client et pas encore livré ; « sauf » = commande à ne pas compter. Partagé avec FMD Mobile.
+  D.misDeCote = (db, id, sauf) => D.arrondi((db.commandes || []).filter((c) => c.id !== sauf && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + (c.lignes || []).reduce((x, l) => x + (l.cf && l.produit === id ? Math.max(0, Math.min(+l.qte || 0, +l.cf.recu || 0) - D.livreLigne(l)) : 0), 0), 0));
+  D.dispoMagasin = (db, p, sauf) => D.arrondi((+p.stock || 0) - D.misDeCote(db, p.id, sauf));
+  // '' = rien au fournisseur ; 'attente' = rien reçu, 'partiel', 'recu' = tout est arrivé (ou déjà livré)
+  D.etatFourn = (c) => { const l = (c.lignes || []).filter((x) => x.cf); if (!l.length) return ''; const n = (x) => Math.max(+x.cf.recu || 0, D.livreLigne(x));
+    return l.every((x) => n(x) >= (+x.qte || 0)) ? 'recu' : l.some((x) => n(x) > 0) ? 'partiel' : 'attente'; };
+  // Provenance des lignes d'une commande client, pour l'écran et le PDF : [[titre, lignes]]. null si rien n'est commandé au fournisseur.
+  D.provenances = (d) => { const l = d.lignes || []; if (!l.some((x) => x.cf)) return null;
+    return [['Articles pris en stock magasin', l.filter((x) => x.produit && !x.cf)], ['Articles commandés au fournisseur', l.filter((x) => x.cf)], ['Prestations et divers', l.filter((x) => !x.produit && !x.cf)]].filter((g) => g[1].length); };
   // Pas de proposition commerciale ni de commande sur un produit qui n'est pas en stock (18/12/2026, demande de Yacine :
   // « on ne peut pas faire une commande ou un devis sur un produit qui n'est pas en stock »). Stock physique de la fiche :
   // 0 ou moins = refusé ; quantité totale de l'article sur le document plus grande que le stock = refusé. Lignes libres
   // (sans produit) non concernées. Sert au PC (erp-commerce.js) et à FMD Mobile (mobile/app.js). '' = autorisé.
-  D.manqueStock = (p, qte) => { if (!p) return ''; const s = +p.stock || 0; const nom = p.ref || p.libelle || 'Cet article';
+  // cote (facultatif, 24/12/2026) = quantité mise de côté pour des commandes clients (D.misDeCote), donc pas à vendre.
+  D.manqueStock = (p, qte, cote = 0) => { if (!p) return ''; const s = D.arrondi((+p.stock || 0) - cote); const nom = p.ref || p.libelle || 'Cet article';
+    if (s <= 0 && cote > 0 && +p.stock > 0) return `${nom} : les ${D.nombre(p.stock)} en stock sont mis de côté pour des commandes clients.`;
     if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une proposition commerciale ou à une commande.`;
     if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}${D.boitageVente(p) ? ` (vendu par ${D.nombre(D.boitageVente(p))})` : ''}.`;
     return ''; };
