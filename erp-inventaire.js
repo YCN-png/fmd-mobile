@@ -83,7 +83,7 @@
   // ---------- calculs ----------
   const emplacements = (p) => (p.emplacements3d || []).filter((e) => e && e.rayon).map((e) => `Rayon ${e.rayon} · niv. ${e.niveau || 1} · case ${e.case || 1}${+e.qte ? ` (${nb(e.qte)})` : ''}`);
   const achatsDocs = (db, id) => (db.achats || []).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + (+l.recu || 0), 0), 0);
-  const ventesDocs = (db, id) => (db.commandes || []).filter((c) => c.etat === 'livree').reduce((s, c) => s + (c.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + (+l.qte || 0), 0), 0);
+  const ventesDocs = (db, id) => (db.commandes || []).filter((c) => c.etat === 'livree' || D.livreeEnPartie(c)).reduce((s, c) => s + (c.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + (c.etat === 'livree' ? +l.qte || 0 : D.livreLigne(l)), 0), 0);
 
   // Analyse d'une ligne (achats, ventes depuis le dernier inventaire, écart, valeur). db.produits doit contenir l'article.
   function analyser(db, l) {
