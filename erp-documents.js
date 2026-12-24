@@ -84,7 +84,8 @@
   D.htmlDoc = (db, type, d, res = {}) => {
     // FM'PAREBRISE (10/12/2026, demande : « sur les factures et devis garde toujours l'adresse de l'entreprise à 23 rue
     // Misengrain, 49520 Segré-en-Anjou Bleu ») : adresse de l'atelier pare-brise sur les devis / factures bris de glace.
-    const t = D.tiers(db, d.tiers) || {}; const k = contactDe(db, d.tiers);
+    // Facture émise avant la fusion de deux comptes (js/fusion-tiers.js) : nom et adresse d'origine, jamais ceux du compte gardé.
+    const emis = type === 'fact' && d.client_emis; const t = { ...(D.tiers(db, d.tiers) || {}), ...(emis ? { ...emis, logo: '' } : {}) }; const k = emis ? (emis.contact ? { nom: emis.contact } : null) : contactDe(db, d.tiers);
     const S = d.parebrise && (type === 'prop' || type === 'fact') ? { ...D.SOCIETE, ...D.ADRESSE_PAREBRISE, horaires: '' } : D.SOCIETE;
     // 18/12/2026 (demande : « mettre en évidence le montant HT, pas le TTC, sur les devis et factures ») : encadré noir = Total HT
     // (FM'PAREBRISE, clients particuliers : Total TTC en évidence comme avant).
@@ -216,7 +217,7 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
   };
 
   // ---------- fabrication du PDF ----------
-  const nomFichier = (db, d) => { const t = D.tiers(db, d.tiers) || {}; return `${String(d.ref).replace(/[()]/g, '')} - ${D.estParticulier && D.estParticulier(t) ? 'Particulier' : t.nom || ''}`; };
+  const nomFichier = (db, d) => { const t = d.client_emis || D.tiers(db, d.tiers) || {}; return `${String(d.ref).replace(/[()]/g, '')} - ${D.estParticulier && D.estParticulier(t) ? 'Particulier' : t.nom || ''}`; };
   D.produirePdf = async (v, type, d) => {
     const html = D.htmlDoc(v.db, type, d, await D.ressourcesDocs());
     if (!window.lanceur || !window.lanceur.docPdf) { imprimerSansLanceur(html); return null; }
