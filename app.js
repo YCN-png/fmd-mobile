@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.359"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.368"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1565,17 +1565,17 @@
     try { const r = await pageRayon(x, false, S.devisSuite, 40); if (S.devisCat === f && !S.rechStock.trim()) { S.produits = S.produits.concat(r.items); S.devisSuite = r.suite; } } catch (e) { toast('Catalogue : ' + e.message); }
     S.devisAttend = false; if (S.route === 'devis') rendre(true);
   }
-  const plusVendus = () => { const n = {}; ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + (+l.qte || 0); }));
+  const plusVendus = () => { const n = {}; const rendu = FD().quantitesRendues(S.crm || {}); ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + FD().qteVendue(rendu, l); }));
     return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 60); };
   // Historique du client (15/12/2026, demande : « un filtre Historique propre à chaque client : tous les articles qu'il a déjà
   // pris et à quel prix ») : commandes validées + factures (dont l'historique importé), avoirs exclus. Par article : quantité
   // totale, dernier prix unitaire HT payé (remise déduite) et sa date. Les factures issues d'une commande ne recomptent pas la quantité.
   function historiqueClient(tiersId) {
-    const h = {}; if (!tiersId) return h; const db = S.crm || {};
+    const h = {}; if (!tiersId) return h; const db = S.crm || {}; const rendu = FD().quantitesRendues(db); // articles repris en avoir déduits (24/12/2026)
     const docs = [...(db.commandes || []).filter((c) => c.tiers === tiersId && c.etat !== 'brouillon' && c.etat !== 'annulee').map((c) => ({ d: c, compte: true })),
       ...(db.factures || []).filter((f) => f.tiers === tiersId && !f.avoir && f.etat !== 'brouillon').map((f) => ({ d: f, compte: !(f.liens || []).length && !f.origine }))];
     docs.forEach(({ d, compte }) => (d.lignes || []).forEach((l) => { if (!l.produit) return; const x = h[l.produit] || (h[l.produit] = { qte: 0, pu: 0, date: '' });
-      if (compte) x.qte += +l.qte || 0; const dt = String(d.date || ''); if (dt >= x.date) { x.date = dt; x.pu = rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100)); } }));
+      if (compte) x.qte += FD().qteVendue(rendu, l); const dt = String(d.date || ''); if (dt >= x.date) { x.date = dt; x.pu = rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100)); } }));
     return h;
   }
   async function chercherProduits(q, limite = 60, famille = 'tout') {
@@ -1765,21 +1765,22 @@
   // liens existants) : onglet Accueil (chiffres, ventes, répartition du catalogue, plus vendus, magasin 3D, réappro,
   // mouvements) et onglet Produits (familles + pages de 20). Toucher un produit = page « fiche produit » (route « produit »).
   const htLigneV = (l) => (+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100);
-  // Ventes comme le PC (D.ventes) : commandes hors brouillon / annulées + factures importées ou avoirs.
+  // Ventes comme le PC (D.ventes) : commandes hors brouillon / annulées. 24/12/2026 : sans les factures importées, qui comptaient
+  // deux fois la même vente (règle « commandes seulement partout » du 17/12) ; avoirs déduits des quantités (D.quantitesRendues).
   const ventesCat = () => { const db = S.crm || {};
-    return [...(db.commandes || []), ...(db.factures || []).filter((f) => f.avoir || (f.importe && !f.cmd_importee))].filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee'); };
+    return (db.commandes || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee'); };
   const moisCles = (n) => { const d = new Date(); return Array.from({ length: n }, (_, i) => { const x = new Date(d.getFullYear(), d.getMonth() - (n - 1 - i), 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; }); };
   const nomMois = (cle) => new Date(cle + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '');
   function statsVentes(produitId) {
-    const cles = moisCles(6); const ca = cles.map(() => 0), qte = cles.map(() => 0); const top = {}; const docs = [];
+    const cles = moisCles(6); const ca = cles.map(() => 0), qte = cles.map(() => 0); const top = {}; const docs = []; const rendu = FD().quantitesRendues(S.crm || {});
     const an = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d.toISOString().slice(0, 10); })();
     let caAn = 0, qAn = 0;
     ventesCat().forEach((c) => { const m = String(c.date || '').slice(0, 7); const i = cles.indexOf(m); let vu = false;
-      (c.lignes || []).forEach((l) => { if (!l.produit || (produitId && l.produit !== produitId)) return; const h = htLigneV(l), q = +l.qte || 0;
+      (c.lignes || []).forEach((l) => { if (!l.produit || (produitId && l.produit !== produitId)) return; const h = htLigneV(l), q = FD().qteVendue(rendu, l);
         if (i >= 0) { ca[i] += h; qte[i] += q; } if (String(c.date || '') >= an) { caAn += h; qAn += q; if (!produitId) top[l.produit] = (top[l.produit] || 0) + q; } vu = true; });
       if (produitId && vu) docs.push(c); });
     const plus = Object.entries(top).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    return { cles, ca, qte, caAn, qAn, plus, docs: window.FMDERP.triDocs(docs) };
+    return { cles, ca, qte, caAn, qAn, plus, rendu, docs: window.FMDERP.triDocs(docs) };
   }
   // Petit histogramme (barres en CSS) : 6 mois, valeur au survol / sous la barre du mois en cours.
   const barresMois = (cles, vals, fmt) => { const mx = Math.max(...vals, 0);
@@ -1873,7 +1874,7 @@
           ${enAlerte(p) || st <= 0 ? `<button class="btn-metal" type="button" data-commander="${esc(p.id)}">Commander</button>` : ''}</section>
         <section class="widget cat-ventes"><div class="tete"><h2>Ventes</h2><small>6 derniers mois</small></div>${barresMois(v.cles, v.qte, (n) => n.toLocaleString('fr-FR'))}
           <div class="cat-chiffres"><span><b>${v.qAn.toLocaleString('fr-FR')}</b><small>vendus sur 12 mois</small></span><span><b>${euros(v.caAn)}</b><small>CA HT sur 12 mois</small></span></div>
-          ${v.docs.length ? `<div class="convs">${v.docs.slice(0, 4).map((d) => { const t = tiersDe(d.tiers); const q = (d.lignes || []).filter((l) => l.produit === p.id).reduce((s, l) => s + (+l.qte || 0), 0); const k = (db.commandes || []).includes(d) ? 'commandes' : 'factures';
+          ${v.docs.length ? `<div class="convs">${v.docs.slice(0, 4).map((d) => { const t = tiersDe(d.tiers); const q = (d.lignes || []).filter((l) => l.produit === p.id).reduce((s, l) => s + FD().qteVendue(v.rendu, l), 0); const k = (db.commandes || []).includes(d) ? 'commandes' : 'factures';
             const tag = k === 'commandes' ? 'button' : 'div'; return `<${tag} ${k === 'commandes' ? `type="button" data-voir-doc="commandes:${esc(d.id)}"` : ''} class="conv"><span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${q.toLocaleString('fr-FR')} vendu${q > 1 ? 's' : ''}</small></span></${tag}>`; }).join('')}</div>` : ''}</section>
         <section class="widget cat-mvts"><div class="tete"><h2>Derniers mouvements</h2></div>${mvts.length ? mvts.map((m) => { const q = +m.qte || 0; return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(m.motif || '')}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('') : '<p class="vide">Aucun mouvement.</p>'}</section>
         </div>
