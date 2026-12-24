@@ -401,7 +401,7 @@
   // p.photo_proposee = { url, page, source, note, le } (même champ que « Photos non validées » du catalogue) et
   // p.code_barres_propose = { code, page, source, le }. Rien n'est sur la fiche tant que personne n'a validé.
   const propositionsDe = (db, p) => [
-    p.photo_proposee && estImage(p.photo_proposee.url) && !imageDe(db, p) && { k: 'photo', v: p.photo_proposee.url, ...p.photo_proposee },
+    p.photo_proposee && estImage(p.photo_proposee.url) && !imageDe(db, p) && !D.photoAutreMarque(p, p.photo_proposee) && { k: 'photo', v: p.photo_proposee.url, ...p.photo_proposee },
     p.code_barres_propose && p.code_barres_propose.code && !String(p.code_barres || '').trim() && { k: 'cb', v: String(p.code_barres_propose.code), ...p.code_barres_propose }].filter(Boolean);
   // ---------- prix (24/12/2026) ----------
   // Demande : « dans le compte rendu, tous les produits sans prix d'achat et de vente, sans prix moyen, et avec ».

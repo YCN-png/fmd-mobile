@@ -503,6 +503,18 @@
   // copie, import Excel, magasin 3D. Sert aussi au filtre des commandes fournisseurs.
   D.aFournisseur = (p) => (p && p.fournisseurs || []).some((f) => f && f.tiers && +f.pu > 0);
 
+  // Photo proposée qui vient du site d'un AUTRE fabricant que la marque de la fiche (24/12/2026, demande de Yacine : « si tu trouves
+  // une photo qui ne correspond pas à la marque du produit, ne la mets pas ») : jamais montrée ni validable. x = { url ou u, page }.
+  // Site de vendeur ou fiche sans marque : rien à comparer ici, la marque est contrôlée avant le dépôt (robot « proposer-fiches »).
+  const SITES_MARQUE = [[/(^|\.)kapriol\.com$/, /kapriol/], [/(^|\.)ruko\.de$/, /ruko/], [/(^|\.)diager\.com$/, /diager/], [/(^|\.)first-plast\.fr$/, /first/], [/(^|\.)medid\.es$/, /medid/],
+    [/(^|\.)rhodius-abrasives\.com$/, /rhodius/], [/(^|\.)dl-chem\.com$/, /^dl/], [/(^|\.)aexalt\.net$/, /aexalt/], [/(^|\.)kstools\.fr$/, /^ks/], [/(^|\.)rothenberger\.com$/, /rothenberger/],
+    [/(^|\.)(fischer\.(fr|group)|upat\.com)$/, /fischer|upat/], [/(^|\.)aspenpumps\.com$/, /aspen|xtra|advanced|javac|bigfoot/], [/(^|\.)xenum\.com$/, /xenum/], [/(^|\.)salola\.fr$/, /salola/],
+    [/(^|\.)heco-schrauben\./, /heco/], [/(^|\.)indexfix\.com$/, /index/], [/(^|\.)uniortools\.com$/, /unior/]];
+  D.photoAutreMarque = (p, x) => {
+    const m = String((p && p.marque) || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, ''); if (!m || !x) return false;
+    return [x.page, x.url || x.u].some((u) => { let h = ''; try { h = new URL(u).hostname; } catch { return false; } const s = SITES_MARQUE.find(([site]) => site.test(h)); return !!s && !s[1].test(m); });
+  };
+
   // ---------- stock ----------
   // Réservé / attendu / virtuel (19 nov. 2026 ; déplacés ici depuis erp-catalogue.js le 30/11/2026 pour servir aussi à FMD Mobile).
   // Réservé : tout ce qui est promis à un client et pas encore livré = commandes en brouillon, validées ou en préparation +
