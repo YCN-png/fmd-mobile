@@ -178,7 +178,7 @@
   }
 
   // ================= Écrans =================
-  // ctx : { sb, moi, admin, mobile, notifier, crm(), collegues(), envoyer(id, texte, lien), signerDevis(id), qui(), ouvrirDossier(id), ouvrirCrm(route)?, planifier(defauts), change() }
+  // ctx : { sb, moi, admin, mobile, notifier, crm(), collegues(), envoyer(id, texte, lien), signerDevis(id), qui(), ouvrirDossier(id), allerVue(nom), ouvrirCrm(route)?, planifier(defauts), change() }
   function monter(hote, ctx) {
     let ecran = null, rdvs = [], carte = null, detruit = false, D1 = null; // D1 = dossier ouvert
     let centre = MAGASIN, rayon = +lire('fmd-rdv-rayon') || 10, periode = 'semaine', nbProches = 6;
@@ -245,25 +245,36 @@
     // ---------- accueil ----------
     const ligneRdv = (e, avecJour) => { const t = tiersDe(e), d = new Date(e.debut), p = posDe(e); const passe = new Date(e.fin) < new Date();
       return `<li class="${passe ? 'passe' : ''}"><button type="button" data-dossier="${esc(e.id)}"><time>${avecJour ? `${fmt(d, { weekday: 'short', day: 'numeric' })}<small>${e.journee ? 'Journée' : heure(d)}</small>` : e.journee ? 'Journée' : `${heure(d)}<small>${heure(new Date(e.fin))}</small>`}</time>${rond(t, nomRdv(e))}
-        <span class="rv-l"><b>${esc(nomRdv(e))}</b><span>${esc(e.but || (e.tiers_nom && e.titre !== e.tiers_nom ? e.titre : '') || 'But à préciser')}</span></span>${p && !passe ? `<span class="rv-km">${km(distance(centre, p))}</span>` : ''}</button></li>`; };
+        <span class="rv-l"><b>${esc(nomRdv(e))}</b><span>${esc(butDe(e))}</span></span>${p && !passe ? `<span class="rv-km">${km(distance(centre, p))}</span>` : ''}</button></li>`; };
+    // Même composition que l'accueil de WEB'Studio (24/12/2026, demande de Yacine) : grande bannière et objet 3D, cartes cuivre pour la
+    // journée, carte des entreprises, tuiles des clients à voir, raccourcis.
+    const OBJETS = ctx.mobile ? 'rayons/' : 'assets/rayons/';
+    const butDe = (e) => e.but || (e.tiers_nom && e.titre !== e.tiers_nom ? e.titre : '') || 'But à préciser';
+    function carteRdv(e) {
+      const p = posDe(e), passe = new Date(e.fin) < new Date(), d = new Date(e.debut);
+      return `<li class="${passe ? 'passe' : ''}"><div class="rv-cj-h">${rond(tiersDe(e), nomRdv(e))}<time>${e.journee ? 'Journée' : heure(d)}<small>${e.journee ? '' : passe ? 'terminé' : `jusqu’à ${heure(new Date(e.fin))}`}</small></time></div>
+        <h3>${esc(nomRdv(e))}</h3><p>${esc(butDe(e))}</p>${lieuDe(e) ? `<p class="rv-cj-l">${esc(lieuDe(e))}${p && !passe ? `, à ${km(distance(centre, p))}` : ''}</p>` : ''}<button type="button" class="rv-b" data-dossier="${esc(e.id)}">Ouvrir le dossier</button></li>`;
+    }
     function dessinerAccueil() {
-      const jour = duJour(), suite = avenir(), pro = suite.find((e) => !e.journee) || suite[0], sug = suggestions(); const ailleurs = suite.filter((e) => !jour.includes(e)).slice(0, 5);
-      const recents = rdvs.filter((e) => new Date(e.fin) < new Date() && !jour.includes(e)).reverse().slice(0, 5); const db = ctx.crm(); const t = pro && tiersDe(pro);
-      hote.innerHTML = `<section class="rv-hero"><div class="rv-hero-t">${pro ? `<p class="rv-quand">${esc(maj(quand(pro)))}</p><h1>${esc(nomRdv(pro))}</h1><p class="rv-but">${esc(pro.but || (pro.tiers_nom && pro.titre !== pro.tiers_nom ? pro.titre : '') || 'But à préciser')}</p>${lieuDe(pro) ? `<p class="rv-gris">${esc(lieuDe(pro))}${posDe(pro) ? `, à ${km(distance(centre, posDe(pro)))}` : ''}</p>` : ''}
-          <div class="rv-actions"><button type="button" class="rv-b plein" data-dossier="${esc(pro.id)}">Ouvrir le dossier</button>${itineraire(pro)}</div>${t ? rond(t, t.nom, 'grand') : ''}`
-          : `<h1>Rien de prévu.</h1><p class="rv-but">Choisissez un client près d’ici ou ajoutez un rendez-vous.</p><div class="rv-actions"><button type="button" class="rv-b plein" data-nouveau>Nouveau rendez-vous</button></div>`}</div>
-        <div class="rv-hero-c"><div class="rv-carte" data-carte role="region" aria-label="Carte des rendez-vous"></div><button type="button" class="rv-b" data-voir-carte>Agrandir la carte</button></div></section>
-        <div class="rv-cols"><section><div class="rv-titre"><h2>Ma journée</h2>${jour.length ? '<button type="button" class="rv-b" data-nouveau>Ajouter</button>' : ''}</div>${jour.length ? `<ol class="rv-liste">${jour.map((e) => ligneRdv(e)).join('')}</ol>` : attente('Aucun rendez-vous aujourd’hui.')}
-          ${ailleurs.length ? `<h3>Ensuite</h3><ol class="rv-liste">${ailleurs.map((e) => ligneRdv(e, true)).join('')}</ol>` : ''}
-          ${recents.length ? `<h3>Derniers dossiers</h3><ol class="rv-liste">${recents.map((e) => ligneRdv(e, true)).join('')}</ol>` : ''}</section>
+      const jour = duJour(), suite = avenir(), sug = suggestions(), reste = jour.filter((e) => new Date(e.fin) >= new Date()); const pro = reste.find((e) => !e.journee) || reste[0] || suite.find((e) => !e.journee) || suite[0];
+      const ailleurs = suite.filter((e) => !jour.includes(e)).slice(0, 5), recents = rdvs.filter((e) => new Date(e.fin) < new Date() && !jour.includes(e)).reverse().slice(0, 5); const db = ctx.crm(); const n = reste.length;
+      const titre = n ? `${n} <span>rendez-vous</span> ${jour.length > n ? 'encore ' : ''}aujourd’hui.` : jour.length ? 'Journée terminée.' : 'Rien de prévu aujourd’hui.';
+      const listes = [['Ensuite', ailleurs], ['Derniers dossiers', recents]].filter(([, l]) => l.length);
+      hote.innerHTML = `<section class="rv-une"><div><h1>${titre}</h1><p>${pro ? `${n ? 'Le prochain' : 'Prochain rendez-vous'} : <b>${esc(nomRdv(pro))}</b>, ${esc(n ? quand(pro).replace('aujourd’hui, ', '') : quand(pro))}. ${esc(butDe(pro))}.` : sug.length ? `${sug.length} client${sug.length > 1 ? 's' : ''} à voir à moins de ${rayon} km.` : 'Ajoutez un rendez-vous, il apparaîtra ici et sur la carte.'}</p>
+          <div class="rv-actions">${pro ? `<button type="button" class="rv-b plein" data-dossier="${esc(pro.id)}">Ouvrir le dossier</button>${itineraire(pro)}<button type="button" class="rv-b" data-nouveau>Nouveau rendez-vous</button>` : '<button type="button" class="rv-b plein" data-nouveau>Nouveau rendez-vous</button>'}</div></div><img src="${OBJETS}wheel.webp" alt=""></section>
+        ${jour.length ? `<section><div class="rv-titre"><h2>Ma journée</h2></div><ol class="rv-journee">${jour.map(carteRdv).join('')}</ol></section>` : ''}
+        <section><div class="rv-titre"><h2>Mes entreprises sur la carte</h2><button type="button" class="rv-b" data-voir-carte>Agrandir</button></div><div class="rv-carte rv-carte-accueil" data-carte role="region" aria-label="Carte des rendez-vous"></div></section>
         <section><div class="rv-titre"><h2>À voir près d’ici</h2><div class="rv-seg" role="group" aria-label="Distance">${[5, 10, 25, 50].map((r) => `<button type="button" data-rayon="${r}" aria-pressed="${r === rayon}">${r} km</button>`).join('')}</div></div>${barreDepart()}
           ${etatGeo ? `<p class="rv-gris" role="status">${esc(etatGeo)}</p>` : ''}
-          ${!db ? attente('Les fiches clients ne sont pas encore chargées, ou votre compte n’a pas accès au CRM.') : sug.length ? `<ul class="rv-proches">${sug.slice(0, nbProches).map((x, i) => `<li>${rond(x.t, x.t.nom)}<span class="rv-l"><b>${esc(x.t.nom)}</b><span>${esc(x.but)}</span><small>${esc(x.detail)}</small></span><span class="rv-km">${km(x.d)}</span><button type="button" class="rv-b" data-planifier="${i}">Planifier</button></li>`).join('')}</ul>${sug.length > nbProches ? `<button type="button" class="rv-b" data-plus>Voir les ${sug.length - nbProches} autres</button>` : ''}`
-            : etatGeo ? '' : attente(`Aucun client à relancer à moins de ${rayon} km. Agrandissez la distance.`)}</section></div>`;
-      poserCarte(hote.querySelector('[data-carte]'), jour.length ? jour : suite.slice(0, 5), sug.slice(0, 12), (x) => (x.rdv ? ctx.ouvrirDossier(x.rdv[0].id) : planifier(x.proche)));
+          ${!db ? attente('Les fiches clients ne sont pas encore chargées, ou votre compte n’a pas accès au CRM.') : sug.length ? `<ul class="rv-proches">${sug.slice(0, nbProches).map((x, i) => `<li>${rond(x.t, x.t.nom, 'grand')}<span class="rv-km">${km(x.d)}</span><h3>${esc(x.t.nom)}</h3><p>${esc(x.but)}</p><small>${esc(x.detail)}</small><button type="button" class="rv-b" data-planifier="${i}">Planifier</button></li>`).join('')}</ul>${sug.length > nbProches ? `<button type="button" class="rv-b" data-plus>Voir les ${sug.length - nbProches} autres</button>` : ''}`
+            : etatGeo ? '' : attente(`Aucun client à relancer à moins de ${rayon} km. Agrandissez la distance.`)}</section>
+        ${listes.length ? `<section class="rv-cols">${listes.map(([t, l]) => `<div><h2>${t}</h2><ol class="rv-liste">${l.map((e) => ligneRdv(e, true)).join('')}</ol></div>`).join('')}</section>` : ''}
+        <section><h2>Organiser</h2><div class="rv-raccourcis">${[['nouveau', 'Nouveau rendez-vous', 'Entreprise, but, adresse', 'toolbox'], ['semaine', 'Ma semaine', 'Heure par heure', 'metre'], ['mois', 'Mon mois', 'Rendez-vous et tâches', 'box'], ['carte', 'Carte des clients', 'Toutes les fiches du CRM', 'loupe']].map(([k, t, x, i]) => `<button type="button" ${k === 'nouveau' ? 'data-nouveau' : `data-vers-vue="${k}"`}><img src="${OBJETS}${i}.webp" alt=""><b>${t}</b><span>${x}</span></button>`).join('')}</div></section>`;
+      poserCarte(hote.querySelector('[data-carte]'), [...jour, ...suite.filter((e) => !jour.includes(e))].slice(0, 40), sug.slice(0, 12), (x) => (x.rdv ? ctx.ouvrirDossier(x.rdv[0].id) : planifier(x.proche)));
       hote.querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => ctx.ouvrirDossier(b.dataset.dossier)));
-      hote.querySelectorAll('[data-nouveau]').forEach((b) => b.addEventListener('click', () => ctx.planifier({})));
-      hote.querySelector('[data-voir-carte]').addEventListener('click', () => ctx.ouvrirCarte());
+      hote.querySelectorAll('[data-nouveau]').forEach((b) => b.addEventListener('click', () => ctx.planifier({ quand: creneauLibre() })));
+      hote.querySelector('[data-voir-carte]').addEventListener('click', () => ctx.allerVue('carte'));
+      hote.querySelectorAll('[data-vers-vue]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.versVue === 'carte') periode = 'tous'; ctx.allerVue(b.dataset.versVue); }));
       hote.querySelectorAll('[data-planifier]').forEach((b) => b.addEventListener('click', () => planifier(sug[+b.dataset.planifier])));
       hote.querySelectorAll('[data-rayon]').forEach((b) => b.addEventListener('click', () => { rayon = +b.dataset.rayon; nbProches = 6; ecrire('fmd-rdv-rayon', rayon); dessinerAccueil(); }));
       const plus = hote.querySelector('[data-plus]'); if (plus) plus.addEventListener('click', () => { nbProches += 20; dessinerAccueil(); });
@@ -418,7 +429,8 @@
       x.e = data; if (!hote.querySelector('[data-devis]')?.contains(document.activeElement)) dessinerDevis(); chargerFichiers();
     }
     function quitter() { enregistrer(); fermerCarte(); if (D1) clearTimeout(D1.minuteur); D1 = null; ecran = null; }
-    return { afficher, relire: () => (ecran === 'dossier' ? relire() : ecran ? afficher(ecran) : null), quitter, detruire() { quitter(); detruit = true; } };
+    const planifierClient = (id) => { const db = ctx.crm(), t = db && (db.tiers || []).find((x) => x.id === id); if (t) planifier({ t }); };
+    return { afficher, planifierClient, relire: () => (ecran === 'dossier' ? relire() : ecran ? afficher(ecran) : null), quitter, detruire() { quitter(); detruit = true; } };
   }
 
   window.FMDRdv = { monter, formulaire, demarrer(o) { G = o; }, devisAccepte, direEnvoi, _: { proches, situer, position, lignesCsv, messagesNotes } };
