@@ -469,6 +469,12 @@
       statut: !max ? (echues.length ? 'retard' : 'sans') : total > max ? 'depasse' : pct >= SEUIL_PROCHE ? 'proche' : echues.length ? 'retard' : 'ok' };
   };
   D.toucher = (o) => { o.modifie = D.maintenant(); };
+  // Le client accepte une proposition (fiche du CRM, dossier de rendez-vous, FMD Mobile) : un prospect devient client.
+  D.signerProposition = (db, d) => {
+    d.etat = 'signee'; D.evt(db, `Proposition ${d.ref} signée`, { tiers: d.tiers, objet: { type: 'prop', id: d.id } });
+    const x = D.tiers(db, d.tiers); if (x && x.prospect) { x.prospect = false; x.client = true; x.statut_prospect = 'fait'; D.evt(db, `${x.nom} est maintenant client`, { tiers: x.id }); }
+    D.toucher(d);
+  };
   // Client = au moins une commande (17/12/2026, demande : « tous les clients qui n'ont pas de commande considère cela comme un
   // prospect, il passe en client uniquement ceux avec une commande »). Commande brouillon ou annulée = pas une commande.
   // Appliqué à l'ouverture de chaque page du CRM (crm.js) ; les fournisseurs seuls ne sont pas touchés. Renvoie le nombre de tiers changés.
