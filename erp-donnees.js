@@ -23,7 +23,8 @@
   D.POTENTIELS = ['', 'Faible', 'Moyen', 'Fort'];
   D.CONDITIONS = ['À réception', '30 jours', '30 jours fin de mois', '45 jours fin de mois', '60 jours'];
   D.MODES = ['Virement', 'Chèque', 'Carte bancaire', 'Prélèvement', 'Espèces'];
-  D.EXPEDITIONS = ['Retrait au comptoir', 'Livraison FMD', 'Transporteur', 'Coursier'];
+  D.EXPEDITIONS = ['Retrait au comptoir', 'Livraison FMD', 'Transporteur', 'Coursier', 'Livraison sur chantier en 2 h'];
+  D.LIVRAISON_2H = D.EXPEDITIONS[4]; // proposée sur la boutique (site-v4/chantiers.mjs) : garder le même texte
   D.ORIGINES = ['Comptoir', 'Téléphone', 'E-mail', 'Site internet', 'Visite commerciale', 'Salon'];
   // Un seul endroit de stock (21 nov. 2026, demande : « supprime les différents entrepôts, tout le stock va au même endroit »).
   D.ENTREPOTS = ['Magasin'];
@@ -43,6 +44,8 @@
     retour: [['brouillon', 'Brouillon', 'neutre', 'Brouillon'], ['valide', 'Validé (stock déduit)', 'ok', 'Validé'], ['annule', 'Annulé', 'ko', 'Annulé']],
   };
   D.ETAPES_ACHAT = ['Commande envoyée', 'AR reçu', 'Commande reçue', 'Attente de facture', 'Classée facturée'];
+  // AR facultatif (24/12/2026) : commande déjà reçue sans AR → l'étape s'appelle « Sans AR », jamais « AR reçu ».
+  D.etapesAchat = (d) => (D.etapeAchat(d) >= 2 && d.etat !== 'ar_recu' && !d.ar_piece && !d.ar_num && !d.ar_date ? D.ETAPES_ACHAT.map((x) => (x === 'AR reçu' ? 'Sans AR' : x)) : D.ETAPES_ACHAT);
   // nombre d'étapes faites (0 = brouillon … 5 = classée facturée)
   D.etapeAchat = (d) => ({ commande: 1, ar_recu: 2, recue_partiel: 2, recue: 3, attente_facture: 4, facturee: 5 })[d.etat] || 0;
   // Encours fournisseur (19 nov. 2026) : factures fournisseur non payées = commandes « Classée facturée » pas encore payées.
@@ -83,6 +86,35 @@
   // qu'il y ait un doublon » puis « la même partout ») : une vente facturée et aussi importée comme commande (ou facture
   // importée sans « N° commande liée ») était comptée deux fois. Factures et avoirs ne comptent plus dans le CA / la marge.
   D.ventes = (db) => db.commandes || [];
+  // Quantité vendue = quantité commandée − quantité en avoir (24/12/2026, demande de Yacine : « lorsqu'il y a un avoir il faut
+  // déduire la quantité en avoir de la quantité vendue »). QUANTITÉS seulement : le CA et la marge restent ceux des commandes.
+  // Renvoie une Map « ligne de commande → quantité rendue ». L'avoir est retiré de la vente d'origine : les commandes de sa
+  // facture si elles sont connues, sinon (avoirs importés) les dernières commandes du même client avant l'avoir. Jamais plus que
+  // la quantité commandée : une facture refaite puis annulée deux fois, ou une facture sans commande, n'enlève rien de trop.
+  // « Avoir prix » (le client garde l'article) : ses lignes n'ont pas de produit, la quantité vendue ne change pas.
+  // Même règle pour la boutique et la liste des prix : infra/vps/boutique/annexe.py, infra/vps/prix/lister.py.
+  D.quantitesRendues = (db) => {
+    const rendu = new Map(); const jour = (d) => String(d.date || '').slice(0, 10);
+    const avoirs = (db.factures || []).filter((f) => f.avoir).sort((a, b) => jour(a).localeCompare(jour(b)));
+    if (!avoirs.length) return rendu;
+    const parCle = new Map(); const factures = new Map(db.factures.map((f) => [f.id, f]));
+    D.ventes(db).forEach((c) => { if (c.etat === 'brouillon' || c.etat === 'annulee') return;
+      (c.lignes || []).forEach((l) => { if (!l.produit || !(+l.qte > 0)) return; const k = `${c.tiers}|${l.produit}`; if (!parCle.has(k)) parCle.set(k, []); parCle.get(k).push({ c, l }); }); });
+    parCle.forEach((v) => v.sort((a, b) => jour(b.c).localeCompare(jour(a.c)))); // la plus récente d'abord
+    avoirs.forEach((a) => {
+      const f = a.origine && factures.get(a.origine);
+      const cmds = new Set(f ? [f.cmd_importee, ...(f.commandes || []).map((c) => c.id), ...(f.liens || []).filter((x) => x.type === 'cmd').map((x) => x.id)].filter(Boolean) : []);
+      if (f && !cmds.size && !f.importe) return; // facture faite sans commande : jamais comptée dans les ventes
+      (a.lignes || []).forEach((x) => { let reste = -(+x.qte || 0); if (!x.produit || !(reste > 0)) return;
+        for (const { c, l } of parCle.get(`${a.tiers}|${x.produit}`) || []) {
+          if (cmds.size ? !cmds.has(c.id) : jour(c) > jour(a)) continue;
+          const n = Math.min(reste, +l.qte - (rendu.get(l) || 0)); if (!(n > 0)) continue;
+          rendu.set(l, D.arrondi((rendu.get(l) || 0) + n)); reste = D.arrondi(reste - n); if (!(reste > 0)) break;
+        } });
+    });
+    return rendu;
+  };
+  D.qteVendue = (rendu, l) => D.arrondi((+l.qte || 0) - (rendu.get(l) || 0));
   D.tva = (doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0));
   D.ttc = (doc) => D.arrondi(D.ht(doc) + D.tva(doc));
   // Prix de revient (19 nov. 2026, signalé : « j'ai rajouté un prix d'achat et la marge ne s'est pas recalculée ») :
@@ -457,7 +489,7 @@
     const t = D.tiers(db, tiersId) || {}; const auj = D.auj();
     const impayees = (db.factures || []).filter((f) => f.tiers === tiersId && !f.payee);
     const echues = impayees.filter((f) => f.echeance && f.echeance < auj);
-    const cmds = (db.commandes || []).filter((c) => c.tiers === tiersId && D.commandeNonFacturee(c) && c.id !== o.sauf);
+    const cmds = (db.commandes || []).filter((c) => c.tiers === tiersId && D.commandeNonFacturee(c) && c.id !== o.sauf && !(c.site && c.site.paiement)); // payée en ligne : le client ne la doit plus (même règle : comptes.py)
     const echu = D.arrondi(echues.reduce((s, f) => s + D.ttc(f), 0));
     const factures = D.arrondi(impayees.reduce((s, f) => s + D.ttc(f), 0));
     const commandes = D.arrondi(cmds.reduce((s, c) => s + D.ttc(c), 0));
