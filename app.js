@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.353"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.354"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -216,7 +216,7 @@
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (p) => { const m = S.messages.find((x) => x.id === p.new.id); if (m) { Object.assign(m, { lu_le: p.new.lu_le, masque_de: p.new.masque_de, masque_a: p.new.masque_a }); rendre(true); } })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (p) => { S.messages = S.messages.filter((x) => x.id !== (p.old || {}).id); rendre(true); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'taches' }, () => chargerTaches().then(() => rendre(true)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda' }, () => chargerAgenda().then(() => rendre(true)))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda' }, () => { clearTimeout(RDV.minuteur); RDV.minuteur = setTimeout(majAgenda, 300); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => majNotesDirect())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes_reponses' }, () => majNotesDirect())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'evenements' }, (p) => { if (!p.new || p.new.module !== 'crm') return;
@@ -289,6 +289,7 @@
     const actif = champActif(); const cleActif = actif && !actif.matches('[data-texte], [data-recherche]') ? cleChamp(actif) : null;
     const memo = cleActif ? { v: actif.value, deb: actif.selectionStart, fin: actif.selectionEnd } : null;
     const champsFeuille = S.feuille ? [...app.querySelectorAll('.feuille input:not([type=file]), .feuille textarea, .feuille select')].map((el) => [cleChamp(el), el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value]).filter((x) => x[0]) : [];
+    RDV.dernier = RDV.hote && RDV.hote.contains(document.activeElement) ? document.activeElement : null; // champ du dossier à retrouver
     const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
     const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
     const r = S.route;
@@ -303,7 +304,7 @@
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
     const f2 = app.querySelector('.fil'); if (f2) f2.scrollTop = garderDefilement && yFil !== null && !enBas ? yFil : f2.scrollHeight;
     if (garderDefilement) window.scrollTo(0, y);
-    if (r === 'inventaire') placerInventaire();
+    if (r === 'inventaire') placerInventaire(); if (r === 'agenda') placerRdv();
     chargerImages();
     if (S.route === 'conv' && S.conv && document.visibilityState === 'visible') marquerLus(S.conv);
     const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route === 'doc' ? 'commerce' : S.route === 'produit' ? 'stock' : S.route;
@@ -666,8 +667,11 @@
     return `<section class="widget ag-qui"><div class="tete"><h2>Agendas</h2></div>${l.map((p) => `<label class="case-qui" style="--c:${couleurQui(p.id)}"><input type="checkbox" data-ag-qui="${esc(p.id)}" ${AG.qui.includes(p.id) ? 'checked' : ''}><i>${ico('coche', 14, 3)}</i>${esc(p.nom)}</label>`).join('')}</section>`;
   }
   function pageAgenda() {
-    if (!AG.vue) AG.vue = tablette() ? 'semaine' : 'jour';
+    if (!AG.vue) AG.vue = 'accueil';
     if (!AG.qui) AG.qui = [moi()];
+    const bascule = `<div class="bascule" role="group" aria-label="Vue">${[['accueil', 'Accueil'], ['jour', 'Jour'], ['semaine', 'Semaine'], ['mois', 'Mois'], ['carte', 'Carte']].map(([k, t]) => `<button type="button" data-ag-vue="${k}" class="${!AG.dossier && AG.vue === k ? 'actif' : ''}">${t}</button>`).join('')}</div>`;
+    if (AG.dossier || AG.vue === 'accueil' || AG.vue === 'carte') return `<header class="entete ag-entete"><div class="gauche"><button type="button" class="retour" ${AG.dossier ? 'data-ag-retour' : 'data-aller="accueil"'} aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Agenda</h1></div>
+      <div class="droite">${bascule}<button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Rendez-vous</button></div></header><div data-rdv-place></div>`;
     chargerVueAgenda();
     const per = periodeAgenda(); const v = AG.vue;
     const fmt = (iso, o) => dISO(iso).toLocaleDateString('fr-FR', o);
@@ -678,54 +682,43 @@
     const vue = v === 'mois' ? vueMois() : grilleHoraire(per.jours);
     const cote = `${tablette() ? miniCalendrier() : ''}${blocAgendas()}<section class="widget ag-taches chaud"><div class="tete"><h2>Tâches d’aujourd’hui</h2><button type="button" class="lien" data-aller="taches">Toutes ›</button></div>${tachesJour.length ? tachesJour.slice(0, 5).map((t) => ligneTache(t, true)).join('') : '<p class="vide">Rien à faire aujourd’hui.</p>'}</section>`;
     return `<header class="entete ag-entete"><div class="gauche"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Agenda</h1><span class="periode"><button type="button" data-ag-dec="-1" aria-label="Période précédente">‹</button>${esc(periode.charAt(0).toUpperCase() + periode.slice(1))}<button type="button" data-ag-dec="1" aria-label="Période suivante">›</button></span></div>
-        <div class="droite"><div class="bascule" role="group" aria-label="Vue">${[['jour', 'Jour'], ['semaine', 'Semaine'], ['mois', 'Mois']].map(([k, t]) => `<button type="button" data-ag-vue="${k}" class="${v === k ? 'actif' : ''}">${t}</button>`).join('')}</div><button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Événement</button></div></header>
+        <div class="droite">${bascule}<button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Rendez-vous</button></div></header>
       <div class="ag-page"><aside class="ag-cote">${cote}</aside><section class="widget ag-vue">${bandeau}${vue}${AG.cle ? '' : '<p class="vide ag-charge">Chargement…</p>'}</section></div>`;
   }
-  // Notes avant / après le rendez-vous et envoi par messagerie (24/12/2026, comme app/js/agenda.js) : sur mes rendez-vous.
-  // Le compte rendu est lu dans la table (agenda_voir ne le renvoie pas : les collègues ne le voient pas).
-  async function feuilleEvt(id) {
-    const e = AG.evts.find((x) => x.id === id) || S.evts.find((x) => x.id === id); if (!e) return;
-    let notes = '';
-    if ((e._qui || e.proprietaire) === moi()) {
-      const { data } = await sb.from('agenda').select('*').eq('id', id).maybeSingle();
-      if (data) {
-        const autres = S.profils.filter((p) => p.id !== moi() && p.actif !== false); const apres = 'compte_rendu' in data; // absent : SQL pas encore exécuté
-        notes = `<form data-form-evt-notes="${esc(id)}" style="display:flex;flex-direction:column;gap:10px">
-          <label class="champ">Avant le rendez-vous<textarea name="description" maxlength="5000" rows="3" placeholder="Points à préparer, questions à poser…">${esc(data.description || '')}</textarea></label>
-          ${apres ? `<label class="champ">Après le rendez-vous<textarea name="compte_rendu" maxlength="5000" rows="4" placeholder="Ce qui a été vu, décisions, suites à donner…">${esc(data.compte_rendu || '')}</textarea></label>` : ''}
-          ${autres.length ? `<div class="champ">Envoyer par messagerie à${autres.map((p) => `<label class="nt-case"><input type="checkbox" name="vers_${esc(p.id)}" value="${esc(p.id)}"> ${esc(nomDe(p))}</label>`).join('')}</div>` : ''}
-          <button class="btn-metal evt-envoi" type="submit"><span>Enregistrer</span><span>Enregistrer et envoyer</span></button></form>`;
-      }
-    }
-    const d = new Date(e.debut), f = new Date(e.fin); const qui = e._qui || e.proprietaire;
-    ouvrirFeuille(`<h3>${esc(e.titre || 'Sans titre')}</h3><p class="vide" style="padding:0">${esc(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))} · ${e.journee ? 'Toute la journée' : `${heureFR(e.debut)} – ${heureFR(f.toISOString())}`}</p>
+  // Rendez-vous d'un collègue : lecture seule. Les miens ouvrent leur dossier.
+  function feuilleEvt(id) {
+    const e = AG.evts.find((x) => x.id === id) || S.evts.find((x) => x.id === id); if (!e) return; const qui = e._qui || e.proprietaire;
+    if (qui === moi()) { ouvrirDossierRdv(id); return; }
+    ouvrirFeuille(`<h3>${esc(e.titre || 'Sans titre')}</h3><p class="vide" style="padding:0">${esc(new Date(e.debut).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}, ${e.journee ? 'toute la journée' : `${heureFR(e.debut)} – ${heureFR(e.fin)}`}</p>
       ${e.lieu ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.lieu)}" target="_blank" rel="noopener">${ico('carte', 18)}${esc(e.lieu)}</a>` : ''}
-      ${notes || (e.description ? `<p style="margin:0;white-space:pre-wrap">${esc(e.description)}</p>` : '')}${qui && qui !== moi() ? `<p class="vide" style="padding:0">Agenda de ${esc(nomDe(profil(qui)))}${e.masque ? ' (événement privé)' : ''}</p>` : ''}
+      ${e.description ? `<p style="margin:0;white-space:pre-wrap">${esc(e.description)}</p>` : ''}<p class="vide" style="padding:0">Agenda de ${esc(nomDe(profil(qui)))}${e.masque ? ' (événement privé)' : ''}</p>
       <button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
-  async function enregistrerNotesEvt(f) {
-    const b = f.querySelector('[type=submit]'); if (b.disabled) return;
-    const avant = f.description.value.trim(), apres = f.compte_rendu ? f.compte_rendu.value.trim() : '';
-    const vers = [...f.querySelectorAll('[name^=vers_]:checked')].map((c) => c.value);
-    if (vers.length && !avant && !apres) { toast('Écrivez une note avant de l’envoyer.'); return; }
-    const ligne = { description: avant || null }; if (f.compte_rendu) ligne.compte_rendu = apres || null;
-    b.disabled = true;
-    const { data: e, error } = await sb.from('agenda').update(ligne).eq('id', f.dataset.formEvtNotes).select().maybeSingle();
-    if (error || !e) { b.disabled = false; toast('Non enregistré : ' + (error ? error.message : 'accès refusé.')); return; }
-    const jour = new Date(e.debut).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    const texte = [`📅 ${e.titre}\n${jour} · ${e.journee ? 'toute la journée' : `${heureFR(e.debut)} – ${heureFR(e.fin)}`}${e.lieu ? `\n${e.lieu}` : ''}`,
-      avant && `AVANT LE RENDEZ-VOUS\n${avant}`, apres && `APRÈS LE RENDEZ-VOUS\n${apres}`].filter(Boolean).join('\n\n');
-    const envoyes = [], rates = [];
-    for (const a of vers) { // 4 000 caractères au plus par message : le reste part dans un deuxième
-      try { for (let i = 0; i < texte.length; i += 3900) await inserer({ de: moi(), a, texte: texte.slice(i, i + 3900) }); envoyes.push(nomDe(profil(a))); }
-      catch { rates.push(nomDe(profil(a))); }
-    }
-    S.feuille = null; await chargerAgenda(); AG.cle = ''; rendre(true);
-    toast(['Notes enregistrées.', envoyes.length && `Envoyées à ${envoyes.join(', ')}.`, rates.length && `Non envoyées à ${rates.join(', ')}.`].filter(Boolean).join(' '));
+  // Accueil, Carte et dossiers de rendez-vous : LE MÊME module que le PC (app/js/agenda-rdv.js, app/css/rdv.css).
+  const RDV = { hote: null, module: null, cle: '', crm: null };
+  const ctxRdv = { sb, get moi() { return { id: moi(), nom: nomDe(S.profil) }; }, admin: false, mobile: true, notifier: (m) => toast(m), crm: () => S.crm, qui: () => moi(),
+    collegues: () => S.profils.filter((p) => p.id !== moi() && p.actif !== false).map((p) => ({ id: p.id, nom: nomDe(p) })),
+    async envoyer(a, texte, lien) { try { await inserer({ de: moi(), a, texte, lien: lien || null }); return true; } catch (e) { console.warn('message', e); return false; } },
+    async signerDevis(id) { const D = window.FMDERP; D.MOI = nomDe(S.profil); let r = null; await modifierCRM((db) => { r = (db.propositions || []).find((x) => x.id === id); if (!r) throw new Error('devis introuvable dans le CRM.'); if (r.etat === 'ouvert') D.signerProposition(db, r); }); await chargerCRM(); return r; },
+    ouvrirDossier: (id) => ouvrirDossierRdv(id), retour: () => { AG.dossier = null; rendre(); window.scrollTo(0, 0); }, ouvrirCarte: () => { AG.vue = 'carte'; rendre(); window.scrollTo(0, 0); },
+    ouvrirCrm(route) { const id = route.split('/').pop(); if (route.startsWith('prop/')) ouvrirDoc('propositions:' + id); else { S.client = id; aller('client'); } },
+    planifier: (d) => nouveauRdv(d), change: () => majAgenda() };
+  async function majAgenda() { await chargerAgenda(); AG.cle = ''; rendre(true); if (RDV.module) RDV.module.relire(); }
+  function ouvrirDossierRdv(id) { AG.dossier = id; S.route = 'agenda'; S.feuille = null; rendre(); window.scrollTo(0, 0); }
+  async function nouveauRdv(d) { const r = await window.FMDRdv.formulaire(ctxRdv, null, d); if (r) { AG.ref = jourISO(new Date(r.debut)); AG.mois = null; majAgenda(); } }
+  function placerRdv() {
+    const place = app.querySelector('[data-rdv-place]'); if (!place) { if (RDV.module && S.route === 'agenda') { RDV.module.quitter(); RDV.cle = ''; } return; }
+    const actif = RDV.hote && RDV.dernier && RDV.hote.contains(RDV.dernier) ? RDV.dernier : null;
+    if (!RDV.hote) { RDV.hote = document.createElement('div'); ['click', 'input', 'change', 'submit', 'keydown'].forEach((x) => RDV.hote.addEventListener(x, (e) => e.stopPropagation())); } // ses boutons ne sont pas ceux de l'appli
+    place.replaceWith(RDV.hote); if (actif) actif.focus({ preventScroll: true });
+    if (!RDV.module) { window.FMDRdv.demarrer({ sb, moi: { id: moi() }, collegues: ctxRdv.collegues, envoyer: ctxRdv.envoyer }); RDV.module = window.FMDRdv.monter(RDV.hote, ctxRdv); }
+    const cle = AG.dossier || AG.vue;
+    if (cle !== RDV.cle) { RDV.cle = cle; RDV.crm = S.crm; RDV.module.afficher(AG.dossier ? 'dossier' : AG.vue, AG.dossier); } else if (RDV.crm !== S.crm) { RDV.crm = S.crm; RDV.module.relire(); }
   }
   function clicAgenda(t, e) {
     if (S.route !== 'agenda') return false;
-    const vv = t.closest('[data-ag-vue]'); if (vv) { AG.vue = vv.dataset.agVue; AG.mois = null; rendre(true); return true; }
+    const vv = t.closest('[data-ag-vue]'); if (vv) { AG.dossier = null; AG.vue = vv.dataset.agVue; AG.mois = null; rendre(true); return true; }
+    if (t.closest('[data-ag-retour]')) { ctxRdv.retour(); return true; }
     const ev = t.closest('[data-ag-evt]'); if (ev) { feuilleEvt(ev.dataset.agEvt); return true; }
     const j = t.closest('[data-ag-jour]'); if (j) { AG.ref = j.dataset.agJour; AG.mois = null; if (j.dataset.agVers && !tablette()) AG.vue = 'jour'; else if (j.dataset.agVers === 'jour' && AG.vue === 'mois') AG.vue = 'jour'; rendre(true); return true; }
     const dc = t.closest('[data-ag-dec]'); if (dc) { const s = +dc.dataset.agDec; if (AG.vue === 'jour') AG.ref = plusJours(AG.ref, s); else if (AG.vue === 'semaine') AG.ref = plusJours(AG.ref, 7 * s); else { const d = dISO(AG.ref.slice(0, 7) + '-01'); d.setMonth(d.getMonth() + s); AG.ref = jourISO(d); } AG.mois = null; rendre(true); return true; }
@@ -2544,12 +2537,7 @@
   function fermerFeuille() { arreterScan(); if (S.envoi) { if (S.envoi.pdf) setTimeout(((u) => () => URL.revokeObjectURL(u))(S.envoi.pdf.url), 60000); S.envoi = null; } S.feuille = null; S.noteOuverte = null; rendre(true); }
   function feuilleRdv(jour, heure) {
     const d = jour || (S.route === 'agenda' ? AG.ref : aujISO()); const h = Number.isFinite(heure) ? heure : 9;
-    ouvrirFeuille(`<h3>Nouveau rendez-vous</h3><form data-form-rdv style="display:flex;flex-direction:column;gap:10px">
-      <label class="champ">Titre<input name="titre" required maxlength="200"></label>
-      <label class="champ">Date<input name="date" type="date" value="${d}" required></label>
-      <div style="display:flex;gap:10px"><label class="champ" style="flex:1">Début<input name="debut" type="time" value="${pad(h)}:00" required></label><label class="champ" style="flex:1">Fin<input name="fin" type="time" value="${pad(Math.min(23, h + 1))}:00" required></label></div>
-      <label class="champ">Lieu<input name="lieu" maxlength="300"></label>
-      <button class="btn-metal" type="submit">Ajouter à mon agenda</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
+    nouveauRdv({ quand: new Date(`${d}T${pad(h)}:00:00`) });
   }
   function feuilleTache() {
     ouvrirFeuille(`<h3>Nouvelle tâche</h3><form data-form-tache style="display:flex;flex-direction:column;gap:10px">
@@ -2858,13 +2846,6 @@
         if (n) confirmer(`Créé et ajouté au panier : ${p.libelle}`);
         else toast(existe ? `Déjà au catalogue : ${p.ref} ${p.libelle || ''}.` : `Produit ${p.ref} créé.${prixNet(p) > 0 ? '' : ' Prix de vente à compléter sur le PC.'}${+p.stock > 0 ? '' : ' Pas de stock : il ne peut pas encore être ajouté.'}`); }
       catch (er) { b.disabled = false; toast('Produit non créé : ' + er.message); } return;
-    }
-    if (f.matches('[data-form-evt-notes]')) { await enregistrerNotesEvt(f); return; }
-    if (f.matches('[data-form-rdv]')) {
-      const debut = new Date(`${f.date.value}T${f.debut.value}`); let fin = new Date(`${f.date.value}T${f.fin.value}`); if (fin <= debut) fin = new Date(debut.getTime() + 3600000);
-      const { error } = await sb.from('agenda').insert({ titre: f.titre.value.trim(), lieu: f.lieu.value.trim() || null, debut: debut.toISOString(), fin: fin.toISOString(), journee: false, couleur: 'rg' });
-      if (error) { toast('Non enregistré : ' + error.message); return; }
-      S.feuille = null; await chargerAgenda(); AG.cle = ''; AG.ref = f.date.value; rendre(); toast('Rendez-vous ajouté (visible aussi sur le PC).'); return;
     }
     if (f.matches('[data-form-pxc]')) {
       const b = f.querySelector('[type=submit]'); if (b.disabled) return; const lib = b.textContent; b.disabled = true; b.textContent = 'Enregistrement…';

@@ -1,0 +1,95 @@
+/* FMD — Agenda : accueil, carte, dossiers de rendez-vous, D.A. V4 (24/12/2026, js/agenda-rdv.js). Même fichier sur le PC et FMD Mobile.
+   Mêmes repères que css/inventaire-accueil.css : noir, dégradé cuivre, grands arrondis, pastilles. Toujours sombre, comme l'inventaire. */
+.rv, .ag-v4 { --cuivre-v4: linear-gradient(115deg, #EAC2A9, #F7DAC5 30%, #DDB095 62%, #C9987D); --nuit: radial-gradient(90% 130% at 88% 40%, #3a2820 0, #17110e 46%, #080808 80%); --plan: #12100F; --plan-2: #1C1714; --gris: #BCAEA4;
+  --texte: #F4ECE6; --texte-2: #BCAEA4; --texte-3: #A3948A; --rg-clair: #F7DAC5; --champagne: #EAC2A9; --rg: #C9987D; --danger: #e8806d; --filet: rgba(247,218,197,.14);
+  --fond: #080808; --surface: #12100F; --surface-2: #171310; --surface-3: #241c18; --ligne: rgba(247,218,197,.1); --ligne-forte: rgba(247,218,197,.24); color: var(--texte); color-scheme: dark; }
+.rv { container-type: inline-size; font-family: Montserrat, "Segoe UI", sans-serif; }
+.rv [hidden], .ag-v4 [hidden] { display: none !important; }
+.rv h1, .rv h2, .rv h3, .rv p, .rv ol, .rv ul, .rv fieldset { margin: 0; padding: 0; border: 0; list-style: none; }
+.rv h1, .rv h2 { font-family: 'Montserrat Alternates', Montserrat, sans-serif; font-weight: 700; color: var(--texte); text-wrap: balance; overflow-wrap: anywhere; }
+.rv h2 { font-size: clamp(22px, 2.6cqw, 30px); line-height: 1.08; letter-spacing: -.03em; }
+.rv h3 { margin: 30px 0 10px; font-size: 15px; font-weight: 600; color: var(--gris); }
+.rv-gris { color: var(--gris); font-size: 14.5px; line-height: 1.5; } .rv-vide { padding: 14px 0; max-width: 52ch; }
+.rv :is(button, a, summary, input, select, textarea):focus-visible { outline: 2px solid var(--rg-clair); outline-offset: 2px; }
+.rv-b { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 9px 20px; border-radius: 999px; border: 1px solid rgba(247,218,197,.3); background: transparent; color: var(--texte); font: 600 14px/1.2 Montserrat, sans-serif; text-decoration: none; text-align: center; cursor: pointer; white-space: nowrap; }
+.rv-b:hover { border-color: var(--rg-clair); } .rv-b:disabled { opacity: .55; cursor: default; }
+.rv-b.plein { border-color: transparent; background: var(--cuivre-v4); color: #080808; font-weight: 700; } .rv-b.plein:hover { filter: brightness(1.05); } .rv-b.danger { color: var(--danger); }
+.rv-b input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; } .rv-b:focus-within { outline: 2px solid var(--rg-clair); outline-offset: 2px; }
+.rv-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.rv-x { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--gris); font-size: 22px; line-height: 1; cursor: pointer; } .rv-x:hover { background: var(--plan-2); color: var(--texte); }
+.rv-seg { display: inline-flex; padding: 4px; border-radius: 999px; border: 1px solid var(--filet); }
+.rv-seg button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--texte); font: 600 13.5px Montserrat, sans-serif; cursor: pointer; white-space: nowrap; }
+.rv-seg button[aria-pressed="true"] { background: var(--cuivre-v4); color: #080808; }
+.rv-titre { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; min-height: 48px; margin-bottom: 14px; }
+
+/* Logo rond (initiales si la fiche n'a pas de logo) */
+.rv-rond { position: relative; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; background: linear-gradient(140deg, #6F4A3C, #33241d); color: var(--rg-clair); }
+.rv-rond b { font: 700 15px 'Montserrat Alternates', Montserrat, sans-serif; } .rv-rond.logo { background: #fff; } .rv-rond.logo b { visibility: hidden; }
+.rv-rond img { position: absolute; inset: 14%; width: 72%; height: 72%; object-fit: contain; } .rv-rond.grand { width: 84px; height: 84px; } .rv-rond.grand b { font-size: 26px; }
+
+/* Accueil */
+.rv-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(20px, 3cqw, 48px); padding: clamp(14px, 1.6cqw, 20px); padding-left: clamp(22px, 4cqw, 56px); border-radius: 32px; background: var(--nuit); }
+.rv-hero-t { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 12px; padding: 28px 0; min-width: 0; }
+.rv-hero-t .rv-rond { order: -1; margin-bottom: 8px; }
+.rv-quand { color: var(--champagne); font-size: 15px; font-weight: 600; }
+.rv-hero h1, .rv-dossier-t h1 { font-size: clamp(30px, 4.4cqw, 54px); line-height: 1.02; letter-spacing: -.04em; } .rv-but { font-size: 18px; line-height: 1.4; max-width: 40ch; overflow-wrap: anywhere; }
+.rv-hero-t .rv-actions { margin-top: 14px; }
+.rv-hero-c { position: relative; min-height: 420px; } .rv-hero-c .rv-carte { position: absolute; inset: 0; } .rv-hero-c .rv-b { position: absolute; z-index: 2; left: 14px; bottom: 14px; background: rgba(8,8,8,.82); }
+.rv-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px clamp(28px, 4cqw, 64px); margin-top: 44px; align-items: start; }
+.rv-liste li + li, .rv-proches li + li { border-top: 1px solid var(--filet); }
+.rv-liste button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; padding: 12px 10px; border: 0; border-radius: 20px; background: none; color: var(--texte); font: inherit; text-align: left; cursor: pointer; } .rv-liste button:hover { background: var(--plan-2); }
+.rv-liste time { flex: 0 0 62px; font: 700 16px/1.25 'Montserrat Alternates', Montserrat, sans-serif; font-variant-numeric: tabular-nums; } .rv-liste time small { display: block; font: 500 13px Montserrat, sans-serif; color: var(--gris); }
+.rv-liste .passe { opacity: .72; }
+.rv-l { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; } .rv-l b { font-size: 16px; } .rv-l span { color: var(--champagne); } .rv-l small { font-size: 13.5px; color: var(--gris); }
+.rv-liste .rv-l span { color: var(--gris); } .rv-km { flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rv-proches li { display: flex; align-items: center; gap: 14px; padding: 14px 0; } .rv-proches + .rv-b { margin-top: 14px; }
+.rv-depart { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 14.5px; color: var(--gris); } .rv-depart > span:first-child { flex: 1 1 100%; } .rv-depart b { color: var(--texte); }
+.rv-adr { flex: 1 1 220px; display: flex; gap: 8px; min-width: 0; } .rv-adr input { flex: 1; }
+.rv input:not([type=checkbox], [type=radio], [type=file]), .rv select, .rv textarea { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 11px 16px; border: 1px solid var(--filet); border-radius: 18px; background: var(--plan-2); color: var(--texte); font: 500 15px/1.5 Montserrat, sans-serif; }
+.rv textarea { resize: vertical; } .rv ::placeholder { color: #A3948A; opacity: 1; }
+
+/* Carte : plan IGN assombri, ronds des entreprises */
+.rv-carte { border-radius: 24px; overflow: hidden; background: #171310; isolation: isolate; font-family: inherit; } .rv-tuiles { filter: grayscale(1) invert(1) sepia(.45) brightness(.72) contrast(.92); }
+.rv-carte .leaflet-control-attribution { background: rgba(8,8,8,.7); color: #BCAEA4; padding: 2px 8px; border-radius: 8px 0 0 0; }
+.rv-carte .leaflet-bar { border: 0; margin: 0 14px 28px 0; } .rv-carte .leaflet-bar a { width: 40px; height: 40px; line-height: 38px; border: 0; background: rgba(8,8,8,.85); color: var(--rg-clair); font-size: 20px; } .rv-carte .leaflet-bar a:first-child { border-radius: 14px 14px 0 0; } .rv-carte .leaflet-bar a:last-child { border-radius: 0 0 14px 14px; } .rv-carte .leaflet-bar a.leaflet-disabled { color: #6b5d54; }
+.rv-marque { width: 0; height: 0; } .rv-marque .rv-rond { position: absolute; left: -29px; top: -29px; width: 58px; height: 58px; box-sizing: border-box; border: 3px solid #EAC2A9; box-shadow: 0 6px 18px rgba(0,0,0,.55); }
+.rv-marque.approche .rv-rond { border-style: dashed; } .rv-marque.petit .rv-rond { left: -18px; top: -18px; width: 36px; height: 36px; border: 1.5px solid rgba(247,218,197,.45); } .rv-marque.petit b { font-size: 11px; }
+.rv-marque:hover .rv-rond, .rv-marque:focus-visible .rv-rond { border-color: #fff; } .rv-marque em { position: absolute; left: 13px; top: -31px; min-width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; background: #080808; color: var(--rg-clair); font: 700 12px Montserrat, sans-serif; }
+.rv-marque.moi i { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 5px solid #C9987D; box-shadow: 0 0 0 6px rgba(201,152,125,.28); }
+.rv-grande { position: relative; margin-bottom: 14px; } .rv-grande .rv-carte { height: max(440px, calc(100vh - 330px)); }
+.rv-grande aside { position: absolute; z-index: 2; left: 16px; top: 16px; width: min(360px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; box-sizing: border-box; padding: 22px; border-radius: 24px; background: #12100F; display: grid; gap: 12px; } .rv-grande aside .rv-x { position: absolute; right: 10px; top: 10px; }
+
+/* Dossier */
+.rv-dossier-t { display: flex; align-items: center; gap: clamp(18px, 3cqw, 40px); padding: clamp(22px, 4cqw, 52px); border-radius: 32px; background: var(--nuit); } .rv-dossier-t > div { display: grid; gap: 10px; min-width: 0; } .rv-dossier-t .rv-rond { width: clamp(72px, 11cqw, 132px); height: clamp(72px, 11cqw, 132px); } .rv-dossier-t .rv-actions { margin-top: 12px; }
+.rv-champ { display: grid; gap: 8px; margin-bottom: 18px; font-size: 14.5px; font-weight: 600; } .rv-champ textarea { font-weight: 500; }
+.rv-case { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14.5px; font-weight: 500; cursor: pointer; } .rv-case input { width: 20px; height: 20px; flex: none; accent-color: #C9987D; }
+.rv-envoi summary { list-style: none; } .rv-envoi summary::-webkit-details-marker { display: none; } .rv-envoi > div { margin-top: 14px; padding: 20px 22px; border-radius: 24px; background: var(--plan); display: grid; gap: 14px; justify-items: start; } .rv legend { padding: 0; font-weight: 600; font-size: 14.5px; }
+.rv-fichiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; margin-bottom: 18px !important; } .rv-fichiers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.rv-img { grid-column: 1 / -1; display: grid; place-items: center; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: var(--plan-2); color: var(--champagne); text-decoration: none; cursor: pointer; } .rv-img img { width: 100%; height: 100%; object-fit: cover; } .rv-img b { font: 700 22px 'Montserrat Alternates', Montserrat, sans-serif; }
+.rv-fichiers span { min-width: 0; font-size: 13.5px; } .rv-fichiers span b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rv-fichiers small { color: var(--gris); font-size: 13px; }
+.rv .depot { outline: 2px dashed var(--champagne); outline-offset: 12px; border-radius: 12px; } .rv [data-ajout-etat]:empty { display: none; } .rv-devis-t { margin-top: 36px; } .rv [data-devis] .rv-actions { margin-bottom: 10px; }
+
+/* Fenêtres (formulaire, photo) */
+.rv-dlg { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; overflow: auto; margin: auto; padding: clamp(20px, 4vw, 34px); border: 0; border-radius: 32px; background: #12100F; } .rv-dlg::backdrop { background: rgba(0,0,0,.72); } .rv-dlg h2 { font-size: 26px; margin-bottom: 22px; }
+.rv-dates { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 12px; } .rv-dates .rv-champ:nth-child(odd):has(+ [hidden]) { grid-column: 1 / -1; } .rv-dlg .rv-champ { margin-bottom: 14px; } .rv-erreur { color: var(--danger); font-size: 14.5px; margin: 10px 0 !important; } .rv-dlg .rv-actions { margin-top: 18px; }
+.rv-couleurs { display: flex; flex-wrap: wrap; gap: 4px; } .rv-couleurs legend { margin-bottom: 4px; } .rv-couleurs label { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; } .rv-couleurs input { position: absolute; opacity: 0; } .rv-couleurs i { width: 26px; height: 26px; border-radius: 50%; background: var(--c); } .rv-couleurs input:checked + i { box-shadow: 0 0 0 3px #12100F, 0 0 0 5px var(--texte); } .rv-couleurs input:focus-visible + i { outline: 2px solid #fff; outline-offset: 7px; }
+.rv-photo { width: auto; max-width: calc(100vw - 24px); display: grid; gap: 14px; justify-items: center; padding: 14px; } .rv-photo:not([open]) { display: none; } .rv-photo img { max-width: 100%; max-height: calc(100dvh - 130px); border-radius: 20px; }
+
+/* PC : le reste de l'agenda (Jour, Semaine, Mois) */
+.ag-v4 { background: #080808; } #ag-rdv { padding: 24px clamp(16px, 3vw, 40px) 80px; } #ag-rdv > * { max-width: 1400px; margin-inline: auto; } #ag-rdv > .rv-cols { margin-top: 44px; }
+.ag-v4 .agenda-entete { background: #080808; border-color: transparent; } .ag-v4 .agenda-entete h2 { margin: 0; font: 700 28px 'Montserrat Alternates', Montserrat, sans-serif; letter-spacing: -.03em; color: var(--texte); }
+.ag-v4 .btn { min-height: 44px; border-radius: 999px; } .ag-v4 .btn-metal { background: var(--cuivre-v4); color: #080808; }
+.ag-v4 .onglets.ag-vues { background: none; border: 1px solid var(--filet); border-radius: 999px; } .ag-v4 .onglets.ag-vues button { min-height: 38px; padding: 0 16px; border-radius: 999px; } .ag-v4 .onglets.ag-vues button.actif { background: var(--cuivre-v4); color: #080808; }
+.ag-v4 .carte { border: 0; border-radius: 28px; background: var(--plan); box-shadow: none; } .ag-v4 .ag-calendrier { padding: 20px; } .ag-v4 .ag-avenir { padding: 24px; }
+.ag-v4 .ag-case { border: 0; border-radius: 18px; padding: 8px; } .ag-v4 .ag-case.aujourdhui { box-shadow: inset 0 0 0 2px var(--champagne); } .ag-v4 .ag-entetes div { font-size: 13px; letter-spacing: 0; text-transform: none; }
+.ag-v4 .ag-puce { border-left: 0; border-radius: 10px; padding: 4px 8px; } .ag-v4 .ag-ligne { border-left: 0; border-radius: 18px; padding: 12px 14px; box-shadow: inset 0 0 0 1px var(--ligne); } .ag-v4 .ag-quand { font-size: 13px; text-transform: none; } .ag-v4 .ag-bloc { border-radius: 12px; } .ag-v4 .ag-h-defile { border: 0; border-radius: 20px; }
+.ag-v4 .ag-num, .ag-v4 .ag-tete-jour { font-size: 13px; } .ag-v4 .ag-tete-jour.aujourdhui strong, .ag-v4 .ag-case.aujourdhui .ag-num { background: var(--cuivre-v4); color: #080808; }
+
+/* FMD Mobile */
+.ag-entete .bascule { max-width: 100%; }
+@container (max-width: 860px) { .rv-hero { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 8px; } .rv-hero-t { padding: 16px 8px 10px; } .rv-hero-c { min-height: 300px; } .rv-cols { grid-template-columns: minmax(0, 1fr); margin-top: 32px; } }
+@container (max-width: 520px) { .rv-dossier-t { align-items: flex-start; flex-direction: column; } .rv-hero, .rv-dossier-t { border-radius: 28px; } .rv-proches li { flex-wrap: wrap; } .rv-proches .rv-b { flex: 1 1 100%; } .rv-seg { width: 100%; box-sizing: border-box; } .rv-seg button { flex: 1; padding: 0 6px; } .rv-liste button { gap: 10px; padding: 12px 0; } .rv-liste time { flex-basis: 54px; } .rv-fichiers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .ag-entete .bascule button { padding: 0 4px; font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .rv-carte * { transition: none !important; } }
+.rv-grande aside .rv-liste .rv-rond { display: none; }
+@container (max-width: 520px) { .rv-adr { flex-basis: 100%; } }
