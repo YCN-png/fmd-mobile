@@ -392,7 +392,8 @@
   // fini, tu remettras à jour le résumé une fois fini ». Calculé sur les fiches du moment (rien d'enregistré) : toujours à jour,
   // pendant le comptage et après la fin. Même règles dans infra/vps/actions/resume-inventaire.sh.
   const MANQUES = [['nom', 'Sans nom', 'nom'], ['ref', 'Sans référence', 'référence'], ['cb', 'Sans code-barres', 'code-barres'], ['photo', 'Sans photo', 'photo']];
-  const estImage = (u) => typeof u === 'string' && /^(data:image|https?:)/.test(u);
+  // Un lien Google Drive est une page, pas une image : la fiche compte comme « sans photo » (24/12/2026).
+  const estImage = (u) => typeof u === 'string' && /^(data:image|https?:)/.test(u) && !/^https?:\/\/(drive|docs)\.google\.com\//i.test(u);
   const imageDe = (db, p) => { const m = p.modele_id && D.modele(db, p.modele_id); return [p.image, m && D.imageVariante(m, p), ...(Array.isArray(p.galerie) ? p.galerie : []), ...((m && m.galerie) || [])].find(estImage) || ''; };
   const manquesDe = (db, p) => { const ref = String(p.ref || '').trim(); const nom = String(p.libelle || '').trim();
     return [(!nom || norm(nom) === norm(ref)) && 'nom', !ref && 'ref', !String(p.code_barres || '').trim() && 'cb', !imageDe(db, p) && 'photo'].filter(Boolean); };
@@ -402,19 +403,33 @@
   const propositionsDe = (db, p) => [
     p.photo_proposee && estImage(p.photo_proposee.url) && !imageDe(db, p) && { k: 'photo', v: p.photo_proposee.url, ...p.photo_proposee },
     p.code_barres_propose && p.code_barres_propose.code && !String(p.code_barres || '').trim() && { k: 'cb', v: String(p.code_barres_propose.code), ...p.code_barres_propose }].filter(Boolean);
+  // ---------- prix (24/12/2026) ----------
+  // Demande : « dans le compte rendu, tous les produits sans prix d'achat et de vente, sans prix moyen, et avec ».
+  // pa = prix qui sert à la valeur du stock (prix moyen, sinon meilleur prix fournisseur : D.prixRevient). pmp = prix moyen seul.
+  // Prix provisoires d'un import (achat 1 900 €, vente 2 000 €, posés quand le tarif n'est pas connu) : comptés comme absents.
+  // À vérifier : prix provisoire, vente sous l'achat, ou vente à plus de 20 fois l'achat (achats saisis à 0,01 €).
+  function prixDe(p) {
+    const pv0 = (p.prix && +p.prix[0]) || 0; const provisoire = pv0 === 2000 && (p.fournisseurs || []).some((y) => +y.pu === 1900);
+    const pmp = +p.pmp > 0 ? +p.pmp : 0; const pv = provisoire ? 0 : pv0;
+    const pa = D.prixRevient(provisoire ? { ...p, fournisseurs: p.fournisseurs.filter((y) => +y.pu !== 1900) } : p);
+    return { pa, pmp, pv, douteux: provisoire || (pa > 0 && pv > 0 && (pv < pa || pv > 20 * pa)) };
+  }
+  const PRIX = [['avec-pa', 'Avec prix d’achat', (r) => r.pa > 0], ['sans-pa', 'Sans prix d’achat', (r) => !(r.pa > 0)], ['avec-pv', 'Avec prix de vente', (r) => r.pv > 0], ['sans-pv', 'Sans prix de vente', (r) => !(r.pv > 0)],
+    ['avec-pmp', 'Avec prix moyen', (r) => r.pmp > 0], ['sans-pmp', 'Sans prix moyen', (r) => !(r.pmp > 0)], ['douteux', 'Prix à vérifier', (r) => r.douteux]];
   function resume(db, x, produits) {
     const fiches = new Map((produits || []).map((p) => [p.id, p])); const ordre = new Map(tousDe(x).map((r, i) => [r, i]));
     const lignes = (x.lignes || []).map((l) => { const p = fiches.get(l.produit); const f = p || { ref: l.ref, libelle: l.libelle, code_barres: l.code_barres }; const rayons = rayonsDe(l);
       return { l, p: p || null, id: l.produit, ref: String(f.ref || '').trim(), nom: String(f.libelle || '').trim(), cb: String(f.code_barres || '').trim(), marque: f.marque || '', image: imageDe(db, f), rayons,
-        rang: Math.min(...rayons.map((r) => (ordre.has(r) ? ordre.get(r) : 998)), 999), manque: manquesDe(db, f), prop: p ? propositionsDe(db, p) : [], variante: !!(f.modele_id || String(f.modele || '').trim()), boitage: D.boitageVente(f) }; })
+        rang: Math.min(...rayons.map((r) => (ordre.has(r) ? ordre.get(r) : 998)), 999), manque: manquesDe(db, f), prop: p ? propositionsDe(db, p) : [], variante: !!(f.modele_id || String(f.modele || '').trim()), boitage: D.boitageVente(f), ...prixDe(f) }; })
       .sort((a, b) => a.rang - b.rang || String(a.l.d).localeCompare(String(b.l.d)));
     return { lignes, nb: lignes.length, complets: lignes.filter((r) => !r.manque.length).length };
   }
+  // f.prix = '' ou une clé de PRIX.
   // f = { manque: '' | controler | complet | incomplet | nom | ref | cb | photo, type: '' | variante | boitage, rayon, q } ; sauf = filtre ignoré (compteurs).
   function filtrerResume(lignes, f, sauf) {
-    const mots = sansAccent(f.q).split(/\s+/).filter(Boolean); const m = sauf === 'manque' ? '' : f.manque; const t = sauf === 'type' ? '' : f.type; const ry = sauf === 'rayon' ? '' : f.rayon;
+    const mots = sansAccent(f.q).split(/\s+/).filter(Boolean); const m = sauf === 'manque' ? '' : f.manque; const t = sauf === 'type' ? '' : f.type; const px = sauf === 'prix' ? null : PRIX.find((y) => y[0] === f.prix); const ry = sauf === 'rayon' ? '' : f.rayon;
     return lignes.filter((r) => (!m || (m === 'controler' ? r.prop.length : m === 'complet' ? !r.manque.length : m === 'incomplet' ? r.manque.length : r.manque.includes(m)))
-      && (!t || (t === 'variante' ? r.variante : r.boitage)) && (!ry || r.rayons.includes(ry))
+      && (!t || (t === 'variante' ? r.variante : r.boitage)) && (!px || px[2](r)) && (!ry || r.rayons.includes(ry)) && (!f.cat || ((r.p && r.p.categorie) || '-') === f.cat)
       && (!mots.length || (() => { const txt = sansAccent(`${r.ref} ${r.nom} ${r.marque} ${r.cb}`); return mots.every((k) => txt.includes(k)); })()));
   }
   // Complète une fiche depuis le compte rendu : seulement ce qui manque encore (rien d'écrasé si un collègue l'a rempli avant).
@@ -652,6 +667,7 @@
   const pageVide = (t) => `<div class="inv"><div class="inv-entete">${retour()}<div><h1>Inventaire</h1></div></div><p class="inv-vide">${esc(t)}</p></div>`;
 
   function ecranListe(ctx) {
+    if (ctx.accueil && D.inventaireAccueil) return D.inventaireAccueil(ctx); // logiciel PC : tableau de bord V4 (js/erp-inventaire-accueil.js)
     const db = ctx.source.db(); const tous = [...invs(db)].sort((a, b) => String(b.cree).localeCompare(String(a.cree)));
     const enCours = tous.filter((x) => x.etat === 'en_cours'); const finis = tous.filter((x) => x.etat === 'fini');
     const carte = (x) => { const b = x.etat === 'fini' ? x.bilan || {} : null;
@@ -1152,11 +1168,11 @@
   }
 
   // Compte rendu des articles comptés (23/12/2026). Filtres gardés tant que FMD est ouvert (retour depuis une fiche, mise à jour en direct).
-  const FILTRES = new Map();
+  const FILTRES = new Map(); const SANS_FILTRE = { manque: '', type: '', prix: '', rayon: '', cat: '', q: '', max: 60 };
   function ecranResume(ctx, id) {
     const S = ctx.source; let x = inv(S.db(), id);
     if (!x) return { html: pageVide('Inventaire introuvable (supprimé ?).') };
-    if (!FILTRES.has(id)) FILTRES.set(id, { manque: '', type: '', rayon: '', q: '', max: 60 });
+    if (!FILTRES.has(id)) FILTRES.set(id, { ...SANS_FILTRE });
     const f = FILTRES.get(id);
     return { html: `<div class="inv">
       <div class="inv-entete">${retour(`${x.etat === 'fini' ? 'analyse' : 'saisie'}/${esc(id)}`)}
@@ -1174,8 +1190,8 @@
         return `<button type="button" class="inv-carte${absent ? ' zero' : ''}" data-res-art="${esc(a.id)}"${action ? '' : ' disabled'}>
           <span class="inv-carte-img">${a.image ? `<img class="inv-carte-ph" src="${esc(a.image)}" alt="" loading="lazy">` : '<span class="inv-article-i inv-carte-ph">▣</span>'}<span class="inv-carte-q"><b>${nb(a.l.compte)}</b><small>${absent ? 'absent' : +a.l.compte > 1 ? 'pièces' : 'pièce'}</small></span></span>
           <span class="inv-carte-c"><small class="inv-carte-ref">${esc(a.ref || 'Sans référence')}</small><b class="inv-carte-nom">${esc(a.nom || 'Sans nom')}</b>
-            <span class="inv-carte-i"><span><i>Rayon</i>${esc(a.rayons.join(', ') || '—')}</span><span><i>Code-barres</i>${esc(a.cb || '—')}</span></span>
-            <span class="inv-etiqs">${a.p ? '' : '<span class="manque">Plus au catalogue</span>'}${MANQUES.filter((m) => a.manque.includes(m[0])).map((m) => (a.prop.some((y) => y.k === m[0]) ? `<span>${m[0] === 'photo' ? 'Photo' : 'Code-barres'} à contrôler</span>` : `<span class="manque">${m[1]}</span>`)).join('')}${a.variante ? '<span>À variantes</span>' : ''}${a.boitage ? `<span>Vendu par ${nb(a.boitage)}</span>` : ''}</span>
+            <span class="inv-carte-i"><span><i>Rayon</i>${esc(a.rayons.join(', ') || '—')}</span><span><i>Code-barres</i>${esc(a.cb || '—')}</span><span><i>Prix d’achat</i>${a.pa > 0 ? D.euros(a.pa) : '—'}</span><span><i>Prix de vente</i>${a.pv > 0 ? D.euros(a.pv) : '—'}</span><span><i>Prix moyen</i>${a.pmp > 0 ? D.euros(a.pmp) : '—'}</span></span>
+            <span class="inv-etiqs">${a.p ? '' : '<span class="manque">Plus au catalogue</span>'}${MANQUES.filter((m) => a.manque.includes(m[0])).map((m) => (a.prop.some((y) => y.k === m[0]) ? `<span>${m[0] === 'photo' ? 'Photo' : 'Code-barres'} à contrôler</span>` : `<span class="manque">${m[1]}</span>`)).join('')}${a.variante ? '<span>À variantes</span>' : ''}${a.boitage ? `<span>Vendu par ${nb(a.boitage)}</span>` : ''}${a.douteux ? '<span class="manque">Prix à vérifier</span>' : ''}</span>
             ${action ? `<span class="inv-carte-dep">${action} ›</span>` : ''}</span></button>`; };
       // Fiche « À contrôler » : la trouvaille en grand, d'où elle vient, et deux réponses. L'article en sort dès qu'on a répondu.
       const fiche = (a) => `<article class="inv-ctl" data-res-ctl="${esc(a.id)}">${a.prop.map((y) => `<div class="inv-ctl-p" data-k="${y.k}" data-v="${esc(y.v)}">
@@ -1185,12 +1201,14 @@
           <div class="inv-ctl-a"><button type="button" class="inv-btn-verre" data-res-rep="non">Refuser</button><button type="button" class="inv-btn-metal" data-res-rep="oui">Valider</button></div></div>`).join('')}</article>`;
       const dessiner = (sansListe) => {
         r = resume(S.db(), x, [...fiches.values()]); const pc = r.nb ? Math.floor((r.complets / r.nb) * 100) : 0;
-        const parM = filtrerResume(r.lignes, f, 'manque'); const parT = filtrerResume(r.lignes, f, 'type'); const parR = filtrerResume(r.lignes, f, 'rayon'); const vus = filtrerResume(r.lignes, f);
+        const parM = filtrerResume(r.lignes, f, 'manque'); const parT = filtrerResume(r.lignes, f, 'type'); const parR = filtrerResume(r.lignes, f, 'rayon'); const parP = filtrerResume(r.lignes, f, 'prix'); const vus = filtrerResume(r.lignes, f);
         const aControler = parM.filter((a) => a.prop.length).length; const incomplets = parM.filter((a) => a.manque.length).length;
         tete.innerHTML = `<div class="inv-res-bilan"><b>${nb(r.complets)}</b><span>fiche${s(r.complets)} complète${s(r.complets)} sur ${nb(r.nb)} article${s(r.nb)} compté${s(r.nb)}</span><em>${pc} %</em></div>
           <div class="inv-rayon-prog"><span style="width:${pc}%"></span></div>
           <div class="inv-puces" role="group" aria-label="Ce qui manque sur la fiche">${puce('manque', '', 'Tous', parM.length)}${S.controler && (aControler || f.manque === 'controler') ? puce('manque', 'controler', 'À contrôler', aControler) : ''}${puce('manque', 'incomplet', 'À compléter', incomplets)}${MANQUES.map((m) => puce('manque', m[0], m[1], parM.filter((a) => a.manque.includes(m[0])).length)).join('')}${puce('manque', 'complet', 'Complets', parM.length - incomplets)}</div>
-          <div class="inv-puces" role="group" aria-label="Type de produit">${puce('type', '', 'Tous les types', parT.length)}${puce('type', 'variante', 'Produits à variantes', parT.filter((a) => a.variante).length)}${puce('type', 'boitage', 'Vente par boîtage', parT.filter((a) => a.boitage).length)}</div>`;
+          <div class="inv-puces" role="group" aria-label="Type de produit">${puce('type', '', 'Tous les types', parT.length)}${puce('type', 'variante', 'Produits à variantes', parT.filter((a) => a.variante).length)}${puce('type', 'boitage', 'Vente par boîtage', parT.filter((a) => a.boitage).length)}</div>
+          <div class="inv-puces" role="group" aria-label="Prix">${puce('prix', '', 'Tous les prix', parP.length)}${PRIX.map((y) => puce('prix', y[0], y[1], parP.filter(y[2]).length)).join('')}</div>
+          ${f.cat ? `<div class="inv-puces"><button type="button" class="inv-puce actif" data-res-f="cat" data-v="">Catégorie : ${esc(f.cat === '-' ? 'À classer' : D.categorie(f.cat))} ✕</button></div>` : ''}`;
         const rs = [...new Set([...tousDe(x), ...r.lignes.flatMap((a) => a.rayons)])]; const parRayon = new Map(); parR.forEach((a) => a.rayons.forEach((k) => parRayon.set(k, (parRayon.get(k) || 0) + 1)));
         if (document.activeElement !== sel || !sel.options.length) sel.innerHTML = `<option value="">Tous les rayons (${nb(parR.length)})</option>${rs.map((k) => `<option value="${esc(k)}"${k === f.rayon ? ' selected' : ''}>${esc(k)} (${nb(parRayon.get(k) || 0)})</option>`).join('')}`;
         const controle = f.manque === 'controler' && !!S.controler; liste.className = controle ? 'inv-ctls' : 'inv-cartes';
@@ -1266,10 +1284,12 @@
   P.inventaire = (v, a) => {
     const route = ['saisie', 'analyse', 'resume'].includes(a[0]) ? `${a[0]}/${a[1]}` : 'liste';
     return { html: '<div class="inv-hote" data-inv-hote></div>', apres: (el) => {
-      monter(el.querySelector('[data-inv-hote]') || el, { source: sourcePC(v), notifier: v.notifier, marque: 'CRM · Stock',
+      monter(el.querySelector('[data-inv-hote]') || el, { source: sourcePC(v), notifier: v.notifier, marque: 'CRM · Stock', accueil: true,
         surRoute: (r) => { if (r !== route) { const cible = r === 'liste' ? 'inventaire' : `inventaire/${r}`; setTimeout(() => v.aller(cible), 0); } } }, route);
     } };
   };
 
-  D.inventaire = { analyser, bilan, resume, filtrerResume, completerFiche, controlerFiche, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
+  // Ouvre le compte rendu déjà filtré (accueil : clic sur un rayon, une catégorie, un prix).
+  const filtrer = (id, f) => FILTRES.set(id, { ...SANS_FILTRE, ...f });
+  D.inventaire = { groupesDe, filtrer, fenetre, analyser, bilan, resume, filtrerResume, completerFiche, controlerFiche, finir, nouveau, appliquerComptage, appliquerRetrait, appliquerSuppression, appliquerDeplacement, appliquerDeplacementEtage, appliquerOrdre, articlesEtage, produitInventaire, prevoirStock, appliquerStock, appliquerRayonFini, validerParFiche, sourcePC, monter, avecTable, sb: (D.inventaire && D.inventaire.sb) || null };
 })();
