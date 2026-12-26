@@ -85,7 +85,14 @@
   // 17/12/2026 : COMMANDES SEULEMENT partout (demande : « prends en compte que les commandes et non les factures, faut pas
   // qu'il y ait un doublon » puis « la même partout ») : une vente facturée et aussi importée comme commande (ou facture
   // importée sans « N° commande liée ») était comptée deux fois. Factures et avoirs ne comptent plus dans le CA / la marge.
-  D.ventes = (db) => db.commandes || [];
+  // Client de test (26/12/2026, demande de Yacine : « sur le vrai mais je veux pas toucher au stock ») : UNE fiche fictive, identifiant
+  // fixe. Ses documents se voient partout (listes, fiche, PDF, relances, boutique) mais ne comptent nulle part : ni stock (sorties,
+  // réservé, mis de côté), ni CA, marge, meilleures ventes, commissions ou Compta ; ses numéros sont à part (CO-TEST-001, FA-TEST-001…).
+  // Même identifiant dans infra/vps/boutique/annexe.py.
+  D.ID_TEST = 'tiers-test';
+  D.estTest = (d) => !!d && d.tiers === D.ID_TEST;
+  D.docsReels = (l) => (l || []).filter((d) => !D.estTest(d));
+  D.ventes = (db) => D.docsReels(db.commandes);
   // Quantité vendue = quantité commandée − quantité en avoir (24/12/2026, demande de Yacine : « lorsqu'il y a un avoir il faut
   // déduire la quantité en avoir de la quantité vendue »). QUANTITÉS seulement : le CA et la marge restent ceux des commandes.
   // Renvoie une Map « ligne de commande → quantité rendue ». L'avoir est retiré de la vente d'origine : les commandes de sa
@@ -419,7 +426,10 @@
     || String(b.cree || '').localeCompare(String(a.cree || '')) || String(b.ref || '').localeCompare(String(a.ref || '')));
   // Aperçu du prochain n° (sans le prendre) quand il suit l'ancien logiciel, sinon null.
   D.apercuSuite = (db, type, date) => { const ms = D.modeleSuite(db, type); return ms ? refModele(ms, suiteN(db, type, ms) + 1, date || D.auj()) : null; };
-  D.prochaineRef = (db, type, date) => {
+  // Client de test : ses propres numéros, sans toucher aux compteurs ni à la suite des vraies factures.
+  const refTest = (db, type) => { const pre = type.toUpperCase() + '-TEST-'; const n = (db[SUITE[type].k] || []).reduce((x, d) => (String(d.ref || '').startsWith(pre) ? Math.max(x, +String(d.ref).slice(pre.length) || 0) : x), 0); return pre + String(n + 1).padStart(3, '0'); };
+  D.prochaineRef = (db, type, date, tiersId) => {
+    if (tiersId && tiersId === D.ID_TEST && SUITE[type]) return refTest(db, type);
     db.compteurs = db.compteurs || {};
     const ms = D.modeleSuite(db, type); if (ms) { const c = db.compteurs; const n = suiteN(db, type, ms) + 1; c[type + '_suite'] = n; return refModele(ms, n, date); }
     const c = db.compteurs;
@@ -580,13 +590,13 @@
   // fournisseurs passées pas encore reçues. Virtuel = physique − réservé + attendu.
   const qteDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id).reduce((a, l) => a + (+l.qte || 0), 0);
   const livreDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id && l.livre).reduce((a, l) => a + D.livreLigne(l), 0); // déjà parti : plus réservé
-  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0)
-    + (db.propositions || []).filter((p) => ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
+  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => !D.estTest(c) && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0)
+    + (db.propositions || []).filter((p) => !D.estTest(p) && ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
   // Commande au fournisseur depuis une commande client (24/12/2026, js/erp-commande-fournisseur.js) : l.cf = { id, tiers, recu }.
   // Mis de côté = reçu pour une commande client et pas encore livré ; « sauf » = commande à ne pas compter. Partagé avec FMD Mobile.
-  D.misDeCote = (db, id, sauf) => D.arrondi((db.commandes || []).filter((c) => c.id !== sauf && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + (c.lignes || []).reduce((x, l) => x + (l.cf && l.produit === id ? Math.max(0, Math.min(+l.qte || 0, +l.cf.recu || 0) - D.livreLigne(l)) : 0), 0), 0));
+  D.misDeCote = (db, id, sauf) => D.arrondi((db.commandes || []).filter((c) => c.id !== sauf && !D.estTest(c) && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + (c.lignes || []).reduce((x, l) => x + (l.cf && l.produit === id ? Math.max(0, Math.min(+l.qte || 0, +l.cf.recu || 0) - D.livreLigne(l)) : 0), 0), 0));
   D.dispoMagasin = (db, p, sauf) => D.arrondi((+p.stock || 0) - D.misDeCote(db, p.id, sauf));
   // '' = rien au fournisseur ; 'attente' = rien reçu, 'partiel', 'recu' = tout est arrivé (ou déjà livré)
   D.etatFourn = (c) => { const l = (c.lignes || []).filter((x) => x.cf); if (!l.length) return ''; const n = (x) => Math.max(+x.cf.recu || 0, D.livreLigne(x));

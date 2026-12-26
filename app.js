@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.374"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.375"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -268,7 +268,7 @@
   function ventes() {
     const db = S.crm; if (!db) return null;
     const cle = aujISO().slice(0, 7);
-    const cmds = (db.commandes || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee' && String(c.date || '').slice(0, 7) === cle);
+    const cmds = window.FMDERP.ventes(db).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee' && String(c.date || '').slice(0, 7) === cle);
     const ca = cmds.reduce((s, c) => s + htDoc(c), 0);
     const o = ((S.objectifs || db.objectifs || {}).ca) || {}; const om = o.mois && o.mois[cle];
     const objectif = om !== undefined && om !== null && om !== '' ? +om || 0 : +o.defaut || 0;
@@ -1007,7 +1007,7 @@
       const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
       const evts = [`Accord ${oui ? 'donné' : 'refusé'} par ${auteur} pour ${ancien}${!oui && motif ? ` : ${motif}` : ''} (téléphone)`];
       if (oui) {
-        if (/^\(PROV/.test(d.ref || '')) d.ref = window.FMDERP.prochaineRef(db, tete === 'cmd' ? 'co' : 'pr', d.date || aujISO()); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+        if (/^\(PROV/.test(d.ref || '')) d.ref = window.FMDERP.prochaineRef(db, tete === 'cmd' ? 'co' : 'pr', d.date || aujISO(), d.tiers); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
         if (tete === 'cmd') { d.etat = 'validee'; if (t.id && !t.client) { t.client = true; t.prospect = false; t.statut_prospect = 'fait'; t.modifie = maintenant; } }
         else { const f = new Date((d.date || aujISO()) + 'T12:00:00'); f.setDate(f.getDate() + (+d.validite || 15)); d.etat = 'ouvert'; d.fin = jourISO(f); }
         evts.push(`${tete === 'cmd' ? 'Commande client' : 'Proposition commerciale'} ${d.ref} validée avec l’accord de ${auteur}${ancien !== d.ref ? ` (brouillon ${ancien})` : ''}`);
@@ -1566,7 +1566,7 @@
     try { const r = await pageRayon(x, false, S.devisSuite, 40); if (S.devisCat === f && !S.rechStock.trim()) { S.produits = S.produits.concat(r.items); S.devisSuite = r.suite; } } catch (e) { toast('Catalogue : ' + e.message); }
     S.devisAttend = false; if (S.route === 'devis') rendre(true);
   }
-  const plusVendus = () => { const n = {}; const rendu = FD().quantitesRendues(S.crm || {}); ((S.crm && S.crm.commandes) || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + FD().qteVendue(rendu, l); }));
+  const plusVendus = () => { const n = {}; const rendu = FD().quantitesRendues(S.crm || {}); FD().ventes(S.crm || {}).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee').forEach((c) => (c.lignes || []).forEach((l) => { if (l.produit) n[l.produit] = (n[l.produit] || 0) + FD().qteVendue(rendu, l); }));
     return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 60); };
   // Historique du client (15/12/2026, demande : « un filtre Historique propre à chaque client : tous les articles qu'il a déjà
   // pris et à quel prix ») : commandes validées + factures (dont l'historique importé), avoirs exclus. Par article : quantité
@@ -1769,7 +1769,7 @@
   // Ventes comme le PC (D.ventes) : commandes hors brouillon / annulées. 24/12/2026 : sans les factures importées, qui comptaient
   // deux fois la même vente (règle « commandes seulement partout » du 17/12) ; avoirs déduits des quantités (D.quantitesRendues).
   const ventesCat = () => { const db = S.crm || {};
-    return (db.commandes || []).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee'); };
+    return FD().ventes(db).filter((c) => c.etat !== 'brouillon' && c.etat !== 'annulee'); };
   const moisCles = (n) => { const d = new Date(); return Array.from({ length: n }, (_, i) => { const x = new Date(d.getFullYear(), d.getMonth() - (n - 1 - i), 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; }); };
   const nomMois = (cle) => new Date(cle + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '');
   function statsVentes(produitId) {
@@ -2275,7 +2275,7 @@
       const ancien = d.edite ? (cmd ? db.commandes : db.propositions).find((x) => x.id === d.edite.id) : null;
       if (d.edite && !modifiable(cmd ? 'commandes' : 'propositions', ancien)) throw new Error('le document a changé sur le PC (commande ou facture faite, ou supprimé) : modification impossible');
       if (ancien && (ancien.etat !== 'brouillon' || !valider)) ref = ancien.ref; // modification : le document garde son numéro
-      else if (valider) ref = window.FMDERP.prochaineRef(db, cle, date); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+      else if (valider) ref = window.FMDERP.prochaineRef(db, cle, date, d.tiers); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
       else ref = window.FMDERP.refBrouillon(db, cmd ? 'cmd' : 'prop'); // brouillon : (PROV-CO…) à la suite des brouillons de l'ancien logiciel
       const t = db.tiers.find((x) => x.id === d.tiers) || {};
       // Encours client (commande validée, comme le PC js/erp-encours.js) : > +5 % du maximum = accord de Farid sur le PC
