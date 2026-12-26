@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.386"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.387"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1443,7 +1443,7 @@
     ['S3', 1150, 730, 80, 280, 'o', 3], ['P1', 1150, 1420, 80, 220, 'o', 3], ['P2', 1150, 1660, 80, 220, 'o', 3], ['R1', 95, 1570, 420, 55, 's', 2.5], ['R2', 95, 1842, 420, 55, 'n', 2.5]].map((a) => rayonDefaut(...a));
   const planMagasin = () => { const p = S.crm && S.crm.planMagasin; const l = Array.isArray(p) ? p.filter((r) => r && r.id && Number.isFinite(+r.x) && Number.isFinite(+r.z)) : [];
     return (l.length ? l : PLAN_DEFAUT).map((r) => ({ id: String(r.id), nom: r.nom || '', x: +r.x, z: +r.z, rot: +r.rot || 0, long: Math.max(0.2, +r.long || 2), prof: Math.max(0.2, +r.prof || 0.6), haut: Math.max(0.3, +r.haut || 1.8) })); };
-  const enAlerte = (p) => +p.alerte > 0 && (+p.stock || 0) < +p.alerte;
+  const enAlerte = (p) => +p.alerte > 0 && (+p.stock || 0) <= +p.alerte; // au minimal ou en dessous, comme le PC (D.sousAlerte)
   const STK = { stats: null, chargement: false, sel: null, rayon: null, vue: '3d', flux: null };
   try { if (localStorage.getItem('fmd-stock-vue') === 'plan') STK.vue = 'plan'; } catch { /* vue 3D */ }
 
@@ -1468,7 +1468,7 @@
       const vente = prods.reduce((s, x) => s + Math.max(0, +x.stock || 0) * (+x.pv || 0), 0);
       // Répartition du catalogue (comme le PC, Espace produits) : en vente / en achat (absent = oui).
       const parts = [['En vente et en achat', (x) => x.ev !== false && x.ea !== false, 'c1'], ['En vente seulement', (x) => x.ev !== false && x.ea === false, 'c2'], ['En achat seulement', (x) => x.ev === false && x.ea !== false, 'c3'], ['Hors vente et hors achat', (x) => x.ev === false && x.ea === false, 'c4']].map(([lib, f, c]) => ({ l: lib, v: l.filter(f).length, c }));
-      const bas = prods.filter((x) => +x.alerte > 0 && (+x.stock || 0) < +x.alerte).sort((a, b) => (+a.stock || 0) / +a.alerte - (+b.stock || 0) / +b.alerte);
+      const bas = prods.filter(enAlerte).sort((a, b) => (+a.stock || 0) / +a.alerte - (+b.stock || 0) / +b.alerte);
       // fiches complètes des produits à afficher (à réapprovisionner + derniers mouvements)
       const ids = [...new Set([...bas.slice(0, 12).map((x) => x.id), ...((S.crm && S.crm.mouvements) || []).slice(0, 8).map((m) => m.produit)])].filter((id) => id && !S.produitsCache[id]);
       if (ids.length) { const { data } = await sb.from('crm_produits').select('id,data').in('id', ids); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); }
@@ -1670,7 +1670,7 @@
   function feuilleCommander(id) {
     const p = S.produitsCache[id]; if (!p) return;
     const f = (p.fournisseurs || [])[0] || {}; const t = tiersDe(f.tiers) || ((S.crm && S.crm.tiers) || []).find((x) => x.fournisseur && p.marque && normaliser(x.nom) === normaliser(p.marque)) || null;
-    const qte = Math.max(+f.qte_min || 1, Math.ceil((+p.alerte || 0) * 2 - Math.max(0, +p.stock || 0)));
+    const qte = Math.max(+f.qte_min || 1, Math.ceil((+p.optimal || (+p.alerte || 0) * 2) - Math.max(0, +p.stock || 0)));
     const corps = `Bonjour,\n\nMerci de nous livrer :\n- ${qte} × ${p.libelle || ''} (réf. ${f.ref || p.ref || ''})\n\nCordialement,\n${nomDe(S.profil)}\nFMD`;
     const tel = t && (t.tel || t.portable);
     ouvrirFeuille(`<h3>Commander</h3><p class="vide" style="padding:0">${esc(p.libelle || p.ref)} · ${(+p.stock || 0).toLocaleString('fr-FR')} en stock · seuil ${esc(p.alerte || 0)}</p>
