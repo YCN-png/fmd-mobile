@@ -546,6 +546,58 @@
   // nom ») : un seul tiers, id fixe (deux PC qui le créent en même temps → la même fiche), toujours client, jamais prospect.
   // Devis, commande, facture : numéros normaux ; sur le PDF, le cadre client affiche « Client particulier » sans nom ni adresse.
   D.ID_PARTICULIER = 'tiers-particulier';
+  // ---------------------------------------------------------------- personnes d'une commande (26/12/2026, demande de Yacine)
+  // La référence d'une commande a trois parties : nom du chantier (ref_client), conducteur de travaux, personne qui commande.
+  // Les deux personnes sont ajoutées aux contacts du client si elles n'y sont pas, puis proposées à sa commande suivante.
+  // Sur le contact : roles = { conducteur, commande_par } ; auto = document qui l'a créé (retiré dès que la fiche est modifiée à la main).
+  D.ROLES_CMD = [['conducteur', 'Conducteur de travaux'], ['commande_par', 'Personne qui commande']];
+  const nomDe = (k) => [k.prenom, k.nom].filter(Boolean).join(' ').trim();
+  const motsNom = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^\s*(m|mr|mme|mlle|monsieur|madame)\b\.?\s+/, '').split(/[^a-z0-9]+/).filter(Boolean).sort();
+  const cleNom = (x) => motsNom(x).join(' ');
+  D.contactVide = (k) => !!k.auto && !k.defaut && !k.email && !k.tel_pro && !k.tel_perso && !k.portable;
+  // Contact à qui l'on écrit : jamais une personne ajoutée par une commande et sans coordonnées.
+  D.contactPrincipal = (db, tiersId) => { const l = (db.contacts || []).filter((k) => k.tiers === tiersId && !D.contactVide(k)); return l.find((k) => k.defaut) || l[0] || null; };
+  D.posteContact = (k) => { const p = String(k.poste || ''); return [p, ...D.ROLES_CMD.filter(([r, t]) => k.roles && k.roles[r] && !p.toLowerCase().includes(t.toLowerCase())).map((x) => x[1])].filter(Boolean).join(', '); };
+  D.personnesDoc = (d) => D.ROLES_CMD.filter(([r]) => d[r]).map(([r, t]) => `${r === 'commande_par' ? 'Commandé par' : t} : ${d[r]}`).join(' · ');
+  // Même personne : accents, majuscules, « M. » et ordre prénom / nom ignorés ; « Dupont » seul = « Jean Dupont » s'il est le seul Dupont.
+  D.trouverContact = (db, tiersId, nom) => {
+    const m = motsNom(nom); if (!m.length) return null; const l = (db.contacts || []).filter((k) => k.tiers === tiersId);
+    const exact = l.find((k) => cleNom(nomDe(k)) === m.join(' ')); if (exact) return exact;
+    const proches = l.filter((k) => { const n = motsNom(nomDe(k)); return m.every((x) => n.includes(x)); }); return proches.length === 1 ? proches[0] : null;
+  };
+  const decouperNom = (x) => {
+    const c = /^\s*(m|mr|monsieur|mme|mlle|madame)\b\.?\s+/i.exec(x); const l = x.slice(c ? c[0].length : 0).trim().split(/\s+/); const o = { civilite: c ? (/^(m|mr|monsieur)$/i.test(c[1]) ? 'M.' : 'Mme') : '', prenom: '', nom: l.join(' ') };
+    if (l.length < 2 || c && l.length === 1) return o; const maj = (y) => y.length > 1 && y === y.toUpperCase() && y !== y.toLowerCase();
+    if (maj(l[0]) && !maj(l[l.length - 1])) { const i = l.findIndex((y) => !maj(y)); return { ...o, nom: l.slice(0, i).join(' '), prenom: l.slice(i).join(' ') }; } // « DUPONT Jean »
+    return { ...o, prenom: l[0], nom: l.slice(1).join(' ') };
+  };
+  // Appelé quand les personnes d'un document sont saisies. avant = { tiers, conducteur, commande_par } : valeurs remplacées ; une faute
+  // de frappe corrigée renomme le contact que ce même document venait de créer, au lieu d'en laisser deux.
+  D.noterContacts = (db, d, avant) => {
+    const ajoutes = []; const t = D.tiers(db, d.tiers); if (!db.contacts) db.contacts = [];
+    const cite = (k, tiersId) => ['propositions', 'commandes', 'factures'].some((c) => (db[c] || []).some((x) => x.tiers === tiersId && D.ROLES_CMD.some(([r]) => x[r] && D.trouverContact(db, tiersId, x[r]) === k)));
+    D.ROLES_CMD.forEach(([r, poste]) => {
+      const nom = String(d[r] || '').trim().replace(/\s+/g, ' '); const vieux = avant && avant[r] && (avant[r] !== nom || avant.tiers !== d.tiers) ? avant : null;
+      const suivi = t && (t.client || t.prospect) && !D.estParticulier(t) && motsNom(nom).length > 0;
+      let k = suivi ? D.trouverContact(db, t.id, nom) : null;
+      const k0 = vieux ? (db.contacts || []).find((x) => x.tiers === vieux.tiers && x.auto === d.id && D.contactVide(x) && cleNom(nomDe(x)) === cleNom(vieux[r])) : null;
+      if (k0 && k0 !== k && !cite(k0, vieux.tiers)) {
+        if (suivi && !k && k0.tiers === t.id) { Object.assign(k0, decouperNom(nom)); D.toucher(k0); k = k0; } else db.contacts = db.contacts.filter((x) => x !== k0);
+      }
+      if (!suivi) return;
+      if (!k) { k = { id: D.id('k'), cree: D.maintenant(), tiers: t.id, ...decouperNom(nom), poste, adresse: '', cp: '', ville: '', tel_pro: '', tel_perso: '', portable: '', email: '', naissance: '', defaut: false, roles: { [r]: true }, auto: d.id };
+        D.toucher(k); db.contacts.push(k); ajoutes.push(nom); D.evt(db, `Contact ${nom} créé (${poste.toLowerCase()}, ${d.ref})`, { tiers: t.id }); return; }
+      if (!(k.roles && k.roles[r])) { k.roles = { ...(k.roles || {}), [r]: true }; if (!k.poste) k.poste = poste; D.toucher(k); }
+    });
+    return ajoutes;
+  };
+  // Noms à proposer pour ce rôle, pour CE client seulement : ceux qui l'ont déjà, le plus récemment utilisé d'abord, puis ses autres contacts.
+  D.personnesClient = (db, tiersId, role) => {
+    if (!tiersId) return []; const vus = new Map();
+    ['propositions', 'commandes'].forEach((c) => (db[c] || []).forEach((x) => { if (x.tiers === tiersId && x[role]) { const n = cleNom(x[role]); if (String(x.date || '') > (vus.get(n) || '')) vus.set(n, String(x.date)); } }));
+    return (db.contacts || []).filter((k) => k.tiers === tiersId && nomDe(k)).map((k) => ({ texte: nomDe(k), info: D.posteContact(k), a: !!(k.roles && k.roles[role]), date: vus.get(cleNom(nomDe(k))) || '' }))
+      .sort((x, y) => y.a - x.a || y.date.localeCompare(x.date) || x.texte.localeCompare(y.texte));
+  };
   D.estParticulier = (t) => !!t && (t.generique === true || t.id === D.ID_PARTICULIER);
   D.assurerParticulier = (db) => {
     if (!db || !Array.isArray(db.tiers) || db.tiers.some((t) => t.id === D.ID_PARTICULIER)) return 0;

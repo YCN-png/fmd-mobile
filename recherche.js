@@ -132,7 +132,7 @@
   const texteDoc = (db, d) => { const c = textesD.get(d); const cle = `${d.modifie || ''}|${(d.lignes || []).length}`; if (c && c.m === cle) return c.t;
     const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
     const prods = (d.lignes || []).map((l) => { const p = l.produit && D.produit && Array.isArray(db.produits) ? D.produit(db, l.produit) : null; return `${l.ref || (p && p.ref) || ''} ${l.desc || ''}`; }).join(' ');
-    const x = plat([d.ref, d.ref_client, d.objet, d.titre, t.nom, t.alt, t.code_client, t.code_fourn, prods].join(' '));
+    const x = plat([d.ref, d.ref_client, d.conducteur, d.commande_par, d.objet, d.titre, t.nom, t.alt, t.code_client, t.code_fourn, prods].join(' '));
     textesD.set(d, { m: cle, t: x }); return x; };
   R.texteDocument = (db, d) => (db && d ? texteDoc(db, d) : '');
   R.TYPES_DOCS = [['prop', 'Propositions commerciales', 'propositions'], ['cmd', 'Commandes clients', 'commandes'], ['fact', 'Factures', 'factures'], ['achat', 'Commandes fournisseurs', 'achats']];

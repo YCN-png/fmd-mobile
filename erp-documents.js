@@ -25,7 +25,7 @@
   const signature = (auteur) => SIGNATURES[auteur] || [String(auteur || 'L’équipe FMD').replace(/\b([A-ZÉÈ])([A-ZÉÈ]+)\b/g, (m, a, b) => a + b.toLowerCase()), 'FMD · Quincaillerie · Outillage · Climatisation', 'www.fmdistrib.fr'];
   const TITRES = { prop: 'Devis', cmd: 'Confirmation de commande', fact: 'Facture', achat: 'Bon de commande', litige: 'Réclamation · litige de livraison', bl: 'Bon de livraison' };
   const DOSSIERS = { prop: 'Devis', cmd: 'Commandes clients', fact: 'Factures', achat: 'Commandes fournisseurs', litige: 'Litiges fournisseurs', bl: 'Bons de livraison' };
-  const contactDe = (db, tiersId) => { const l = db.contacts.filter((k) => k.tiers === tiersId); return l.find((k) => k.defaut) || l[0] || null; };
+  const contactDe = (db, tiersId) => D.contactPrincipal(db, tiersId);
   const nomContact = (k) => (k ? [k.civilite, k.prenom, k.nom].filter(Boolean).join(' ') : '');
   // Économie du client par rapport au tarif public (niveau 1), sur les lignes de produits.
   const economie = (db, d) => D.arrondi(d.lignes.reduce((s, l) => { const p = l.produit && D.produit(db, l.produit); return s + (p ? p.prix[0] * l.qte - D.htLigne(l) : 0); }, 0));
@@ -116,7 +116,7 @@
     const groupes = []; const parCle = {};
     // Facture de fin de mois (plusieurs commandes) : une rubrique par commande, séparée visuellement, avec ses sous-totaux
     const parCommande = type === 'fact' && Array.isArray(d.commandes) && d.commandes.length > 0;
-    if (parCommande) d.commandes.forEach((c) => { parCle[c.id] = { titre: `Commande N° ${c.ref} du ${D.jour(c.date)}${c.ref_client ? ` · votre réf. ${c.ref_client}` : ''}`, cmd: true, lignes: [] }; groupes.push(parCle[c.id]); });
+    if (parCommande) d.commandes.forEach((c) => { parCle[c.id] = { titre: `Commande N° ${c.ref} du ${D.jour(c.date)}${c.ref_client ? ` · votre réf. ${c.ref_client}` : ''}${D.personnesDoc(c) ? ` · ${D.personnesDoc(c)}` : ''}`, cmd: true, lignes: [] }; groupes.push(parCle[c.id]); });
     // Commande client avec des articles commandés au fournisseur (24/12/2026) : rubriques = provenance, toujours écrites.
     // Le nom du fournisseur n'apparaît jamais sur le document du client.
     const prov = type === 'cmd' ? D.provenances(d) : null;
@@ -141,10 +141,10 @@
     const detailTva = `<table class="tva"><tr><th>Détails TVA</th>${taux.map((x) => `<th class="nb">${D.nombre(x)} %</th>`).join('')}<th class="nb">Total</th></tr>
       <tr><td>Base HT</td>${taux.map((x) => `<td class="nb">${D.euros(base(x))}</td>`).join('')}<td class="nb">${D.euros(ht)}</td></tr>
       <tr><td>Montant TVA</td>${taux.map((x) => `<td class="nb">${D.euros(base(x) * x / 100)}</td>`).join('')}<td class="nb">${D.euros(tva)}</td></tr></table>`;
-    const sousTitre = pb ? [`Véhicule immatriculé ${pb.immat || '—'}`, type === 'prop' ? `Valable jusqu’au ${D.jour(d.fin)}` : `Échéance : ${D.jour(d.echeance)}`].join(' · ') : (type === 'prop' ? [d.ref_client && `Chantier / référence : ${d.ref_client}`, `Valable jusqu’au ${D.jour(d.fin)}`].filter(Boolean).join(' · ')
-      : type === 'cmd' ? [d.ref_client && `Votre référence : ${d.ref_client}`, d.livraison && `Livraison prévue le ${D.jour(d.livraison)}`].filter(Boolean).join(' · ')
-        : type === 'fact' ? [parCommande && `Facture récapitulative de ${d.commandes.length} commande${d.commandes.length > 1 ? 's' : ''} (du ${D.jour(d.commandes[0].date)} au ${D.jour(d.commandes[d.commandes.length - 1].date)})`, d.avoir && `Sur la facture N° ${d.origine_ref || ''}`, d.ref_client && `Votre référence : ${d.ref_client}`, !d.avoir && `Échéance : ${D.jour(d.echeance)}`].filter(Boolean).join(' · ')
-          : type === 'bl' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_client && `Votre référence : ${d.ref_client}`].filter(Boolean).join(' · ')
+    const sousTitre = pb ? [`Véhicule immatriculé ${pb.immat || '—'}`, type === 'prop' ? `Valable jusqu’au ${D.jour(d.fin)}` : `Échéance : ${D.jour(d.echeance)}`].join(' · ') : (type === 'prop' ? [d.ref_client && `Chantier / référence : ${d.ref_client}`, D.personnesDoc(d), `Valable jusqu’au ${D.jour(d.fin)}`].filter(Boolean).join(' · ')
+      : type === 'cmd' ? [d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), d.livraison && `Livraison prévue le ${D.jour(d.livraison)}`].filter(Boolean).join(' · ')
+        : type === 'fact' ? [parCommande && `Facture récapitulative de ${d.commandes.length} commande${d.commandes.length > 1 ? 's' : ''} (du ${D.jour(d.commandes[0].date)} au ${D.jour(d.commandes[d.commandes.length - 1].date)})`, d.avoir && `Sur la facture N° ${d.origine_ref || ''}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), !d.avoir && `Échéance : ${D.jour(d.echeance)}`].filter(Boolean).join(' · ')
+          : type === 'bl' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d)].filter(Boolean).join(' · ')
           : type === 'litige' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.ar_num && `Votre AR : ${d.ar_num}`].filter(Boolean).join(' · ')
           : [d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.livraison && `Livraison souhaitée le ${D.jour(d.livraison)}`].filter(Boolean).join(' · '));
     const persoPb = pb ? (type === 'prop' ? `Devis pour le remplacement ${/^[aeiouyéè]/i.test(pb.vitrage || 'pare') ? 'de l’' : 'du '}${esc((pb.vitrage || 'pare-brise').toLowerCase())} du véhicule ${esc(pb.immat || '')}. ${pb.payeur === 'assurance' ? `Pris en charge par ${esc(pb.assurance || 'votre assurance')} selon votre contrat${frPb ? ` : franchise de ${D.euros(frPb)} à votre charge` : ''}. ` : ''}Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`

@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.375"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.376"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1133,7 +1133,7 @@
     const encours = rond2((db.factures || []).filter((f) => f.tiers === t.id && !f.payee).reduce((s, f) => s + ttcD(f), 0) + vendues.filter(nonFact).reduce((s, c) => s + ttcD(c), 0));
     const plafond = +t.encours_max || 0;
     const adresse = [t.adresse, t.cp, t.ville].filter(Boolean).join(' ');
-    const contact = (db.contacts || []).find((k) => k.tiers === t.id) || null;
+    const contact = (db.contacts || []).find((k) => k.tiers === t.id && !(k.auto && !k.email && !k.tel_pro && !k.tel_perso && !k.portable)) || null; // pas une personne ajoutée par une commande, sans coordonnées
     const nomContact = contact ? [contact.prenom, contact.nom].filter(Boolean).join(' ') : '';
     const tel = (contact && (contact.tel || contact.portable)) || t.tel || t.portable; const mail = (contact && contact.email) || t.email;
     const niveaux = ['Prix net']; const niv = Math.max(1, +t.niveau || 1);
@@ -1236,6 +1236,8 @@
     const plafond = t ? +t.encours_max || 0 : 0;
     const infos = [['Client', t ? `<button type="button" class="lien-tout" data-fiche-client="${esc(t.id)}">${esc(t.nom)}</button>` : '—'],
       ['Réf. client', esc(d.ref_client || '—')],
+      d.conducteur ? ['Conducteur de travaux', esc(d.conducteur)] : null,
+      d.commande_par ? ['Commandé par', esc(d.commande_par)] : null,
       t && k !== 'factures' ? ['Remises', +t.remise ? `${esc(String(t.remise))} % sur le prix de base` : 'Ce client n’a pas de remise relative par défaut'] : null,
       [`Date de ${lib}`, esc(jour(d.date))],
       k === 'propositions' ? ['Date de fin de validité', esc(jour(d.fin)) || (d.validite ? `${esc(d.validite)} jours` : '—')] : null,
