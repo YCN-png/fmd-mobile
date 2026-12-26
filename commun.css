@@ -1,0 +1,36 @@
+/* FMD Mobile — toujours actif (26/12/2026) : barre des 8 modules, message bref, alerte de mise à jour, attente. Ne dépend
+   d'aucun des deux jeux de styles (appli : style.css + v4-mobile.css ; écrans du PC : app.css + v4.css + ecrans-pc.css). */
+:root {
+  --m-haut: env(safe-area-inset-top, 0px); --m-bas: env(safe-area-inset-bottom, 0px); --m-dock: 66px;
+  --m-cuivre: linear-gradient(115deg, #EAC2A9, #F7DAC5 30%, #DDB095 62%, #C9987D);
+  --m-plan: rgba(24, 19, 17, .9); --m-trait: rgba(247, 218, 197, .14); --m-txt: #D9CBC1; --m-fort: #F4ECE6;
+}
+:root[data-theme=clair] { --m-plan: rgba(255, 255, 255, .92); --m-trait: rgba(111, 74, 60, .16); --m-txt: #6B574B; --m-fort: #1A1310; }
+body { -webkit-text-size-adjust: 100%; }
+.dock { position: fixed; z-index: 40; left: 50%; bottom: calc(10px + var(--m-bas)); transform: translateX(-50%); display: flex; gap: 4px; padding: 6px; border-radius: 999px; background: var(--m-plan); border: 1px solid var(--m-trait); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); font-family: Montserrat, sans-serif; }
+.dock button { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 48px; height: 48px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--m-txt); font: 600 13px/1 Montserrat, sans-serif; cursor: pointer; }
+.dock button span:not(.badge) { white-space: nowrap; }
+.dock button.actif { background: var(--m-cuivre); color: #080808; font-weight: 700; }
+.dock button:focus-visible { outline: 2px solid #C9987D; outline-offset: 2px; }
+.dock .badge { position: absolute; top: 2px; right: 4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #B23A24; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+/* panneau « Serveur » rangé : le point de couleur seul, pour ne rien couvrir */
+@media (max-width: 1240px) { .srv[data-etat=range] .srv-onglet { width: 26px; height: 44px; padding: 0; justify-content: center; font-size: 0; gap: 0; } .srv[data-etat=range] .srv-onglet > :not(:first-child) { display: none; } }
+.app.en-conversation ~ .srv { display: none; }
+@media (max-width: 1240px) { .dock button { flex-direction: column; gap: 4px; height: 54px; padding: 0 10px; min-width: 76px; font-size: 11.5px; border-radius: 22px; } .dock { border-radius: 28px; } :root { --m-dock: 72px; } }
+@media (max-width: 720px) {
+  .dock { left: 8px; right: 8px; transform: none; gap: 0; padding: 5px; justify-content: space-between; border-radius: 24px; }
+  .dock button { flex: 1 1 auto; min-width: 0; height: 52px; padding: 0; gap: 5px; font-size: clamp(8.4px, 2.25vw, 11px); letter-spacing: -.035em; border-radius: 19px; }
+  .dock button svg { width: 21px; height: 21px; }
+}
+@media (max-width: 400px) { .dock { left: 5px; right: 5px; } }
+@media (max-width: 899px) { .en-conversation .dock { display: none; } }
+/* 16/12/2026 : pendant la saisie au clavier (écran tactile), la barre des modules est cachée */
+body.clavier .dock { display: none !important; }
+
+.toast-mobile { position: fixed; z-index: 95; left: 50%; transform: translateX(-50%); bottom: calc(22px + var(--m-dock) + var(--m-bas)); width: max-content; max-width: min(480px, 92vw); padding: 13px 20px; border-radius: 22px; background: #1C1714; color: #F4ECE6; border: 1px solid rgba(247, 218, 197, .26); font: 600 14px/1.4 Montserrat, sans-serif; text-align: center; }
+.toast-mobile[hidden] { display: none; }
+.maj-mobile { position: fixed; z-index: 96; left: 50%; transform: translateX(-50%); top: calc(12px + var(--m-haut)); width: min(520px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 26px; background: #1C1714; color: #F4ECE6; border: 1px solid rgba(247, 218, 197, .26); font-family: Montserrat, sans-serif; }
+.maj-mobile > div:first-child { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 3px; }
+.maj-mobile b { font-size: 15px; } .maj-mobile small { font-size: 12.5px; color: #BCAEA4; }
+.maj-boutons { display: flex; gap: 8px; } .maj-boutons button { min-height: 44px; padding: 0 16px; border-radius: 999px; font: 700 14px Montserrat, sans-serif; border: 1px solid rgba(247, 218, 197, .26); background: none; color: #F4ECE6; }
+.maj-boutons [data-maj-ok] { background: var(--m-cuivre); color: #080808; border: 0; }

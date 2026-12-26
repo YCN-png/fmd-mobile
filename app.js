@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.377"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.377.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -16,7 +16,6 @@
   const heureFR = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const euros = (n) => (+n || 0).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: (+n || 0) >= 1000 ? 0 : 2 });
   const nomDe = (p) => (p ? (p.nom || `${p.prenom || ''} ${p.nom_famille || ''}`.trim() || p.email || 'Collègue') : 'Collègue');
-  const ESPACE = 'messagerie';
   // Installer l'appli (24/11/2026) : APK Android « coquille » (release fixe « android », jamais la « latest » des PC) ;
   // iPhone : Safari › Partager › Sur l'écran d'accueil. Rien n'est proposé quand l'appli est déjà installée / ouverte dans l'APK.
   const LIEN_APK = 'https://github.com/YCN-png/fmd-telechargement/releases/download/android/FMD-android.apk';
@@ -117,10 +116,10 @@
   async function demarrer(session) {
     S.user = session.user;
     const { data: p } = await sb.from('profils').select('*').eq('id', S.user.id).maybeSingle();
-    S.profil = p || null;
+    S.profil = p || null; poserTheme();
     if (!p || p.statut !== 'valide' || p.actif === false) { app.innerHTML = `<div class="connexion"><form><div class="marque">F</div><h1>Compte en attente</h1><p>Votre demande de compte est bien reçue : elle doit être validée par l’administrateur dans le logiciel FMD (Paramètres › Gestion des utilisateurs). Revenez ensuite ici.</p><button class="btn-verre" type="button" data-deco>Se déconnecter</button></form></div>`; app.querySelector('[data-deco]').onclick = () => sb.auth.signOut(); return; }
     app.innerHTML = '<div class="chargement"><span class="spin" aria-hidden="true"></span>Chargement depuis le serveur…</div>';
-    await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]);
+    await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes(), preparerPc()]);
     ecouter(); demarrerPresence();
     const h = location.hash.slice(1); if (ROUTES.test(h) && h !== 'devis') S.route = h;
     rendre();
@@ -212,11 +211,11 @@
   function ecouter() {
     if (S.canal) sb.removeChannel(S.canal);
     S.canal = sb.channel('mobile-' + moi())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { const m = p.new; if ((m.de === moi() || m.a === moi()) && !S.messages.some((x) => x.id === m.id)) { S.messages.push(m); if (m.a === moi() && S.route === 'conv' && S.conv === m.de) marquerLus(m.de); rendre(true); } })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { const m = p.new; if ((m.de === moi() || m.a === moi()) && !S.messages.some((x) => x.id === m.id)) { S.messages.push(m); rendre(true); } })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (p) => { const m = S.messages.find((x) => x.id === p.new.id); if (m) { Object.assign(m, { lu_le: p.new.lu_le, masque_de: p.new.masque_de, masque_a: p.new.masque_a }); rendre(true); } })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (p) => { S.messages = S.messages.filter((x) => x.id !== (p.old || {}).id); rendre(true); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'taches' }, () => chargerTaches().then(() => rendre(true)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda' }, () => { clearTimeout(RDV.minuteur); RDV.minuteur = setTimeout(majAgenda, 300); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda' }, () => { clearTimeout(S.minuteurAgenda); S.minuteurAgenda = setTimeout(() => chargerAgenda().then(() => rendre(true)), 300); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => majNotesDirect())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes_reponses' }, () => majNotesDirect())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'evenements' }, (p) => { if (!p.new || p.new.module !== 'crm') return;
@@ -224,7 +223,7 @@
         // (avant : crm.json entier relu, produits déjà affichés restés anciens jusqu'à une nouvelle recherche).
         if (p.new.cle === 'produits') { majProduitsDirect(); return; }
         // 21/12/2026 : signaux groupés (1,5 s) : une rafale d'enregistrements = une seule relecture
-        clearTimeout(S.minuteurCRM); S.minuteurCRM = setTimeout(() => chargerCRM().then(() => { if (S.route === 'accueil') rendre(true); }), 1500); })
+        clearTimeout(S.minuteurCRM); S.minuteurCRM = setTimeout(() => chargerCRM().then(() => { prevenirCrm(); if (S.route === 'accueil') rendre(true); }), 1500); })
       .subscribe((statut) => { if (statut === 'SUBSCRIBED') majProduitsDirect(); });
   }
   // Produits modifiés depuis la dernière lecture (heure du serveur, 2 min de marge) : fiches gardées en mémoire et listes
@@ -260,7 +259,17 @@
     if (change) rendre(true);
   }
   // Retour dans l'appli (iPhone : appli en arrière-plan) → tout est relu sur le serveur
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user && S.profil) Promise.all([chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]).then(() => rendre(true)); });
+  let quitteLe = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') { quitteLe = Date.now(); return; }
+    if (!S.user || !S.profil) return;
+    const longtemps = quitteLe && Date.now() - quitteLe > 20000; // appli en veille : le direct a pu être coupé
+    Promise.all([chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes(), longtemps ? demarrerMessagerie() : null]).then(() => {
+      // Écran du PC ouvert : rouvert avec les données à jour, sauf inventaire (garde son écran) et saisie en cours.
+      if (longtemps && PC.nom && PC.nom !== 'inventaire' && !champActif() && !fenetreOuverte() && !saisiePc() && !(PC.rdv && PC.hote.querySelector('[data-retour]'))) PC.nom += '-a-rouvrir';
+      prevenirCrm(); rendre(true);
+    });
+  });
 
   // ================= CRM (lecture seule) =================
   const htDoc = (d) => (d.lignes || []).reduce((s, l) => s + Math.round((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100) * 100) / 100, 0);
@@ -286,27 +295,25 @@
   const champActif = () => { const a = document.activeElement; return a && app.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select') ? a : null; };
   const cleChamp = (el) => { if (el.name && el.type === 'radio') return `[name="${CSS.escape(el.name)}"][value="${CSS.escape(el.value)}"]`; if (el.name) return `[name="${CSS.escape(el.name)}"]`; const d = [...el.attributes].find((x) => x.name.startsWith('data-')); return d ? `[${d.name}${d.value ? `="${CSS.escape(d.value)}"` : ''}]` : null; };
   function rendre(garderDefilement) {
-    const actif = champActif(); const cleActif = actif && !actif.matches('[data-texte], [data-recherche]') ? cleChamp(actif) : null;
+    const surPc = ecranPc(S.route); choisirStyles(!!surPc);
+    if (surPc) { rendrePc(surPc); return; }
+    quitterPc();
+    const actif = champActif(); const cleActif = actif && !actif.matches('[data-recherche]') ? cleChamp(actif) : null;
     const memo = cleActif ? { v: actif.value, deb: actif.selectionStart, fin: actif.selectionEnd } : null;
     const champsFeuille = S.feuille ? [...app.querySelectorAll('.feuille input:not([type=file]), .feuille textarea, .feuille select')].map((el) => [cleChamp(el), el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value]).filter((x) => x[0]) : [];
-    RDV.dernier = RDV.hote && RDV.hote.contains(document.activeElement) ? document.activeElement : null; // champ du dossier à retrouver
-    const y = window.scrollY; const fil = app.querySelector('.fil'); const yFil = fil ? fil.scrollTop : null; const enBas = fil ? fil.scrollHeight - fil.scrollTop - fil.clientHeight < 80 : true;
-    const saisie = app.querySelector('[data-texte]'); const brouillon = saisie ? saisie.value : ''; const focus = saisie && document.activeElement === saisie;
+    const y = window.scrollY;
     const r = S.route;
-    const page = r === 'agenda' ? pageAgenda() : r === 'taches' ? pageTaches() : r === 'notes' ? pageNotes() : (r === 'messages' || r === 'conv') ? pageMessages() : r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'inventaire' ? '<div data-inv-place></div>' : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
-    app.classList.toggle('en-conversation', r === 'conv' || r === 'devis');
-    const fl = r === 'taches' ? 'Nouvelle tâche' : r === 'notes' ? 'Nouvelle note' : r === 'clients' ? 'Nouveau devis' : ''; // maquette V2 : l'agenda et la fiche client ont leur bouton en haut
+    const page = r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
+    app.classList.toggle('en-conversation', r === 'devis');
     const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart, v: champRech.value } : null;
-    app.innerHTML = `<div class="coquille">${page}</div>${dock()}${fl ? `<button type="button" class="flottant" data-ajouter aria-label="${fl}">${ico('plus', 26, 2.4)}</button>` : ''}${S.feuille ? S.feuille : ''}`;
+    app.innerHTML = `<div class="coquille">${page}</div>${dock()}${S.feuille ? S.feuille : ''}`;
     if (rech) { const c = app.querySelector(`[data-recherche="${rech.n}"]`); if (c) { if (c.value !== rech.v) c.value = rech.v; /* lettres pas encore prises en compte (attente de 250 ms) */ c.focus(); try { c.setSelectionRange(rech.pos, rech.pos); } catch { /* */ } } }
-    const t = app.querySelector('[data-texte]'); if (t) { t.value = brouillon; if (focus) t.focus(); }
     if (S.feuille) champsFeuille.forEach(([k, v]) => { const el = app.querySelector('.feuille ' + k); if (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; } });
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
-    const f2 = app.querySelector('.fil'); if (f2) f2.scrollTop = garderDefilement && yFil !== null && !enBas ? yFil : f2.scrollHeight;
     if (garderDefilement) window.scrollTo(0, y);
-    if (r === 'inventaire') placerInventaire(); if (r === 'agenda') placerRdv();
-    chargerImages();
-    if (S.route === 'conv' && S.conv && document.visibilityState === 'visible') marquerLus(S.conv);
+    adresseRoute();
+  }
+  function adresseRoute() {
     const hRoute = S.route === 'client' ? 'clients' : S.route === 'conv' ? 'messages' : S.route === 'doc' ? 'commerce' : S.route === 'produit' ? 'stock' : S.route;
     if (location.hash.slice(1) !== hRoute && ROUTES.test(hRoute)) history.replaceState(null, '', '#' + hRoute);
   }
@@ -488,23 +495,139 @@
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'produits', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
     },
   };
-  function placerInventaire() {
-    const place = app.querySelector('[data-inv-place]'); if (!place || !window.FMDERP || !window.FMDERP.inventaire) return;
-    const actif = INV.hote && INV.hote.contains(document.activeElement) ? document.activeElement : null;
-    if (!INV.hote) { INV.hote = document.createElement('div'); INV.hote.className = 'inv-hote-mobile'; }
-    place.replaceWith(INV.hote);
-    window.FMDERP.MOI = nomDe(S.profil);
-    if (!INV.module) INV.module = window.FMDERP.inventaire.monter(INV.hote, { source: window.FMDERP.inventaire.avecTable ? window.FMDERP.inventaire.avecTable(sourceInventaire, sb) : sourceInventaire, notifier: toast, marque: 'FMD · Stock' });
-    if (actif && actif.isConnected) actif.focus({ preventScroll: true });
+  // ================= écrans du logiciel PC (26/12/2026) =================
+  // Demande de Yacine : « je veux que tu mettes tout pareil pour inventaire agenda note et message ». Ces écrans sont CEUX DU PC :
+  // mêmes fichiers (app/js, app/css, copiés par construire.js), montés ici. Rien n'est réécrit : une nouveauté du PC arrive aussi ici.
+  // Les styles du PC et ceux de l'appli portent les mêmes noms (.btn, .carte…) : un seul des deux jeux est actif à la fois
+  // (choisirStyles). Barre du bas, messages et alertes : commun.css, toujours actif. Réglages tactiles : ecrans-pc.css.
+  const ECRANS_PC = { inventaire: 'inventaire', agenda: 'agenda', taches: 'taches', notes: 'notes', messages: 'messages', conv: 'messages' };
+  const ecranPc = (route) => ECRANS_PC[route] || '';
+  try { if (!localStorage.getItem('fmd-serveur-panneau')) localStorage.setItem('fmd-serveur-panneau', 'range'); } catch { /* panneau « Serveur » rangé au départ : il couvrait les pages */ }
+  const PC = { nom: '', hote: null, instance: null, conv: null, rdv: null };
+  function choisirStyles(pc) {
+    document.querySelectorAll('link[data-ecrans]').forEach((l) => { const eteint = (l.dataset.ecrans === 'pc') !== pc; if (l.disabled !== eteint) l.disabled = eteint; });
+    document.documentElement.classList.toggle('ecran-pc', pc);
   }
-
+  const ctxPc = () => ({ sb, moi: { id: moi(), nom: nomDe(S.profil) }, admin: ['admin', 'super_admin'].includes((S.profil || {}).role), notifier: toast, esc, taches: true, crm: !!S.crm, ouvrirCrm: ouvrirRouteCrm });
+  // Lien « Ouvrir » d'un message ou d'un rendez-vous (route du CRM du PC) → la page de l'appli.
+  function ouvrirRouteCrm(route) {
+    const [tete, , id] = String(route || '').split('/'); const k = CLE_TYPE[tete];
+    if (tete === 'tiers' && id && tiersDe(id)) { S.client = id; aller('client'); }
+    else if (k && docPar(k, id)) ouvrirDoc(`${k}:${id}`);
+    else toast(tete === 'achat' ? 'Les commandes fournisseurs s’ouvrent dans le logiciel sur PC.' : 'Fiche introuvable (supprimée ?).');
+  }
+  // Bouton d'un message : ouvre la fiche, ou décide de l'accord demandé (« Confirmer » / « Refuser »), comme sur le PC.
+  function ouvrirDepuisMessage() {
+    let route = ''; let action = null;
+    try { route = localStorage.getItem('fmd-crm-route') || ''; action = JSON.parse(localStorage.getItem('fmd-crm-action') || 'null'); localStorage.removeItem('fmd-crm-route'); localStorage.removeItem('fmd-crm-action'); } catch { /* */ }
+    if (action && action.route === route) { repondreAccord(route, action.action === 'accorder_enc'); return; }
+    ouvrirRouteCrm(route);
+  }
+  async function repondreAccord(route, oui) {
+    const m = [...S.messages].reverse().find((x) => x.lien && x.lien.accord && x.lien.route === route && x.a === moi()); if (!m) { ouvrirRouteCrm(route); return; }
+    if (!estValideur()) { toast('Seul Farid peut donner cet accord.'); return; }
+    let motif = '';
+    if (oui) { if (!window.confirm('Confirmer la remise et valider le document ? (commission 0 % sur les lignes hors limite)')) return; }
+    else { const r = window.prompt('Refuser : motif envoyé à la personne qui a demandé (facultatif)', ''); if (r === null) return; motif = r.trim(); }
+    try { const ref = await deciderAccord(m, oui, motif); toast(oui ? `Accord donné : ${ref} validé(e).` : `Refusé : ${ref} reste en brouillon.`); prevenirCrm(); }
+    catch (er) { toast('Non enregistré : ' + er.message); }
+  }
+  // Le PC lit le CRM par FMDERP.charger / FMDERPNuage ; ici, la copie du serveur déjà lue par l'appli (S.crm). Rien n'est écrit
+  // par ce chemin : toute écriture passe par modifierCRM (relecture avant envoi).
+  const suiveursCrm = new Set();
+  const prevenirCrm = () => suiveursCrm.forEach((f) => { try { f(); } catch (e) { console.warn('CRM :', e); } });
+  let pcPret = false;
+  const demarrerMessagerie = () => window.FMDMessagerie.demarrer(ctxPc(), { surCompte: () => majBadge(), ouvrir: () => aller('messages'), ouvrirModule: ouvrirDepuisMessage }).catch((e) => console.warn('Messagerie :', e));
+  function preparerPc() {
+    if (pcPret) return demarrerMessagerie(); pcPret = true;
+    const D = window.FMDERP;
+    D.charger = () => S.crm || { version: 3, tiers: [], propositions: [], commandes: [], factures: [], achats: [], contacts: [], produits: [], evenements: [], mouvements: [], inventaires: [] };
+    D.sauver = () => { throw new Error('écriture directe du CRM impossible sur l’appli'); };
+    window.FMDERPNuage = { pret: true, attendrePret: async () => {}, surMaj: (f) => { suiveursCrm.add(f); return () => suiveursCrm.delete(f); } };
+    const monterRdv = window.FMDRdv.monter; // rendez-vous : appareil photo, « Ma position » et signature d'un devis propres à l'appli
+    window.FMDRdv.monter = (el, c) => { PC.rdv = Object.assign(c, { mobile: true, signerDevis: signerDevisRdv }); return monterRdv(el, PC.rdv); };
+    window.FMDRdv.demarrer({ sb, moi: { id: moi() }, collegues: () => S.profils.filter((p) => p.id !== moi()).map((p) => ({ id: p.id, nom: nomDe(p) })), envoyer: (a, t, l) => window.FMDMessagerie.envoyerA(a, t, l) });
+    window.FMDV4.changer = changerTheme; // bouton sombre / clair de la messagerie
+    return demarrerMessagerie();
+  }
+  // Sombre / clair : choix gardé sur l'appareil ; au premier lancement, celui du compte (Paramètres › Apparence du PC).
+  const CLE_THEME = 'fmd-mobile-theme';
+  function poserTheme(choix) {
+    let t = ['agenda', 'inventaire'].includes(PC.nom) ? 'sombre' : choix; // ces deux écrans sont toujours sombres, comme sur le PC
+    if (!t) { try { t = localStorage.getItem(CLE_THEME); } catch { /* */ } }
+    if (!t) t = ((S.profil || {}).preferences || {}).theme; t = t === 'clair' ? 'clair' : 'sombre';
+    if (document.documentElement.dataset.theme !== t) document.documentElement.dataset.theme = t; window.FMDV4.suivre();
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === 'clair' ? '#F8F1EB' : '#080808';
+  }
+  function changerTheme(choix) { try { localStorage.setItem(CLE_THEME, choix); } catch { /* choix non gardé */ } poserTheme(choix); }
+  function majBadge() { const b = app.querySelector('.dock [data-aller="messages"]'); if (!b) return; const n = nonLus(); const x = b.querySelector('.badge'); if (x) x.remove(); if (n) b.insertAdjacentHTML('beforeend', `<span class="badge">${n}</span>`); }
+  function quitterPc() {
+    if (!PC.nom) return; const i = PC.instance; PC.nom = ''; PC.instance = null; PC.hote = null; PC.conv = null; PC.rdv = null; app.classList.remove('en-conversation'); poserTheme();
+    if (i && i.detruire) { try { i.detruire(); } catch (e) { console.warn('Écran :', e); } }
+  }
+  function rendrePc(nom) {
+    // Déjà ouvert : l'écran se met à jour tout seul (temps réel du module), seule la barre du bas change.
+    if (PC.nom === nom && PC.hote && PC.hote.isConnected && !(nom === 'messages' && S.route === 'conv' && S.conv !== PC.conv)) { majBadge(); return; }
+    quitterPc();
+    app.innerHTML = `<div class="hote-pc" data-hote="${nom}"></div>${dock()}`; app.classList.remove('en-conversation');
+    PC.nom = nom; PC.hote = app.querySelector('.hote-pc'); document.documentElement.dataset.ecran = nom; poserTheme();
+    window.FMDV4.zone(nom === 'inventaire' ? 'cadre' : nom === 'agenda' ? 'menu' : 'page');
+    // Les boutons de ces écrans ne sont pas ceux de l'appli (mêmes noms d'attributs) : leurs évènements s'arrêtent ici.
+    if (nom !== 'inventaire') ['click', 'input', 'change', 'submit', 'keydown'].forEach((x) => PC.hote.addEventListener(x, (e) => e.stopPropagation()));
+    if (tactile()) { // clavier du téléphone : « Entrée » va à la ligne (le bouton envoie), et les consignes de clavier n'ont pas de sens
+      PC.hote.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'TEXTAREA') e.stopPropagation(); }, true);
+      const court = () => PC.hote && PC.hote.querySelectorAll('textarea').forEach((x) => { const v = x.placeholder.replace(/\s*\(Entrée.*\)$/, ''); if (v !== x.placeholder) x.placeholder = v; });
+      new MutationObserver(court).observe(PC.hote, { childList: true, subtree: true });
+    }
+    if (nom === 'agenda') { // semaine sur téléphone : elle dépasse de l'écran, on l'ouvre sur aujourd'hui
+      let vue = null;
+      const caler = () => { const d = PC.hote && PC.hote.querySelector('.ag-h-defile'); if (!d || d === vue) return; vue = d; const j = d.querySelector('.ag-h-col.aujourdhui'); if (j && d.scrollWidth > d.clientWidth + 4) d.scrollLeft += j.getBoundingClientRect().left - d.getBoundingClientRect().left - 56; };
+      new MutationObserver(caler).observe(PC.hote, { childList: true, subtree: true });
+    }
+    if (nom === 'inventaire') placerInventaire(PC.hote);
+    else {
+      const z = document.createElement('div'); z.className = 'page-agenda'; z.id = 'page-agenda'; PC.hote.appendChild(z);
+      if (nom === 'messages') monterMessages(z);
+      else PC.instance = { agenda: window.FMDAgenda, taches: window.FMDTaches, notes: window.FMDNotes }[nom].monter(z, ctxPc());
+    }
+    PC.hote.scrollTop = 0; adresseRoute();
+  }
+  // Téléphone : la liste OU la conversation (le PC montre les deux). « Retour » referme la conversation : ses nouveaux messages
+  // ne doivent pas passer pour lus pendant que la liste est affichée.
+  function monterMessages(z) {
+    const M = window.FMDMessagerie; const ouverte = S.route === 'conv' && S.conv; PC.conv = ouverte || null;
+    if (ouverte) M.ouvrirConversation(S.conv);
+    const i = M.monter(z, ctxPc());
+    const sansClavier = () => { if (tactile()) setTimeout(() => { const x = document.activeElement; if (x && z.contains(x) && x.tagName === 'TEXTAREA') x.blur(); }, 0); }; if (ouverte) sansClavier(); // ouvrir une conversation ne sort pas le clavier : on lit d'abord
+    const montrer = (oui) => app.classList.toggle('en-conversation', !!oui); montrer(ouverte);
+    const retour = () => { const t = z.querySelector('.msg-conv-tete'); if (t && !t.querySelector('.msg-retour')) t.insertAdjacentHTML('afterbegin', '<button type="button" class="msg-retour" aria-label="Retour aux conversations">‹</button>'); };
+    const obs = new MutationObserver(retour); obs.observe(z, { childList: true }); retour();
+    z.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-msg-contact]'); if (c) { S.route = 'conv'; S.conv = PC.conv = c.dataset.msgContact; montrer(true); sansClavier(); return; }
+      if (e.target.closest('.msg-retour')) { S.conv = null; S.route = 'messages'; PC.nom = 'retour'; rendre(); }
+    });
+    PC.instance = { detruire() { obs.disconnect(); i.detruire(); } };
+  }
+  function placerInventaire(place) {
+    if (!INV.hote) { INV.hote = document.createElement('div'); INV.hote.className = 'inv-hote inv-hote-mobile'; INV.hote.dataset.invHote = ''; }
+    place.appendChild(INV.hote);
+    window.FMDERP.MOI = nomDe(S.profil);
+    if (!INV.module) INV.module = window.FMDERP.inventaire.monter(INV.hote, { source: window.FMDERP.inventaire.avecTable ? window.FMDERP.inventaire.avecTable(sourceInventaire, sb) : sourceInventaire, notifier: toast, marque: 'FMD · Stock', accueil: true });
+  }
 
   function dock() {
     const n = nonLus();
-    const b = (r, nom, lib, autres = [], attr = '') => `<button type="button" ${attr || `data-aller="${r}"`} class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}">${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
+    const b = (r, nom, lib, autres = []) => `<button type="button" data-aller="${r}" class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}"${S.route === r ? ' aria-current="page"' : ''}>${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
     return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Tiers', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Catalogue', ['produit'])}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
   }
-  const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></header>`;
+  const btnCompte = () => `<button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button>`;
+  const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div>${btnCompte()}</header>`;
+  // Barre du haut des pages : recherche, puis bouton propre à la page (scanner) et compte.
+  const barreHaut = (cle, valeur, texte, lib, plus = '') => `<div class="barre-haut"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="${cle}" value="${esc(valeur || '')}" placeholder="${esc(texte)}" aria-label="${esc(lib)}"></label>${plus}${btnCompte()}</div>`;
+  // Affiche V4 (26/12/2026) : même présentation que FMDV4.affiche sur PC, avec les objets 3D de app/assets.
+  // titre, dedans et bas : HTML déjà échappé ; boutons : [[texte, attributs]].
+  const affiche = ({ objet, titre, texte = '', classe = '', boutons = [], dedans = '', bas = '' }) => `<section class="une ${classe}"><div class="une-t"><h1>${titre}</h1>${texte ? `<p>${esc(texte)}</p>` : ''}${dedans}${boutons.length ? `<div class="une-b">${boutons.map(([t, a], i) => `<button type="button" class="${i ? 'btn-verre' : 'btn-metal'}" ${a}>${esc(t)}</button>`).join('')}</div>` : ''}</div><img class="une-objet" src="${objet}" alt="" draggable="false">${bas}</section>`;
+  const nombre = (n, un, des) => `${(+n || 0).toLocaleString('fr-FR')} ${n > 1 ? des || un + 's' : un}`;
 
   // ---------- accueil (maquette V2, page 1 du PDF « FMD Tablette V2 ») ----------
   // Recherche « Client, produit, commande… », anneau des ventes du mois (objectif de Farid, marge, commandes), aujourd'hui,
@@ -524,7 +647,7 @@
   const photoDoc = (d, cls = '') => { const p = (d.lignes || []).map((l) => S.produitsCache[l.produit]).find((x) => x && x.image && /^(data:image|https:)/.test(x.image));
     return `<span class="photo-doc ${cls}">${p ? `<img src="${esc(p.image)}" alt="">` : ''}</span>`; };
   const anneauSVG = (pct, centre, sous, taille = 150, id = 'anneau') => { const circ = 2 * Math.PI * 82; const v = Math.max(0, Math.min(100, pct || 0));
-    return `<svg width="${taille}" height="${taille}" viewBox="0 0 200 200" role="img" aria-label="${esc(centre + ' ' + sous)}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7DAC5"></stop><stop offset=".5" stop-color="#C9987D"></stop><stop offset="1" stop-color="#6F4A3C"></stop></linearGradient></defs><circle cx="100" cy="100" r="82" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="14"></circle>${v ? `<circle cx="100" cy="100" r="82" fill="none" stroke="url(#${id})" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(circ * v) / 100} ${circ}" transform="rotate(-90 100 100)"></circle>` : ''}<text x="100" y="${sous ? 104 : 112}" text-anchor="middle" fill="#F5EFEA" font-family="Montserrat Alternates, Montserrat, sans-serif" font-size="${String(centre).length > 7 ? 28 : 38}" font-weight="700">${esc(centre)}</text>${sous ? `<text x="100" y="130" text-anchor="middle" fill="#C9AFA0" font-family="Montserrat, sans-serif" font-size="13">${esc(sous)}</text>` : ''}</svg>`; };
+    return `<svg width="${taille}" height="${taille}" viewBox="0 0 200 200" role="img" aria-label="${esc(centre + ' ' + sous)}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7DAC5"></stop><stop offset=".5" stop-color="#C9987D"></stop><stop offset="1" stop-color="#6F4A3C"></stop></linearGradient></defs><circle cx="100" cy="100" r="82" fill="none" class="anneau-fond" stroke-width="14"></circle>${v ? `<circle cx="100" cy="100" r="82" fill="none" stroke="url(#${id})" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(circ * v) / 100} ${circ}" transform="rotate(-90 100 100)"></circle>` : ''}<text x="100" y="${sous ? 104 : 112}" text-anchor="middle" class="anneau-centre" font-family="Montserrat Alternates, Montserrat, sans-serif" font-size="${String(centre).length > 7 ? 28 : 38}" font-weight="700">${esc(centre)}</text>${sous ? `<text x="100" y="130" text-anchor="middle" class="anneau-sous" font-family="Montserrat, sans-serif" font-size="13">${esc(sous)}</text>` : ''}</svg>`; };
   // Documents envoyés pour contrôle et pas encore contrôlés (par moi ou pour moi)
   function enAttenteControle() {
     const repondu = (m) => S.messages.some((x) => x.de === m.a && x.a === m.de && x.lien && x.lien.reponse && x.lien.route === m.lien.route && x.created_at >= m.created_at);
@@ -558,334 +681,80 @@
       <section class="widget"><div class="tete"><h2>Propositions commerciales et commandes</h2><small>${docs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}"><span class="txt"><b>${esc(d.ref)}</b><small>${esc(d._t)} · ${esc((tiersDe(d.tiers) || {}).nom || '—')} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucun document.</p>'}</section>
       <section class="widget"><div class="tete"><h2>Produits</h2><small>${prods.length}</small></div>${prods.length ? prods.map((p) => `<button type="button" class="ligne-produit" data-acc-produit="${esc(p.id)}">${imageProduit(p, 44)}<span class="txt"><b>${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')}${emplacements(p)[0] ? ' · ' + esc(emplacements(p)[0]) : ''}</small></span><span class="droite"><b>${(+p.stock || 0).toLocaleString('fr-FR')}</b><small>en stock</small></span></button>`).join('') : '<p class="vide">Aucun produit.</p>'}</section></div>`;
   }
+  // Journée en cours : de 8 h à 18 h, élargie si un rendez-vous dépasse. Tablette : une frise ; téléphone : les lignes à la suite.
+  function friseJour(evts) {
+    const h = (iso) => { const d = new Date(iso); return d.getHours() + d.getMinutes() / 60; };
+    const l = evts.map((e) => { const a = e.journee ? 8 : h(e.debut); const f = e.journee ? 18 : jourISO(new Date(e.fin)) === aujISO() ? h(e.fin) : 24; return { e, a, f: Math.max(f, a + 0.5) }; });
+    const deb = Math.min(8, ...l.map((x) => Math.floor(x.a))); const fin = Math.max(18, ...l.map((x) => Math.ceil(x.f))); const pct = (x) => Math.round(((x - deb) / (fin - deb)) * 1000) / 10;
+    const rangs = []; l.forEach((x) => { const a = Math.min(x.a, fin - (fin - deb) * 0.34); let k = rangs.findIndex((v) => v <= a); if (k < 0) k = rangs.length; rangs[k] = Math.max(x.f, x.a + (fin - deb) * 0.34); x.k = k; }); // une étiquette occupe au moins un tiers de la frise
+    const m = new Date().getHours() + new Date().getMinutes() / 60; const passe = (e) => !e.journee && new Date(e.fin) < new Date();
+    const heures = []; for (let x = deb; x <= fin; x += 2) heures.push(`<i style="--x:${pct(x)}%">${x} h</i>`);
+    return `<div class="frise" style="--n:${Math.max(1, rangs.length)}"><div class="frise-h" aria-hidden="true">${heures.join('')}</div>${m >= deb && m <= fin ? `<span class="frise-m" style="--x:${pct(m)}%" aria-hidden="true"></span>` : ''}${l.map(({ e, a, f, k }) => `<button type="button" class="frise-e ${couleurEvt(e)}${passe(e) ? ' passe' : ''}" style="--x:${pct(a)}%;--l:${Math.round((pct(f) - pct(a)) * 10) / 10}%;--k:${k}" data-rdv="${esc(String(e.id))}"><b>${e.journee ? 'Journée' : heureFR(e.debut)}</b><span>${esc(e.titre || e.tiers_nom || 'Rendez-vous')}</span>${e.lieu ? `<small>${esc(e.lieu)}</small>` : ''}</button>`).join('')}</div>`;
+  }
+  function carteVentes(v, margePc) {
+    const mois = new Date().toLocaleDateString('fr-FR', { month: 'long' }); const pc = v && v.pc !== null ? v.pc : null;
+    return `<section class="or ventes-or" aria-label="Ventes du mois"><h2>Ventes ${/^[aeiouhé]/i.test(mois) ? 'd’' : 'de '}${esc(mois)}</h2><b class="or-gros">${v ? euros(v.ca) : '—'}</b>
+      ${pc !== null ? `<div class="or-barre" role="img" aria-label="${pc} % de l’objectif"><i style="width:${Math.min(100, Math.max(2, pc))}%"></i></div><p><b>${pc} %</b> de l’objectif de ${euros(v.objectif)}</p>` : '<p>Aucun objectif fixé pour ce mois.</p>'}
+      <div class="or-pied"><span><b>${v ? v.nb : 0}</b> commande${v && v.nb > 1 ? 's' : ''}</span>${margeCachee ? '' : `<span>Marge <b>${margePc !== null ? margePc + ' %' : '—'}</b></span>`}${boutonMarge()}</div></section>`;
+  }
   function pageAccueil() {
     const date = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     const prenom = (S.profil.prenom || nomDe(S.profil).split(' ')[0]);
     const v = ventes(); const cmdsMois = v ? v.cmds : [];
-    const evtsJour = S.evts.filter((e) => e.proprietaire === undefined || e.proprietaire === moi()).filter((e) => jourISO(new Date(e.debut)) === aujISO());
-    const restantes = S.taches.filter((t) => !t.fait); const taches = restantes.slice(0, 4);
-    const convs = conversations().filter((c) => c.dernier).slice(0, 2);
+    const evts = S.evts.filter((e) => e.proprietaire === undefined || e.proprietaire === moi());
+    const evtsJour = evts.filter((e) => jourISO(new Date(e.debut)) === aujISO()).sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+    const suivant = evtsJour.length ? null : evts.filter((e) => new Date(e.debut) > new Date()).sort((a, b) => String(a.debut).localeCompare(String(b.debut)))[0];
+    const restantes = S.taches.filter((t) => !t.fait); const taches = restantes.slice(0, 5); const retard = restantes.filter((t) => t.date_prevue && t.date_prevue < aujISO()).length;
+    const convs = conversations().filter((c) => c.dernier).slice(0, 3);
     const cmds = commandesASuivre();
     chargerCouts([...idsLignes(cmdsMois), ...idsLignes(cmds)]);
     const m = margeDocs(cmdsMois); const margePc = m && m.ht > 0 ? Math.round(((m.ht - m.cout) / m.ht) * 100) : null;
     const ctl = enAttenteControle();
     const pied = ctl.recus.length ? `<button type="button" class="pied-widget" data-conv="${esc(ctl.recus[0].de)}">${ctl.recus.length} ${ctl.nom(ctl.recus)} à contrôler ›</button>`
       : ctl.envoyes.length ? `<button type="button" class="pied-widget" data-conv="${esc(ctl.envoyes[0].a)}">${ctl.envoyes.length} ${ctl.nom(ctl.envoyes)} en attente de contrôle</button>` : '';
-    const recherche = S.rechAccueil.trim();
-    return `<header class="entete acc-entete"><div><small>${esc(date)}</small><h1>Bonjour ${esc(prenom)}<span>.</span></h1></div>
-        <div class="entete-droite"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="accueil" value="${esc(S.rechAccueil)}" placeholder="Client, produit (+ fournisseur), commande…" aria-label="Chercher un client, un produit, une commande"></label><button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button></div></header>
-      ${recherche ? resultatsAccueil() : `<div class="grille accueil">
-        <section class="widget chaud large" aria-label="Ventes du mois"><div class="ventes">${anneauSVG(v && v.pc !== null ? v.pc : 0, v && v.pc !== null ? v.pc + ' %' : '—', v && v.pc !== null ? 'de l’objectif' : 'sans objectif')}<div class="chiffres"><span class="eti">Ventes de ${esc(new Date().toLocaleDateString('fr-FR', { month: 'long' }))}</span><span class="gros">${v ? euros(v.ca) : '—'}</span><span class="sous">${v && v.objectif ? `Objectif fixé par Farid : ${euros(v.objectif)}` : 'Aucun objectif fixé pour ce mois'}</span><div class="pastilles">${margePc !== null && !margeCachee ? `<span class="pastille">Marge ${margePc} %</span>` : ''}<span class="pastille neutre">${v ? v.nb : 0} commande${v && v.nb > 1 ? 's' : ''}</span></div></div></div></section>
-        <section class="widget" aria-label="Aujourd’hui"><div class="tete"><h2>Aujourd’hui</h2><small>${evtsJour.length} rendez-vous</small></div>${evtsJour.length ? evtsJour.slice(0, 3).map(ligneEvt).join('') : '<p class="vide">Rien de prévu aujourd’hui.</p>'}</section>
-        <section class="widget chaud widget-messages" aria-label="Messages"><div class="tete"><h2>Messages</h2>${nonLus() ? `<span class="compteur">${nonLus()}</span>` : ''}</div>${convs.length ? convs.map(ligneConv).join('') : '<p class="vide">Aucun message.</p>'}${pied}</section>
-        <section class="widget" aria-label="Tâches"><div class="tete"><h2>Tâches</h2><button type="button" class="lien" data-aller="taches">${restantes.length} restante${restantes.length > 1 ? 's' : ''} ›</button></div>${taches.length ? taches.map((t) => ligneTache(t, true)).join('') : '<p class="vide">Tout est fait.</p>'}</section>
+    const barre = barreHaut('accueil', S.rechAccueil, 'Client, produit…', 'Chercher un client, un produit, une commande');
+    if (S.rechAccueil.trim()) return barre + resultatsAccueil();
+    const phrase = `${date.charAt(0).toUpperCase() + date.slice(1)}. ${evtsJour.length ? nombre(evtsJour.length, 'rendez-vous', 'rendez-vous') : 'Aucun rendez-vous'}, ${restantes.length ? nombre(restantes.length, 'tâche') + ' à faire' : 'aucune tâche en attente'}${retard ? `, dont ${retard} en retard` : ''}.`;
+    const tuile = (img, nom, attr) => `<button type="button" class="tuile" ${attr}><img src="${img}" alt="" draggable="false"><span>${nom}</span></button>`;
+    return `${barre}<div class="grille accueil">
+        ${affiche({ classe: 'une-accueil', objet: 'assets/v4/horloge.webp', titre: `Bonjour ${esc(prenom)}<span>.</span>`, texte: phrase, boutons: [['Voir ma journée', 'data-aller="agenda"'], ['Mes tâches', 'data-aller="taches"']],
+          bas: evtsJour.length ? friseJour(evtsJour) : suivant ? `<button type="button" class="une-suite" data-rdv="${esc(String(suivant.id))}">Prochain rendez-vous : <b>${esc(suivant.titre || suivant.tiers_nom || 'Rendez-vous')}</b>, ${esc(new Date(suivant.debut).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}${suivant.journee ? '' : ` à ${heureFR(suivant.debut)}`}</button>` : '' })}
+        ${carteVentes(v, margePc)}
+        <section class="tuiles" aria-label="Actions rapides">${tuile('assets/v4/carnet.webp', 'Nouvelle proposition commerciale', 'data-nouveau-devis')}${tuile('rayons/box.webp', 'Nouvelle commande', 'data-nouvelle-commande')}${tuile('rayons/helmet.webp', 'Nouveau client', 'data-nouveau-tiers="C"')}${tuile('rayons/loupe.webp', 'Scanner un produit', 'data-scanner-accueil')}</section>
+        <section class="widget w-suivre" aria-label="Commandes à suivre"><div class="tete"><h2>Commandes à suivre</h2>${cmds.length ? '<button type="button" class="lien-tout" data-toutes-commandes>Tout voir</button>' : ''}</div>${cmds.length ? `<div class="convs">${cmds.slice(0, 4).map((c) => { const t = tiersDe(c.tiers); return `<button type="button" class="conv" data-voir-doc="commandes:${esc(c.id)}">${t ? avatarTiers(t, 46) : ''}<span class="txt"><b>${esc(c.nomTiers)}</b><small>${esc(c.ref)} · ${euros(c.ht)} HT</small></span><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucune commande en cours.</p>'}</section>
+        <section class="widget widget-messages" aria-label="Messages"><div class="tete"><h2>Messages</h2>${nonLus() ? `<span class="compteur">${nonLus()}</span>` : ''}</div>${convs.length ? `<div class="convs">${convs.map(ligneConv).join('')}</div>` : '<p class="vide">Aucun message.</p>'}${pied}</section>
+        <section class="widget w-taches" aria-label="Tâches"><div class="tete"><h2>Tâches</h2><button type="button" class="lien-tout" data-aller="taches">${restantes.length ? `Tout voir (${restantes.length})` : 'Ouvrir'}</button></div>${taches.length ? taches.map((t) => ligneTache(t, true)).join('') : '<p class="vide">Tout est fait.</p>'}</section>
         ${raccourciNotes()}
-        <section class="widget large" aria-label="Commandes à suivre"><div class="tete"><h2>Commandes à suivre</h2>${cmds.length ? '<button type="button" class="lien-tout" data-toutes-commandes>Tout voir</button>' : ''}</div>${cmds.length ? `<div class="cartes-cmd">${cmds.slice(0, 3).map((c) => `<button type="button" class="carte-cmd" data-fiche-client="${esc(c.tiers)}">${photoDoc(c)}<span class="l1"><b>${esc(c.nomTiers)}</b><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></span><small>${esc(c.ref)} · ${euros(c.ht)} HT</small></button>`).join('')}</div>` : '<p class="vide">Aucune commande en cours.</p>'}</section>
-        <section class="widget" aria-label="Actions rapides"><div class="actions">
-          <button type="button" class="action metal" data-nouveau-devis>${ico('devis', 24)}Nouvelle proposition commerciale</button>
-          <button type="button" class="action" data-nouvelle-commande>${ico('commande', 24)}Commande</button>
-          <button type="button" class="action" data-aller="clients">${ico('clientPlus', 24)}Client</button>
-          <button type="button" class="action" data-scanner-accueil>${ico('codebarre', 24)}Scanner</button></div></section>
-      </div>`}`;
+      </div>`;
   }
   function feuilleCommandes() {
     const l = commandesASuivre(true);
     ouvrirFeuille(`<h3>Commandes à suivre</h3><div class="liste-feuille">${l.length ? l.map((c) => `<button type="button" class="conv" data-fiche-client="${esc(c.tiers)}"><span class="txt"><b>${esc(c.nomTiers)}</b><small>${esc(c.ref)} · ${euros(c.ht)} HT · ${c.date ? new Date(c.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''}</small></span><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></button>`).join('') : '<p class="vide">Aucune commande en cours.</p>'}</div><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
   const couleurEvt = (e) => (e.masque ? 'gris' : e.couleur === 'bleu' ? 'bleu' : e.couleur === 'vert' ? 'vert' : '');
-  const ligneEvt = (e) => `<div class="ligne-evt"><span class="barre ${couleurEvt(e)}"></span><div><b>${esc(e.titre)}</b><span>${e.journee ? 'Toute la journée' : heureFR(e.debut)}${e.lieu ? ' · ' + esc(e.lieu) : ''}</span></div></div>`;
   function ligneTache(t, simple) {
     const d = t.date_prevue ? new Date(t.date_prevue + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
     const de = t.de && t.de !== moi() ? 'de ' + nomDe(profil(t.de)) : '';
     return `<div class="tache ${t.fait ? 'faite' : ''}"><button type="button" class="coche ${t.fait ? 'faite' : ''}" data-cocher="${t.id}" aria-label="${t.fait ? 'Marquer à faire' : 'Marquer fait'} : ${esc(t.titre)}">${t.fait ? ico('coche', 16, 3) : ''}</button><div class="txt"><b>${t.priorite === 'urgente' ? '<span class="urgent">Urgent</span>' : ''}${esc(t.titre)}</b>${!simple && (d || de || t.heure) ? `<small>${[d, t.heure ? String(t.heure).slice(0, 5) : '', de].filter(Boolean).join(' · ')}</small>` : ''}</div></div>`;
   }
 
-  // ---------- agenda (maquette V2, page 5 du PDF) : Jour / Semaine / Mois, mini-calendrier, agendas des collègues ----------
-  // Données : RPC agenda_voir (événements privés des autres = « Occupé », hachurés), lue pour la période affichée et chaque
-  // agenda coché. Tablette : colonne de gauche (mois, agendas, tâches du jour) + grille. Téléphone : vue Jour par défaut.
-  const COUL_AG = { rg: '#C9987D', vert: '#86c39f', bleu: '#7fa7d9', ambre: '#e0b45c', rouge: '#e8806d' };
-  const COUL_QUI = ['#C9987D', '#7fa7d9', '#86c39f', '#e0b45c', '#e8806d', '#b89ad9'];
-  const AG = { vue: null, ref: aujISO(), qui: null, evts: [], cle: '', charge: false, mois: null };
-  try { const q = JSON.parse(localStorage.getItem('fmd-agenda-qui') || 'null'); if (Array.isArray(q)) AG.qui = q; } catch { /* moi seul */ }
-  const dISO = (iso) => new Date(iso + 'T12:00:00');
-  const plusJours = (iso, n) => { const d = dISO(iso); d.setDate(d.getDate() + n); return jourISO(d); };
-  const lundiDe = (iso) => { const d = dISO(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return jourISO(d); };
-  const couleurQui = (id) => { const l = [moi(), ...S.profils.filter((p) => p.id !== moi()).map((p) => p.id)]; return COUL_QUI[Math.max(0, l.indexOf(id)) % COUL_QUI.length]; };
-  function periodeAgenda() {
-    const v = AG.vue;
-    if (v === 'jour') { const l = lundiDe(AG.ref); return { debut: l, n: 7, jours: [AG.ref] }; }
-    if (v === 'semaine') { const l = lundiDe(AG.ref); return { debut: l, n: 7, jours: Array.from({ length: 7 }, (_, i) => plusJours(l, i)) }; }
-    const p = AG.ref.slice(0, 7) + '-01'; const l = lundiDe(p); return { debut: l, n: 42, jours: Array.from({ length: 42 }, (_, i) => plusJours(l, i)) };
-  }
-  async function chargerVueAgenda() {
-    const per = periodeAgenda(); const qui = AG.qui; const cle = per.debut + per.n + qui.join(',');
-    if (AG.cle === cle || AG.charge === cle) return; AG.charge = cle;
-    const debut = dISO(per.debut); debut.setHours(0, 0, 0, 0); const fin = new Date(debut); fin.setDate(fin.getDate() + per.n);
-    const l = [];
-    await Promise.all(qui.map(async (q) => { const { data, error } = await sb.rpc('agenda_voir', { p_debut: debut.toISOString(), p_fin: fin.toISOString(), p_qui: q }); if (!error) (data || []).forEach((e) => l.push({ ...e, _qui: q })); }));
-    if (AG.charge !== cle) return;
-    AG.evts = l.sort((a, b) => String(a.debut).localeCompare(String(b.debut))); AG.cle = cle; AG.charge = false;
-    if (S.route === 'agenda') rendre(true);
-  }
-  const evtsDuJour = (iso) => AG.evts.filter((e) => { const d = new Date(e.debut), f = new Date(e.fin); const j0 = dISO(iso); j0.setHours(0, 0, 0, 0); const j1 = new Date(j0); j1.setDate(j1.getDate() + 1); return d < j1 && f > j0; });
-  const styleEvt = (e) => (e.masque ? '' : `--c:${e._qui && e._qui !== moi() ? couleurQui(e._qui) : COUL_AG[e.couleur] || COUL_AG.rg}`);
-  const classeEvt = (e) => `ag-evt${e.masque ? ' masque' : ''}${!e.masque && (!e._qui || e._qui === moi()) && (!e.couleur || e.couleur === 'rg') ? ' metal' : ''}`;
-  // Grille horaire (1 jour ou 7 jours) : événements placés à l'heure, chevauchements côte à côte, trait « maintenant »
-  function grilleHoraire(jours) {
-    const PX = 56; const ev = jours.map((j) => evtsDuJour(j).filter((e) => !e.journee));
-    const heures = ev.flat().flatMap((e) => [new Date(e.debut).getHours(), new Date(e.fin).getHours() + (new Date(e.fin).getMinutes() ? 1 : 0)]);
-    const h0 = Math.max(0, Math.min(8, ...heures)), h1 = Math.min(24, Math.max(18, ...heures));
-    const auj = aujISO(); const now = new Date(); const minNow = (now.getHours() - h0) * 60 + now.getMinutes();
-    const journees = jours.map((j) => evtsDuJour(j).filter((e) => e.journee));
-    const colonnes = jours.map((j, k) => {
-      const l = ev[k].map((e) => { const d = new Date(e.debut), f = new Date(e.fin); const j0 = dISO(j); j0.setHours(h0, 0, 0, 0);
-        return { e, s: Math.max(0, (d - j0) / 60000), f: Math.min((h1 - h0) * 60, (f - j0) / 60000) }; }).filter((x) => x.f > x.s).sort((a, b) => a.s - b.s);
-      const fins = []; l.forEach((x) => { let c = fins.findIndex((fn) => fn <= x.s); if (c < 0) { c = fins.length; fins.push(0); } fins[c] = x.f; x.c = c; }); const n = Math.max(1, fins.length);
-      return `<div class="ag-col${j === auj ? ' auj' : ''}" data-ag-creneau="${j}" data-h0="${h0}">${l.map((x) => { const e = x.e; const court = x.f - x.s < 45;
-        return `<button type="button" class="${classeEvt(e)}${court ? ' court' : ''}" data-ag-evt="${esc(e.id)}" style="${styleEvt(e)};top:${(x.s / 60) * PX}px;height:${Math.max(22, ((x.f - x.s) / 60) * PX - 3)}px;left:calc(${(x.c / n) * 100}% + 3px);width:calc(${100 / n}% - 6px)"><b>${esc(e.titre || 'Sans titre')}</b>${court ? ` <small>${heureFR(e.debut)}</small>` : `<small>${heureFR(e.debut)}${x.f - x.s >= 75 ? ' – ' + heureFR(e.fin) : ''}${e.masque && e._qui ? ' · ' + esc(nomDe(profil(e._qui)).split(' ')[0]) + ' (privé)' : e.lieu ? ' · ' + esc(e.lieu) : ''}</small>`}</button>`; }).join('')}
-        ${j === auj && minNow > 0 && minNow < (h1 - h0) * 60 ? `<span class="ag-maintenant" style="top:${(minNow / 60) * PX}px"></span>` : ''}</div>`; }).join('');
-    const tete = jours.length > 1 ? `<div class="ag-tete" style="--n:${jours.length}"><span></span>${jours.map((j) => { const d = dISO(j); const we = d.getDay() === 0 || d.getDay() === 6;
-      return `<button type="button" data-ag-jour="${j}" data-ag-vers="jour" class="${j === auj ? 'auj' : ''}${we ? ' we' : ''}"><small>${d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}</small><b>${d.getDate()}</b></button>`; }).join('')}</div>` : '';
-    const jt = journees.some((x) => x.length) ? `<div class="ag-journee" style="--n:${jours.length}"><span>Journée</span>${journees.map((x) => `<div>${x.map((e) => `<button type="button" class="${classeEvt(e)} puce" data-ag-evt="${esc(e.id)}" style="${styleEvt(e)}">${esc(e.titre)}</button>`).join('')}</div>`).join('')}</div>` : '';
-    return `<div class="ag-grille" style="--n:${jours.length};--px:${PX}px">${tete}${jt}<div class="ag-corps"><div class="ag-heures">${Array.from({ length: h1 - h0 }, (_, i) => `<span style="top:${i * PX}px">${h0 + i}h</span>`).join('')}</div><div class="ag-cols" style="height:${(h1 - h0) * PX}px">${colonnes}</div></div></div>`;
-  }
-  function vueMois() {
-    const per = periodeAgenda(); const m = AG.ref.slice(0, 7); const auj = aujISO();
-    return `<div class="ag-mois"><div class="ag-mois-tete">${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((x) => `<span>${x}</span>`).join('')}</div><div class="ag-mois-grille">${per.jours.map((j) => { const l = evtsDuJour(j);
-      return `<button type="button" class="ag-case${j.slice(0, 7) !== m ? ' hors' : ''}${j === auj ? ' auj' : ''}" data-ag-jour="${j}" data-ag-vers="jour"><b>${dISO(j).getDate()}</b>${l.slice(0, 3).map((e) => `<span class="${classeEvt(e)} puce" style="${styleEvt(e)}">${esc(e.journee ? e.titre : heureFR(e.debut) + ' ' + (e.titre || ''))}</span>`).join('')}${l.length > 3 ? `<small>+${l.length - 3}</small>` : ''}</button>`; }).join('')}</div></div>`;
-  }
-  function miniCalendrier() {
-    const m = AG.mois || AG.ref.slice(0, 7); const p = lundiDe(m + '-01'); const sem = lundiDe(AG.ref); const auj = aujISO();
-    const jours = Array.from({ length: 42 }, (_, i) => plusJours(p, i)).filter((j, i) => i < 35 || j.slice(0, 7) === m);
-    const titre = dISO(m + '-01').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-    return `<section class="widget ag-mini"><div class="tete"><h2>${esc(titre.charAt(0).toUpperCase() + titre.slice(1))}</h2><span class="nav"><button type="button" data-ag-mois="-1" aria-label="Mois précédent">‹</button><button type="button" data-ag-mois="1" aria-label="Mois suivant">›</button></span></div>
-      <div class="ag-mini-grille">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<small>${x}</small>`).join('')}${jours.map((j) => { const dans = AG.vue === 'semaine' ? lundiDe(j) === sem : AG.vue === 'jour' ? j === AG.ref : j.slice(0, 7) === AG.ref.slice(0, 7);
-        return `<button type="button" data-ag-jour="${j}" class="${j.slice(0, 7) !== m ? 'hors' : ''}${dans && j.slice(0, 7) === m ? ' sel' : ''}${j === auj ? ' auj' : ''}">${j.slice(0, 7) === m ? dISO(j).getDate() : ''}</button>`; }).join('')}</div></section>`;
-  }
-  function blocAgendas() {
-    const l = [{ id: moi(), nom: 'Moi' }, ...S.profils.filter((p) => p.id !== moi()).map((p) => ({ id: p.id, nom: nomDe(p) }))];
-    return `<section class="widget ag-qui"><div class="tete"><h2>Agendas</h2></div>${l.map((p) => `<label class="case-qui" style="--c:${couleurQui(p.id)}"><input type="checkbox" data-ag-qui="${esc(p.id)}" ${AG.qui.includes(p.id) ? 'checked' : ''}><i>${ico('coche', 14, 3)}</i>${esc(p.nom)}</label>`).join('')}</section>`;
-  }
-  function pageAgenda() {
-    if (!AG.vue) AG.vue = 'accueil';
-    if (!AG.qui) AG.qui = [moi()];
-    const bascule = `<div class="bascule" role="group" aria-label="Vue">${[['accueil', 'Accueil'], ['jour', 'Jour'], ['semaine', 'Semaine'], ['mois', 'Mois'], ['carte', 'Carte']].map(([k, t]) => `<button type="button" data-ag-vue="${k}" class="${!AG.dossier && AG.vue === k ? 'actif' : ''}">${t}</button>`).join('')}</div>`;
-    if (AG.dossier || AG.vue === 'accueil' || AG.vue === 'carte') return `<header class="entete ag-entete"><div class="gauche"><button type="button" class="retour" ${AG.dossier ? 'data-ag-retour' : 'data-aller="accueil"'} aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Agenda</h1></div>
-      <div class="droite">${bascule}<button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Rendez-vous</button></div></header><div data-rdv-place></div>`;
-    chargerVueAgenda();
-    const per = periodeAgenda(); const v = AG.vue;
-    const fmt = (iso, o) => dISO(iso).toLocaleDateString('fr-FR', o);
-    const periode = v === 'jour' ? fmt(AG.ref, { weekday: 'long', day: 'numeric', month: 'long' }) : v === 'semaine' ? `Semaine du ${fmt(per.jours[0], { day: 'numeric', ...(per.jours[0].slice(5, 7) !== per.jours[6].slice(5, 7) ? { month: 'long' } : {}) })} au ${fmt(per.jours[6], { day: 'numeric', month: 'long' })}` : fmt(AG.ref, { month: 'long', year: 'numeric' });
-    const tachesJour = S.taches.filter((t) => !t.fait && t.date_prevue && t.date_prevue <= aujISO());
-    const bandeau = v === 'jour' ? `<div class="jours" role="group" aria-label="Choisir un jour">${Array.from({ length: 7 }, (_, i) => plusJours(lundiDe(AG.ref), i)).map((j) => { const d = dISO(j); const n = evtsDuJour(j).length;
-      return `<button type="button" data-ag-jour="${j}" class="${j === AG.ref ? 'actif' : ''}"><span>${d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}</span><b>${d.getDate()}</b><i class="${n ? 'pt' : ''}"></i></button>`; }).join('')}</div>` : '';
-    const vue = v === 'mois' ? vueMois() : grilleHoraire(per.jours);
-    const cote = `${tablette() ? miniCalendrier() : ''}${blocAgendas()}<section class="widget ag-taches chaud"><div class="tete"><h2>Tâches d’aujourd’hui</h2><button type="button" class="lien" data-aller="taches">Toutes ›</button></div>${tachesJour.length ? tachesJour.slice(0, 5).map((t) => ligneTache(t, true)).join('') : '<p class="vide">Rien à faire aujourd’hui.</p>'}</section>`;
-    return `<header class="entete ag-entete"><div class="gauche"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Agenda</h1><span class="periode"><button type="button" data-ag-dec="-1" aria-label="Période précédente">‹</button>${esc(periode.charAt(0).toUpperCase() + periode.slice(1))}<button type="button" data-ag-dec="1" aria-label="Période suivante">›</button></span></div>
-        <div class="droite">${bascule}<button type="button" class="btn-metal" data-nouveau-rdv>${ico('plus', 18, 2.4)}Rendez-vous</button></div></header>
-      <div class="ag-page"><aside class="ag-cote">${cote}</aside><section class="widget ag-vue">${bandeau}${vue}${AG.cle ? '' : '<p class="vide ag-charge">Chargement…</p>'}</section></div>`;
-  }
-  // Rendez-vous d'un collègue : lecture seule. Les miens ouvrent leur dossier.
-  function feuilleEvt(id) {
-    const e = AG.evts.find((x) => x.id === id) || S.evts.find((x) => x.id === id); if (!e) return; const qui = e._qui || e.proprietaire;
-    if (qui === moi()) { ouvrirDossierRdv(id); return; }
-    ouvrirFeuille(`<h3>${esc(e.titre || 'Sans titre')}</h3><p class="vide" style="padding:0">${esc(new Date(e.debut).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}, ${e.journee ? 'toute la journée' : `${heureFR(e.debut)} – ${heureFR(e.fin)}`}</p>
-      ${e.lieu ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.lieu)}" target="_blank" rel="noopener">${ico('carte', 18)}${esc(e.lieu)}</a>` : ''}
-      ${e.description ? `<p style="margin:0;white-space:pre-wrap">${esc(e.description)}</p>` : ''}<p class="vide" style="padding:0">Agenda de ${esc(nomDe(profil(qui)))}${e.masque ? ' (événement privé)' : ''}</p>
-      <button class="btn-verre" type="button" data-fermer>Fermer</button>`);
-  }
-  // Accueil, Carte et dossiers de rendez-vous : LE MÊME module que le PC (app/js/agenda-rdv.js, app/css/rdv.css).
-  const RDV = { hote: null, module: null, cle: '', crm: null };
-  const ctxRdv = { sb, get moi() { return { id: moi(), nom: nomDe(S.profil) }; }, admin: false, mobile: true, notifier: (m) => toast(m), crm: () => S.crm, qui: () => moi(),
-    collegues: () => S.profils.filter((p) => p.id !== moi() && p.actif !== false).map((p) => ({ id: p.id, nom: nomDe(p) })),
-    async envoyer(a, texte, lien) { try { await inserer({ de: moi(), a, texte, lien: lien || null }); return true; } catch (e) { console.warn('message', e); return false; } },
-    async signerDevis(id) { const D = window.FMDERP; D.MOI = nomDe(S.profil); let r = null; await modifierCRM((db) => { r = (db.propositions || []).find((x) => x.id === id); if (!r) throw new Error('devis introuvable dans le CRM.'); if (r.etat === 'ouvert') D.signerProposition(db, r); }); await chargerCRM(); return r; },
-    ouvrirDossier: (id) => ouvrirDossierRdv(id), retour: () => { AG.dossier = null; rendre(); window.scrollTo(0, 0); }, allerVue: (v) => { AG.vue = v; AG.dossier = null; AG.ref = aujISO(); AG.mois = null; rendre(); window.scrollTo(0, 0); },
-    ouvrirCrm(route) { const id = route.split('/').pop(); if (route.startsWith('prop/')) ouvrirDoc('propositions:' + id); else { S.client = id; aller('client'); } },
-    planifier: (d) => nouveauRdv(d), change: () => majAgenda() };
-  async function majAgenda() { await chargerAgenda(); AG.cle = ''; rendre(true); if (RDV.module) RDV.module.relire(); }
-  function ouvrirDossierRdv(id) { AG.dossier = id; S.route = 'agenda'; S.feuille = null; rendre(); window.scrollTo(0, 0); }
-  async function nouveauRdv(d) { const r = await window.FMDRdv.formulaire(ctxRdv, null, d); if (r) { AG.ref = jourISO(new Date(r.debut)); AG.mois = null; majAgenda(); } }
-  function placerRdv() {
-    const place = app.querySelector('[data-rdv-place]'); if (!place) { if (RDV.module && S.route === 'agenda') { RDV.module.quitter(); RDV.cle = ''; } return; }
-    const actif = RDV.hote && RDV.dernier && RDV.hote.contains(RDV.dernier) ? RDV.dernier : null;
-    if (!RDV.hote) { RDV.hote = document.createElement('div'); ['click', 'input', 'change', 'submit', 'keydown'].forEach((x) => RDV.hote.addEventListener(x, (e) => e.stopPropagation())); } // ses boutons ne sont pas ceux de l'appli
-    place.replaceWith(RDV.hote); if (actif) actif.focus({ preventScroll: true });
-    if (!RDV.module) { window.FMDRdv.demarrer({ sb, moi: { id: moi() }, collegues: ctxRdv.collegues, envoyer: ctxRdv.envoyer }); RDV.module = window.FMDRdv.monter(RDV.hote, ctxRdv); }
-    const cle = AG.dossier || AG.vue;
-    if (cle !== RDV.cle) { RDV.cle = cle; RDV.crm = S.crm; RDV.module.afficher(AG.dossier ? 'dossier' : AG.vue, AG.dossier); } else if (RDV.crm !== S.crm) { RDV.crm = S.crm; RDV.module.relire(); }
-  }
-  function clicAgenda(t, e) {
-    if (S.route !== 'agenda') return false;
-    const vv = t.closest('[data-ag-vue]'); if (vv) { AG.dossier = null; AG.vue = vv.dataset.agVue; AG.mois = null; rendre(true); return true; }
-    if (t.closest('[data-ag-retour]')) { ctxRdv.retour(); return true; }
-    const ev = t.closest('[data-ag-evt]'); if (ev) { feuilleEvt(ev.dataset.agEvt); return true; }
-    const j = t.closest('[data-ag-jour]'); if (j) { AG.ref = j.dataset.agJour; AG.mois = null; if (j.dataset.agVers && !tablette()) AG.vue = 'jour'; else if (j.dataset.agVers === 'jour' && AG.vue === 'mois') AG.vue = 'jour'; rendre(true); return true; }
-    const dc = t.closest('[data-ag-dec]'); if (dc) { const s = +dc.dataset.agDec; if (AG.vue === 'jour') AG.ref = plusJours(AG.ref, s); else if (AG.vue === 'semaine') AG.ref = plusJours(AG.ref, 7 * s); else { const d = dISO(AG.ref.slice(0, 7) + '-01'); d.setMonth(d.getMonth() + s); AG.ref = jourISO(d); } AG.mois = null; rendre(true); return true; }
-    const mm = t.closest('[data-ag-mois]'); if (mm) { const d = dISO((AG.mois || AG.ref.slice(0, 7)) + '-01'); d.setMonth(d.getMonth() + +mm.dataset.agMois); AG.mois = jourISO(d).slice(0, 7); rendre(true); return true; }
-    const cr = t.closest('[data-ag-creneau]'); if (cr && t === cr) { const y = e.offsetY; const h = +cr.dataset.h0 + Math.floor(y / 56); feuilleRdv(cr.dataset.agCreneau, Math.min(22, h)); return true; }
-    return false;
-  }
-
-  // ---------- tâches ----------
-  function pageTaches() {
-    const auj = aujISO(); const l = S.taches;
-    const retard = l.filter((t) => !t.fait && t.date_prevue && t.date_prevue < auj), jour = l.filter((t) => t.date_prevue === auj), venir = l.filter((t) => !t.fait && t.date_prevue && t.date_prevue > auj), sans = l.filter((t) => !t.fait && !t.date_prevue);
-    const g = (titre, x, cls = '') => (x.length ? `<div class="groupe ${cls}">${titre} ${x.length}</div><section class="widget">${x.map(ligneTache).join('')}</section>` : '');
-    return `${entete('Mes tâches', 'Tâches')}${g('En retard', retard, 'retard')}${g('Aujourd’hui', jour)}${g('À venir', venir)}${g('Sans date', sans)}${!l.length ? '<section class="widget"><p class="vide">Aucune tâche. Touchez + pour en ajouter une.</p></section>' : ''}`;
-  }
+  // ---------- agenda, tâches : écrans du PC (voir « écrans du logiciel PC ») ----------
+  const signerDevisRdv = async (id) => { const D = window.FMDERP; D.MOI = nomDe(S.profil); let r = null; await modifierCRM((db) => { r = (db.propositions || []).find((x) => x.id === id); if (!r) throw new Error('devis introuvable dans le CRM.'); if (r.etat === 'ouvert') D.signerProposition(db, r); }); await chargerCRM(); return r; };
+  function ouvrirDossierRdv(id) { aller('agenda'); if (PC.rdv) PC.rdv.ouvrirDossier(id); }
+  function nouveauRdv(d) { aller('agenda'); if (PC.rdv) PC.rdv.planifier(d); }
 
   // ---------- notes (02/12/2026, demande : « rajoute le [module Notes] dans la version web mobile ») ----------
-  // Même données et mêmes règles que le PC (app/js/notes.js) : notes rangées par journée, couleur, épingle, partage
-  // Toute l'équipe / Personnes choisies / Privée, échange (réponses). Seul l'auteur modifie ou supprime sa note.
+  // L'écran Notes est celui du PC (app/js/notes.js). Ici : les dernières notes sur l'accueil.
   const NT_COUL = { rg: '#C9987D', vert: '#86c39f', bleu: '#7fa7d9', ambre: '#e0b45c', rouge: '#e8806d', violet: '#b48ad6' };
-  const ntPartage = (n) => n.partage || 'equipe';
-  const ntLibPartage = (n) => ntPartage(n) === 'choix' ? (n.auteur === moi() ? 'Avec ' + ((n.partage_avec || []).map((id) => nomDe(profil(id)).split(' ')[0]).join(', ') || 'personne') : 'Partagée avec moi') : ntPartage(n) === 'prive' ? 'Privée' : 'Toute l’équipe';
-  const ntRep = (id) => S.notesRep.filter((r) => r.note_id === id);
   const ntJour = (iso) => { const auj = aujISO(); const hier = jourISO(new Date(Date.now() - 864e5)); const t = new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); return iso === auj ? 'Aujourd’hui' : iso === hier ? 'Hier' : t; };
-  const ntHeure = (v) => new Date(v).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  function majNotesDirect() {
-    chargerNotes().then(() => {
-      if (S.noteOuverte != null && S.feuille) { const n = S.notes.find((x) => x.id === S.noteOuverte); if (n) feuilleNote(n, true); else { S.noteOuverte = null; S.feuille = null; toast('Cette note a été supprimée ou ne vous est plus partagée.'); } }
-      if (S.route === 'notes' || S.route === 'accueil' || S.noteOuverte != null) rendre(true);
-    });
-  }
-  // Écran complet, mêmes fonctions que le PC (02/12/2026, demande : « la version mobile n'a pas les mêmes fonctionnalités
-  // que la version PC, je veux la même ») : 4 chiffres cliquables, note rapide (couleur + partage), filtres, jour ‹ ›,
-  // recherche, cartes par journée (« Nouveau » depuis ma dernière visite), calendrier du mois, Épinglées, Derniers échanges.
-  const ntCle = () => 'fmd-mobile-notes-vu-' + moi();
-  const ntNouvelle = (n) => n.auteur !== moi() && S.notesVuAvant && n.created_at > S.notesVuAvant;
-  function ntCarte(n) {
-    const nb = ntRep(n.id).length;
-    return `<button type="button" class="nt-carte${n.epingle ? ' epinglee' : ''}" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}">
-      <span class="nt-tete"><span class="pastille ${ntPartage(n) === 'prive' ? 'neutre' : ''}">${esc(ntLibPartage(n))}</span>${ntNouvelle(n) ? '<span class="pastille nt-nouveau">Nouveau</span>' : ''}${n.epingle ? '<span class="nt-epingle" aria-label="Épinglée">📌</span>' : ''}</span>
-      ${n.titre ? `<b class="nt-titre">${esc(n.titre)}</b>` : ''}<span class="nt-texte">${esc(n.contenu)}</span>
-      <span class="nt-pied"><span class="nt-av">${esc((n.auteur_nom || '?').charAt(0).toUpperCase())}</span><span class="nt-qui">${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${ntHeure(n.created_at)}</span>${nb ? `<span class="nt-rep">💬 ${nb}</span>` : ''}</span></button>`;
-  }
-  function ntCalendrier() {
-    const m0 = S.notesMois || new Date(); const an = m0.getFullYear(), m = m0.getMonth();
-    const nbJ = new Date(an, m + 1, 0).getDate(); const decal = (new Date(an, m, 1).getDay() + 6) % 7;
-    const compte = {}; S.notes.forEach((n) => { compte[n.jour] = (compte[n.jour] || 0) + 1; });
-    let cases = '<span></span>'.repeat(decal);
-    for (let j = 1; j <= nbJ; j++) { const iso = jourISO(new Date(an, m, j)); const nb = compte[iso] || 0; cases += `<button type="button" class="nt-cal-j${iso === aujISO() ? ' auj' : ''}${iso === S.notesJour ? ' choisi' : ''}${nb ? ' plein' : ''}" data-nt-cal="${iso}" aria-label="${j}${nb ? ` : ${nb} note${nb > 1 ? 's' : ''}` : ''}">${j}${nb ? `<i>${nb > 9 ? '9+' : nb}</i>` : ''}</button>`; }
-    const titre = new Date(an, m, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-    return `<section class="widget"><div class="tete"><h2>${esc(titre.charAt(0).toUpperCase() + titre.slice(1))}</h2><span class="nt-fleches"><button type="button" data-nt-mois="-1" aria-label="Mois précédent">‹</button><button type="button" data-nt-mois="1" aria-label="Mois suivant">›</button></span></div>
-      <div class="nt-cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d) => `<span class="nt-cal-t">${d}</span>`).join('')}${cases}</div></section>`;
-  }
-  function pageNotes() {
-    if (S.notesVuAvant === undefined) { try { S.notesVuAvant = localStorage.getItem(ntCle()) || ''; localStorage.setItem(ntCle(), new Date().toISOString()); } catch { S.notesVuAvant = ''; } }
-    const auj = aujISO(); const v = S.notesVue; const q = (S.notesRech || '').trim().toLowerCase();
-    const duJour = S.notes.filter((n) => n.jour === auj);
-    const avecMoi = S.notes.filter((n) => n.auteur !== moi() && ntPartage(n) === 'choix');
-    const nouvelles = S.notes.filter(ntNouvelle).length;
-    const repJour = S.notesRep.filter((r) => jourISO(new Date(r.created_at)) === auj).length;
-    const epinglees = S.notes.filter((n) => n.epingle);
-    const l = S.notes.filter((n) => (v === 'moi' ? n.auteur === moi() : v === 'avec' ? n.auteur !== moi() && ntPartage(n) === 'choix' : v === 'equipe' ? ntPartage(n) === 'equipe' : v === 'epinglees' ? n.epingle : true)
-      && (!S.notesJour || n.jour === S.notesJour) && (!q || `${n.titre || ''} ${n.contenu} ${n.auteur_nom || ''}`.toLowerCase().includes(q)));
-    const jours = [...new Set(l.map((n) => n.jour))].sort((a, b) => b.localeCompare(a));
-    const vues = [['toutes', 'Toutes'], ['moi', 'Mes notes'], ['avec', 'Partagées avec moi'], ['equipe', 'Équipe'], ['epinglees', 'Épinglées']];
-    const kpi = (cls, cle, nb, lib, sous) => `<button type="button" class="widget nt-kpi ${cls}" data-nt-kpi="${cle}"><b>${nb}</b><small>${lib}</small>${sous ? `<em>${sous}</em>` : ''}</button>`;
-    const liste = jours.length ? jours.map((j) => { const ns = l.filter((n) => n.jour === j).sort((a, b) => (b.epingle - a.epingle) || String(b.created_at).localeCompare(String(a.created_at)));
-      return `<div class="groupe">${esc(ntJour(j))} · ${ns.length}</div><div class="nt-grille">${ns.map(ntCarte).join('')}</div>`; }).join('')
-      : `<section class="widget"><p class="vide">${S.notesJour ? 'Aucune note ce jour-là.' : q ? 'Aucune note ne correspond à la recherche.' : v === 'toutes' ? 'Aucune note. Écrivez la première ci-dessus.' : 'Aucune note ici.'}</p></section>`;
-    const lignesMini = (ns, vide, f) => ns.length ? ns.map(f).join('') : `<p class="vide">${vide}</p>`;
-    const cote = `${ntCalendrier()}
-      <section class="widget"><div class="tete"><h2>📌 Épinglées</h2><small>${epinglees.length}</small></div>${lignesMini(epinglees.slice(0, 6), 'Épinglez une note importante depuis sa fiche.', (n) => `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(n.titre || n.contenu.slice(0, 60))}</b><small>${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${esc(new Date(n.jour + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))}</small></button>`)}</section>
-      <section class="widget"><div class="tete"><h2>💬 Derniers échanges</h2><small>${S.notesRep.length}</small></div>${lignesMini([...S.notesRep].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5).filter((r) => S.notes.some((n) => n.id === r.note_id)), 'Aucune réponse pour le moment.', (r) => { const n = S.notes.find((x) => x.id === r.note_id); return `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(r.auteur === moi() ? 'Moi' : r.auteur_nom || '')} · ${ntHeure(r.created_at)}</b><small>${esc(r.contenu.slice(0, 90))}</small><small class="nt-sur">sur « ${esc((n.titre || n.contenu).slice(0, 30))} »</small></button>`; })}</section>`;
-    return `${entete('Par journée · partagées', 'Notes')}
-      <div class="nt-kpis">${kpi('chaud large', 'jour', duJour.length, 'notes aujourd’hui', `${duJour.filter((n) => n.auteur === moi()).length} de moi · ${duJour.filter((n) => n.auteur !== moi()).length} de l’équipe`)}${kpi('', 'avec', avecMoi.length, 'partagées avec moi', nouvelles ? `${nouvelles} nouvelle${nouvelles > 1 ? 's' : ''}` : '')}${kpi('', 'echanges', repJour, 'échanges du jour', '')}${kpi('', 'epinglees', epinglees.length, 'épinglées', '')}</div>
-      <form class="widget nt-rapide" data-form-nrapide><textarea name="nrapide" rows="2" maxlength="10000" placeholder="Écrire une note pour aujourd’hui…" aria-label="Nouvelle note"></textarea>
-        <div class="nt-rapide-bas"><div class="nt-couleurs">${Object.keys(NT_COUL).map((c, i) => `<label><input type="radio" name="nr_couleur" value="${c}" ${i ? '' : 'checked'}><span style="--c:${NT_COUL[c]}"></span></label>`).join('')}</div>
-        <select name="nr_partage" aria-label="Partage"><option value="equipe">Toute l’équipe</option><option value="prive">Privée</option><option value="choix">Choisir…</option></select><button class="btn-metal" type="submit">Ajouter</button></div></form>
-      <div class="puces">${vues.map(([k, x]) => `<button type="button" class="${v === k ? 'actif' : ''}" data-nt-vue="${k}">${x}</button>`).join('')}</div>
-      <div class="nt-outils"><div class="nt-jour-nav"><button type="button" data-nt-j="-1" aria-label="Jour précédent">‹</button><span>${S.notesJour ? esc(ntJour(S.notesJour)) : 'Tous les jours'}</span><button type="button" data-nt-j="1" aria-label="Jour suivant">›</button></div>${S.notesJour ? '<button type="button" class="btn-verre petit" data-nt-tous>Tous les jours</button>' : ''}
-        <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="notes" value="${esc(S.notesRech || '')}" placeholder="Rechercher une note…" aria-label="Rechercher une note"></label></div>
-      <div class="nt-corps"><div class="nt-liste">${liste}</div><div class="nt-cote">${cote}</div></div>`;
-  }
+  function majNotesDirect() { chargerNotes().then(() => { if (S.route === 'accueil') rendre(true); }); }
   // Raccourci « Notes » de l'accueil (02/12/2026, demande : « je veux le voir dans le dashboard aussi, un raccourci »)
   function raccourciNotes() {
     const auj = aujISO(); const nb = S.notes.filter((n) => n.jour === auj).length;
-    const dernieres = S.notes.slice(0, 2);
-    return `<section class="widget nt-raccourci" aria-label="Notes"><div class="tete"><h2>Notes</h2><button type="button" class="lien" data-nt-ouvrir>${nb} aujourd’hui ›</button></div>
-      ${dernieres.length ? dernieres.map((n) => `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(n.titre || n.contenu.slice(0, 60))}</b><small>${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${esc(ntJour(n.jour))}</small></button>`).join('') : '<p class="vide">Aucune note.</p>'}
-      <button type="button" class="pied-widget" data-nt-ouvrir>Ouvrir les notes ›</button></section>`;
+    const dernieres = S.notes.slice(0, 3);
+    return `<section class="widget nt-raccourci" aria-label="Notes"><div class="tete"><h2>Notes</h2><button type="button" class="lien-tout" data-nt-ouvrir>${nb ? `${nb} aujourd’hui` : 'Ouvrir'}</button></div>
+      ${dernieres.length ? dernieres.map((n) => `<button type="button" class="nt-mini" data-note="${esc(String(n.id))}" style="--c:${NT_COUL[n.couleur] || NT_COUL.rg}"><b>${esc(n.titre || n.contenu.slice(0, 60))}</b><small>${esc(n.auteur === moi() ? 'Moi' : n.auteur_nom || '')} · ${esc(ntJour(n.jour))}</small></button>`).join('') : '<p class="vide">Aucune note.</p>'}</section>`;
   }
-  function feuilleNote(n, garder, defauts) {
-    const nouveau = !n; const mien = nouveau || n.auteur === moi();
-    const x = n || { titre: '', contenu: '', jour: S.notesJour || aujISO(), couleur: 'rg', partage: 'equipe', partage_avec: [], epingle: false, ...(defauts || {}) };
-    S.noteOuverte = nouveau ? null : n.id;
-    const autres = S.profils.filter((p) => p.id !== moi());
-    const form = mien ? `<form data-form-note="${nouveau ? '' : esc(String(n.id))}" class="nt-form" style="display:flex;flex-direction:column;gap:10px">
-        <label class="champ">Titre (facultatif)<input name="titre" maxlength="200" value="${esc(x.titre || '')}"></label>
-        <label class="champ">Note<textarea name="contenu" rows="5" maxlength="10000" required>${esc(x.contenu || '')}</textarea></label>
-        <label class="champ">Journée<input name="jour" type="date" value="${esc(x.jour)}"></label>
-        <div class="champ">Couleur<div class="nt-couleurs">${Object.keys(NT_COUL).map((c) => `<label><input type="radio" name="couleur" value="${c}" ${(x.couleur || 'rg') === c ? 'checked' : ''}><span style="--c:${NT_COUL[c]}"></span></label>`).join('')}</div></div>
-        <label class="champ">Partage<select name="partage"><option value="equipe" ${ntPartage(x) === 'equipe' ? 'selected' : ''}>Toute l’équipe</option><option value="choix" ${ntPartage(x) === 'choix' ? 'selected' : ''}>Personnes choisies</option><option value="prive" ${ntPartage(x) === 'prive' ? 'selected' : ''}>Privée (moi seul)</option></select></label>
-        <div class="champ nt-choix">Partager avec${autres.map((p) => `<label class="nt-case"><input type="checkbox" name="avec_${esc(p.id)}" value="${esc(p.id)}" ${(x.partage_avec || []).includes(p.id) ? 'checked' : ''}> ${esc(nomDe(p))}</label>`).join('')}</div>
-        <label class="nt-case"><input type="checkbox" name="epingle" ${x.epingle ? 'checked' : ''}> Épingler cette note</label>
-        <button class="btn-metal" type="submit">${nouveau ? 'Ajouter la note' : 'Enregistrer'}</button>
-        ${nouveau ? '' : `<button class="btn-verre danger" type="button" data-suppr-note="${esc(String(n.id))}">Supprimer la note</button>`}
-        <button class="btn-verre" type="button" data-fermer>${nouveau ? 'Annuler' : 'Fermer'}</button></form>`
-      : `<div class="nt-lecture" style="--c:${NT_COUL[x.couleur] || NT_COUL.rg}">${x.titre ? `<b>${esc(x.titre)}</b>` : ''}<p>${esc(x.contenu)}</p></div>`;
-    const rep = nouveau ? '' : `<div class="nt-echange"><h3>Échange</h3>${ntRep(n.id).map((r) => `<div class="nt-msg${r.auteur === moi() ? ' moi' : ''}"><div class="nt-msg-tete"><b>${esc(r.auteur === moi() ? 'Moi' : r.auteur_nom || '')}</b><small>${new Date(r.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small>${r.auteur === moi() ? `<button type="button" class="nt-x" data-suppr-rep="${esc(String(r.id))}" aria-label="Supprimer ma réponse">✕</button>` : ''}</div><p>${esc(r.contenu)}</p></div>`).join('') || '<p class="vide" style="padding:0">Pas encore de réponse.</p>'}
-      <form data-form-rep="${esc(String(n.id))}" class="nt-repondre"><textarea name="reponse" rows="2" maxlength="4000" placeholder="Répondre…"></textarea><button class="btn-metal" type="submit">Envoyer</button></form>
-      ${mien ? '' : '<button class="btn-verre" type="button" data-fermer>Fermer</button>'}</div>`;
-    const html = `<h3>${nouveau ? 'Nouvelle note' : mien ? 'Ma note' : 'Note de ' + esc(n.auteur_nom || '')}</h3>${nouveau ? '' : `<p class="vide" style="padding:0">${esc(ntJour(x.jour))} · ${ntHeure(n.created_at)} · ${esc(ntLibPartage(n))}</p>`}${form}${rep}`;
-    if (garder) S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true">${html}</div></div>`;
-    else ouvrirFeuille(html);
-  }
-  function clicNotes(t) {
-    const v = t.closest('[data-nt-vue]'); if (v) { S.notesVue = v.dataset.ntVue; rendre(true); return true; }
-    const k = t.closest('[data-nt-kpi]'); if (k) {
-      const c = k.dataset.ntKpi;
-      if (c === 'jour') { S.notesVue = 'toutes'; S.notesJour = aujISO(); }
-      else if (c === 'avec' || c === 'epinglees') { S.notesVue = c; S.notesJour = null; }
-      else { const r = [...S.notesRep].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]; const n = r && S.notes.find((x) => x.id === r.note_id); if (n) { feuilleNote(n); return true; } }
-      rendre(true); return true;
-    }
-    const j = t.closest('[data-nt-j]'); if (j) { const d = S.notesJour ? new Date(S.notesJour + 'T12:00:00') : new Date(); if (S.notesJour) d.setDate(d.getDate() + Number(j.dataset.ntJ)); else if (Number(j.dataset.ntJ) < 0) d.setDate(d.getDate() - 1); S.notesJour = jourISO(d); S.notesMois = new Date(d.getFullYear(), d.getMonth(), 1); rendre(true); return true; }
-    if (t.closest('[data-nt-tous]')) { S.notesJour = null; rendre(true); return true; }
-    const cal = t.closest('[data-nt-cal]'); if (cal) { S.notesJour = S.notesJour === cal.dataset.ntCal ? null : cal.dataset.ntCal; rendre(true); return true; }
-    const mo = t.closest('[data-nt-mois]'); if (mo) { const m = S.notesMois || new Date(); S.notesMois = new Date(m.getFullYear(), m.getMonth() + Number(mo.dataset.ntMois), 1); rendre(true); return true; }
-    const raccourci = t.closest('[data-nt-ouvrir]'); if (raccourci) { S.notesJour = null; S.notesVue = 'toutes'; aller('notes'); return true; }
-    const c = t.closest('[data-note]'); if (c) { const n = S.notes.find((x) => String(x.id) === c.dataset.note); if (n) feuilleNote(n); return true; }
-    const sn = t.closest('[data-suppr-note]'); if (sn) {
-      if (!window.confirm('Supprimer définitivement cette note et son échange ?')) return true;
-      sb.from('notes').delete().eq('id', sn.dataset.supprNote).then(({ error }) => { if (error) { toast('Non supprimée : ' + error.message); return; } S.noteOuverte = null; S.feuille = null; chargerNotes().then(() => { rendre(); toast('Note supprimée.'); }); });
-      return true;
-    }
-    const sr = t.closest('[data-suppr-rep]'); if (sr) { sb.from('notes_reponses').delete().eq('id', sr.dataset.supprRep).then(({ error }) => { if (error) toast('Non supprimée : ' + error.message); else majNotesDirect(); }); return true; }
-    return false;
-  }
-  async function envoiNotes(f) {
-    if (f.matches('[data-form-nrapide]')) {
-      const champ = f.nrapide; const contenu = champ.value.trim(); const partage = f.nr_partage.value; const couleur = (f.querySelector('[name=nr_couleur]:checked') || {}).value || 'rg';
-      if (partage === 'choix') { champ.value = ''; feuilleNote(null, false, { contenu, couleur, partage: 'choix' }); return true; }
-      if (!contenu) return true;
-      champ.value = '';
-      const { error } = await sb.from('notes').insert({ contenu, couleur, partage, partage_avec: [], jour: aujISO(), auteur: moi(), auteur_nom: nomDe(S.profil) });
-      if (error) { champ.value = contenu; toast('Non enregistrée : ' + error.message); return true; }
-      await chargerNotes(); rendre(true); toast('Note ajoutée (visible aussi sur le PC).'); return true;
-    }
-    if (f.matches('[data-form-note]')) {
-      const contenu = f.contenu.value.trim(); if (!contenu) { toast('Écrivez le texte de la note.'); return true; }
-      const partage = f.partage.value; const avec = [...f.querySelectorAll('[name^="avec_"]:checked')].map((c) => c.value);
-      if (partage === 'choix' && !avec.length) { toast('Cochez au moins une personne.'); return true; }
-      const ligne = { titre: f.titre.value.trim() || null, contenu, jour: f.jour.value || aujISO(), couleur: (f.querySelector('[name=couleur]:checked') || {}).value || 'rg', partage, partage_avec: partage === 'choix' ? avec : [], epingle: f.epingle.checked };
-      const id = f.dataset.formNote;
-      const { error } = id ? await sb.from('notes').update(ligne).eq('id', id) : await sb.from('notes').insert({ ...ligne, auteur: moi(), auteur_nom: nomDe(S.profil) });
-      if (error) { toast('Non enregistrée : ' + error.message); return true; }
-      S.feuille = null; S.noteOuverte = null; await chargerNotes(); rendre(); toast(id ? 'Note enregistrée (visible aussi sur le PC).' : 'Note ajoutée (visible aussi sur le PC).'); return true;
-    }
-    if (f.matches('[data-form-rep]')) {
-      const t = f.reponse; const contenu = t.value.trim(); if (!contenu) return true;
-      const { error } = await sb.from('notes_reponses').insert({ note_id: Number(f.dataset.formRep) || f.dataset.formRep, contenu, auteur: moi(), auteur_nom: nomDe(S.profil) });
-      if (error) { toast('Non envoyée : ' + error.message); return true; }
-      t.value = ''; await chargerNotes(); const n = S.notes.find((x) => String(x.id) === f.dataset.formRep); if (n) feuilleNote(n, true); rendre(true); return true;
-    }
-    return false;
-  }
-
   // ---------- messages ----------
   function conversations() {
     const derniers = {}; S.messages.forEach((m) => { if (visible(m)) derniers[m.de === moi() ? m.a : m.de] = m; });
@@ -931,53 +800,9 @@
     const apercu = !d ? 'Aucun message' : `${d.de === moi() ? (d.lu_le ? '✓✓ Vu · ' : '✓ ') : ''}${d.lien && d.lien.controle ? '🔎 À contrôler : ' + ((d.lien.apercu || {}).ref || '') : resume(d)}`;
     return `<button type="button" class="conv ${S.conv === c.p.id && S.route === 'conv' ? 'actif' : ''}" data-conv="${c.p.id}">${rondPersonne(c.p)}<span class="txt"><b>${esc(nomDe(c.p))}</b><small>${esc(apercu)}</small></span><span class="droite">${d ? heureFR(d.created_at) : ''}${c.n ? `<span class="compteur">${c.n}</span>` : ''}</span></button>`;
   }
-  function pageMessages() {
-    const q = normaliser(S.rechCollegues || '');
-    const l = conversations().filter((c) => !q || normaliser(nomDe(c.p)).includes(q));
-    const liste = `<label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="collegues" value="${esc(S.rechCollegues || '')}" placeholder="Rechercher un collègue" aria-label="Rechercher un collègue"></label><div class="convs">${l.map(ligneConv).join('') || '<p class="vide">Aucun collègue.</p>'}</div>`;
-    if (tablette()) {
-      return `<div class="messages-split"><section class="widget panneau-convs"><div class="tete-convs"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Messages</h1></div>${liste}</section>
-        <section class="widget panneau-fil">${S.route === 'conv' && S.conv ? pageFil() : '<p class="vide" style="margin:auto">Choisissez un collègue.</p>'}</section></div>`;
-    }
-    if (S.route === 'conv' && S.conv) return pageFil();
-    return `${entete('Messagerie', 'Messages')}<section class="widget">${liste}</section>`;
-  }
-  const jourLib = (iso) => { const d = new Date(iso); const a = new Date(); const h = new Date(); h.setDate(h.getDate() - 1);
-    return d.toDateString() === a.toDateString() ? 'Aujourd’hui' : d.toDateString() === h.toDateString() ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); };
-  function pageFil() {
-    const p = profil(S.conv); const fil = S.messages.filter((m) => (m.de === S.conv || m.a === S.conv) && visible(m));
-    const dernierMoi = [...fil].reverse().find((m) => m.de === moi());
-    chargerCouts(fil.filter((m) => m.lien && m.lien.apercu).map((m) => docDeLien(m.lien)).filter(Boolean).flatMap((d) => idsLignes([d])));
-    let jour = '';
-    const bulles = fil.map((m) => {
-      const j = jourLib(m.created_at); const sep = j !== jour ? `<div class="jour">${esc(j)}</div>` : ''; jour = j;
-      const mien = m.de === moi();
-      const etat = mien ? (m.lu_le ? ` · <b>✓✓ Vu à ${heureFR(m.lu_le)}</b>` : ` · ✓ Envoyé${m === dernierMoi ? ', pas encore vu' : ''}`) : '';
-      const a = m.lien && m.lien.apercu;
-      if (a) return `${sep}<div class="bulle bulle-carte ${mien ? 'moi' : 'lui'}" data-msg="${m.id}">${carteControle(m, a)}<div class="meta">${heureFR(m.created_at)}${etat}</div></div>`;
-      const seulFichier = m.piece && !m.texte && !estImage(m.piece);
-      return `${sep}<div class="bulle ${mien ? 'moi' : 'lui'}${seulFichier ? ' bulle-fichier' : ''}" data-msg="${m.id}">${piece(m.piece)}${m.texte ? esc(m.texte).replace(/\n/g, '<br>') : ''}${m.lien && m.lien.accord && !mien ? boutonsAccord(m) : m.lien && m.lien.controle && !mien && !dejaControle(m) ? `<div class="actions-carte"><button type="button" class="btn-verre" data-controle="${m.id}">✓ Contrôlé</button></div>` : ''}<div class="meta">${heureFR(m.created_at)}${etat}</div></div>`;
-    }).join('');
-    const prenom = nomDe(p).split(' ')[0];
-    return `<div class="fil-page"><div class="fil-tete">${tablette() ? '' : `<button type="button" class="retour" data-aller="messages" aria-label="Retour">${ico('retour', 20, 2.2)}</button>`}${rondPersonne(p, 46)}<div><b>${esc(nomDe(p))}</b>${enLigne(S.conv) ? '<small class="statut">En ligne</small>' : ''}</div></div>
-      <div class="fil">${bulles || `<p class="vide" style="align-self:center">Écrivez votre premier message à ${esc(nomDe(p))}.</p>`}</div>
-      <form class="saisie" data-envoi><button type="button" class="rond-btn" data-joindre aria-label="Joindre un fichier">${ico('trombone', 20)}</button><button type="button" class="rond-btn" data-photo aria-label="Envoyer une photo">${ico('photo', 20)}</button>
-        <input type="file" hidden data-fichier multiple><input type="file" hidden data-fichier-photo accept="image/*">
-        <textarea data-texte rows="1" placeholder="Écrire à ${esc(prenom)}…" aria-label="Message"></textarea><button type="submit" class="rond-btn metal" aria-label="Envoyer">${ico('envoyer', 20, 2.2)}</button></form></div>`;
-  }
   const dejaControle = (m) => S.messages.some((x) => x.de === moi() && x.a === m.de && x.lien && x.lien.reponse && x.lien.route === m.lien.route && x.created_at >= m.created_at);
-  const reponseControle = (m) => S.messages.find((x) => x.de === m.a && x.a === m.de && x.lien && x.lien.reponse && x.lien.route === m.lien.route && x.created_at >= m.created_at);
   // Document du CRM désigné par un lien de message (route « cmd/fiche/<id> », « prop/fiche/<id> »)
   const docDeLien = (lien) => { const r = /^(cmd|prop)\/fiche\/(.+)$/.exec((lien && lien.route) || ''); if (!r || !S.crm) return null; return ((r[1] === 'cmd' ? S.crm.commandes : S.crm.propositions) || []).find((d) => d.id === r[2]) || null; };
-  function carteControle(m, a) {
-    const auteur = nomDe(profil(m.de)).split(' ')[0];
-    if (a.type === 'tiers') return `<div class="controle-quoi">🔎 À contrôler · ${esc(a.titre)} — ${esc(auteur)}</div><div class="carte-controle"><div class="l1"><span class="rond carre">${esc(String(a.ref || '?').charAt(0))}</span><div><small>${esc(a.titre)}</small><b>${esc(a.ref)}</b></div></div><small>${esc([a.adresse, a.ville].filter(Boolean).join(', '))}${a.tel ? ' · ' + esc(a.tel) : ''}</small></div>${actionsControle(m)}`;
-    const doc = docDeLien(m.lien); const t = doc ? tiersDe(doc.tiers) : null;
-    const e = doc ? (m.lien.route.startsWith('prop') ? ETAT_DOC_TXT({ ...doc, _k: 'propositions' }) : ETATS_DOC[doc.etat] || ['', '']) : null;
-    const pieces = (a.lignes || []).reduce((s, l) => s + (+l.qte || 0), 0);
-    return `<div class="controle-quoi">🔎 À contrôler · ${esc(a.titre)} — ${esc(auteur)}</div><div class="carte-controle"><div class="l1">${t ? avatarTiers(t, 42) : `<span class="rond carre">${esc(String(a.tiers || '?').charAt(0))}</span>`}<div class="qui"><small>${esc(a.ref)}</small><b>${esc(a.tiers || '—')}</b></div>${e && e[0] ? `<span class="etat ${e[1]}">${esc(e[0])}</span>` : ''}</div>
-      ${doc ? photoDoc(doc, 'large') : '<span class="photo-doc large"></span>'}<div class="bas"><small>${a.nb || (a.lignes || []).length} article${(a.nb || 0) > 1 ? 's' : ''} · ${pieces.toLocaleString('fr-FR')} pièce${pieces > 1 ? 's' : ''}</small><b>${euros(a.ht)} HT</b></div></div>${actionsControle(m)}`;
-  }
   // ================= Demande d'accord de Farid (remise hors limite / encours) : Confirmer / Refuser (17/12/2026) =================
   // Demande de Yacine : « farid n'a pas reçu la confirmation par message, il faut un message confirmer ou refuser ».
   // Même résultat que « Accorder et valider » / « Refuser » sur la fiche du PC (js/erp-prix.js, js/erp-commerce.js) :
@@ -986,12 +811,6 @@
   const estValideur = () => { const n = normN(nomDe(S.profil)); return (n === 'farid medegueb' || n === 'medegueb farid') && ['admin', 'super_admin'].includes((S.profil || {}).role); };
   const etatAccordDoc = (d) => { if (!d) return ''; const st = [d.accord_remise, d.accord_encours].filter(Boolean).map((a) => a.statut);
     return st.includes('demande') && d.etat === 'brouillon' ? 'demande' : st.includes('refuse') ? 'refuse' : st.includes('accorde') || d.etat !== 'brouillon' ? 'accorde' : ''; };
-  function boutonsAccord(m, ouvrir = '') {
-    const e = etatAccordDoc(docDeLien(m.lien));
-    const b = e === 'demande' ? (estValideur() ? `<button type="button" class="btn-verre petit" data-accord="${m.id}" data-oui="1">✓ Confirmer</button><button type="button" class="btn-verre petit" data-accord="${m.id}">✕ Refuser</button>` : '<span class="attente-controle">En attente de l’accord</span>')
-      : e === 'accorde' ? '<span class="ok-controle">✓ Accord donné</span>' : e === 'refuse' ? '<span class="attente-controle">⛔ Refusé</span>' : '';
-    return ouvrir || b ? `<div class="actions-carte">${ouvrir}${b}</div>` : '';
-  }
   async function deciderAccord(m, oui, motif) {
     const [tete, , id] = String(m.lien.route || '').split('/'); const cle = tete === 'cmd' ? 'commandes' : tete === 'prop' ? 'propositions' : '';
     if (!cle || !id) throw new Error('document inconnu');
@@ -1030,52 +849,11 @@
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
-  function actionsControle(m) {
-    const ouvrir = docDeLien(m.lien) ? `<button type="button" class="btn-verre petit" data-ouvrir-doc="${esc(m.lien.route)}">Ouvrir ›</button>` : '';
-    let ctrl = '';
-    if (m.lien.accord && m.a === moi()) return boutonsAccord(m, ouvrir);
-    if (m.lien.controle && m.a === moi()) ctrl = dejaControle(m) ? '<span class="ok-controle">✓ Contrôlé</span>' : `<button type="button" class="btn-verre petit" data-controle="${m.id}">✓ Contrôlé</button>`;
-    else if (m.lien.controle && m.de === moi()) { const r = reponseControle(m); ctrl = r ? `<span class="ok-controle">✓ Contrôlé par ${esc(nomDe(profil(m.a)).split(' ')[0])}</span>` : '<span class="attente-controle">En attente de contrôle</span>'; }
-    return ouvrir || ctrl ? `<div class="actions-carte">${ouvrir}${ctrl}</div>` : '';
-  }
-  const estImage = (pc) => !!pc && /^image\//i.test(pc.type || '');
-  function piece(pc) {
-    if (!pc) return '';
-    if (estImage(pc)) return `<img class="photo" alt="${esc(pc.nom)}" data-img="${esc(pc.chemin)}" data-ouvrir="${esc(pc.chemin)}">`;
-    const ext = (String(pc.nom).match(/\.([A-Za-z0-9]{1,5})$/) || [, ''])[1].toUpperCase() || 'FICHIER';
-    const t = pc.taille || 0; const taille = t < 1048576 ? Math.round(t / 1024) + ' Ko' : (t / 1048576).toFixed(1).replace('.', ',') + ' Mo';
-    return `<button type="button" class="fichier" data-telecharger="${esc(pc.chemin)}" data-nom="${esc(pc.nom)}"><span class="ext">${esc(ext)}</span><span><b>${esc(pc.nom)}</b><small>${taille} · Ouvrir</small></span></button>`;
-  }
-  async function lienFichier(chemin, nom) {
-    const k = chemin + '|' + (nom || ''); const c = S.urls[k]; if (c && c.fin > Date.now()) return c.url;
-    const { data, error } = await sb.storage.from(ESPACE).createSignedUrl(chemin, 600, nom ? { download: nom } : undefined);
-    if (error || !data) throw new Error(error ? error.message : 'lien indisponible');
-    S.urls[k] = { url: data.signedUrl, fin: Date.now() + 8 * 60000 }; return data.signedUrl;
-  }
-  function chargerImages() { app.querySelectorAll('img[data-img]:not([src])').forEach((img) => { lienFichier(img.dataset.img).then((u) => { img.src = u; }).catch(() => { img.alt = 'Image indisponible'; }); }); }
-  async function marquerLus(id) {
-    const a = S.messages.filter((m) => m.a === moi() && m.de === id && !m.lu_le); if (!a.length) return;
-    const t = new Date().toISOString(); a.forEach((m) => { m.lu_le = t; });
-    rendre(true); // compteurs à zéro tout de suite
-    await sb.from('messages').update({ lu_le: t }).eq('a', moi()).eq('de', id).is('lu_le', null);
-  }
   async function inserer(ligne) {
     const { data, error } = await sb.from('messages').insert(ligne).select().single();
     if (error) throw new Error(error.message);
     if (data && !S.messages.some((x) => x.id === data.id)) S.messages.push(data);
     rendre(); return data;
-  }
-  const nomPropre = (n) => String(n || 'fichier').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'fichier';
-  async function envoyerFichiers(fichiers) {
-    for (const f of fichiers) {
-      if (f.size > 50 * 1024 * 1024) { toast(`« ${f.name} » dépasse 50 Mo.`); continue; }
-      toast(`Envoi de ${f.name}…`);
-      const nom = f.name && f.name !== 'image.jpg' ? f.name : `photo-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.jpg`;
-      const chemin = `${moi()}/${S.conv}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${nomPropre(nom)}`;
-      const { error } = await sb.storage.from(ESPACE).upload(chemin, f, { upsert: false, contentType: f.type || 'application/octet-stream' });
-      if (error) { toast('Envoi impossible : ' + error.message); continue; }
-      try { await inserer({ de: moi(), a: S.conv, texte: '', piece: { chemin, nom, taille: f.size, type: f.type || '' } }); } catch (e) { toast('Envoi impossible : ' + e.message); }
-    }
   }
 
   // ================= CRM : clients, stock, devis (24/11/2026) =================
@@ -1088,7 +866,7 @@
   // du client ») : logo de la fiche (lien https, lien http passé en https, ou image enregistrée), sinon l'initiale.
   // Image qui ne charge pas → l'initiale reprend sa place (onerror).
   const logoUrl = (t) => { const l = String((t && t.logo) || '').trim(); return /^(data:image|https:)/.test(l) ? l : /^http:\/\//i.test(l) ? 'https://' + l.slice(7) : /^\/\//.test(l) ? 'https:' + l : ''; };
-  const initialeTiers = (t, taille) => `<span class="rond" style="width:${taille}px;height:${taille}px;background:linear-gradient(135deg,#9CC3E8,#4A78D0)">${esc(String((t && t.nom) || '?').charAt(0).toUpperCase())}</span>`;
+  const initialeTiers = (t, taille) => `<span class="rond rond-tiers" style="width:${taille}px;height:${taille}px;">${esc(String((t && t.nom) || '?').charAt(0).toUpperCase())}</span>`;
   const avatarTiers = (t, taille = 48) => { const u = logoUrl(t); if (!u) return initialeTiers(t, taille);
     return `<span class="rond logo-tiers" data-ini="${esc(initialeTiers(t, taille))}" style="width:${taille}px;height:${taille}px;background:#fff;overflow:hidden"><img src="${esc(u)}" alt="Logo ${esc((t && t.nom) || '')}" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:contain" onerror="this.parentNode.outerHTML=this.parentNode.dataset.ini"></span>`; };
   // Bloc « client » d'un devis / d'une commande : grand logo, nom, adresse, code client.
@@ -1109,11 +887,13 @@
     const l = tous.filter((t) => deNat(t, nat) && (!q || (okT ? okT.has(t) : normaliser([t.nom, t.alt, t.ville, t.code_client, t.tel].join(' ')).includes(q))))
       .sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr')).slice(0, 80);
     // « Clients » renommé « Tiers » (17/12/2026, demande : « renomme client en tiers sur mobile »), comme CRM › Tiers sur PC.
-    return `${entete('CRM', 'Tiers')}
-      ${boutonsNouveauTiers()}
-      <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="clients" value="${esc(S.rechClients)}" placeholder="Nom, ville, téléphone…" aria-label="Rechercher un tiers"></label>
+    const nbC = tous.filter(estCli).length; const recents = [];
+    if (!q && nat === 'tous' && S.crm) for (const c of window.FMDERP.triDocs((S.crm.commandes || []).filter((x) => x.tiers && x.etat !== 'annulee').map((x) => ({ ...x })))) { const t = tiersDe(c.tiers); if (t && !recents.includes(t)) recents.push(t); if (recents.length >= 8) break; }
+    return `${barreHaut('clients', S.rechClients, 'Nom, ville, téléphone…', 'Rechercher un tiers')}
+      ${q ? '<h1 class="titre-court">Tiers</h1>' : affiche({ classe: 'une-tiers', objet: 'rayons/helmet.webp', titre: 'Tiers', texte: S.crm ? `${nombre(nbC, 'client')} et ${nombre(tous.length - nbC, 'prospect')}, avec leurs commandes, leurs prix et leurs contacts.` : 'CRM indisponible (pas de connexion au serveur).', boutons: S.crm ? [['Nouveau client', 'data-nouveau-tiers="C"'], ['Nouveau prospect', 'data-nouveau-tiers="P"']] : [] })}
+      ${recents.length > 2 ? `<section class="recents" aria-label="Derniers clients"><h2>Derniers clients</h2><div>${recents.map((t) => `<button type="button" data-fiche-client="${esc(t.id)}">${avatarTiers(t, 60)}<span>${esc(t.nom)}</span></button>`).join('')}</div></section>` : ''}
       ${S.crm ? `<div class="puces" role="group" aria-label="Clients ou prospects">${[['tous', 'Tous'], ['C', 'Clients'], ['P', 'Prospects']].map(([k, n]) => `<button type="button" data-clients-nat="${k}" class="${nat === k ? 'actif' : ''}" aria-pressed="${nat === k}">${n} · ${tous.filter((t) => deNat(t, k)).length}</button>`).join('')}</div>` : ''}
-      <section class="widget">${!S.crm ? '<p class="vide">CRM indisponible (pas de connexion au serveur).</p>' : l.length ? `<div class="convs">${l.map((t) => `<button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([avecCmd.has(t.id) ? 'Client' : 'Prospect', t.ville, t.tel].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('')}</div>` : '<p class="vide">Aucun tiers trouvé.</p>'}</section>`;
+      ${!S.crm ? '<p class="vide">CRM indisponible (pas de connexion au serveur).</p>' : l.length ? `<div class="fiches">${l.map((t) => { const tel = t.tel || t.portable; return `<div class="fiche-l"><button type="button" class="conv" data-fiche-client="${esc(t.id)}">${avatarTiers(t)}<span class="txt"><b>${esc(t.nom)}</b><small>${esc([estCli(t) ? 'Client' : 'Prospect', t.ville].filter(Boolean).join(' · '))}</small></span></button>${tel ? `<a class="fiche-tel" href="tel:${esc(String(tel).replace(/\s/g, ''))}" aria-label="Appeler ${esc(t.nom)}">${ico('tel', 19)}</a>` : ''}</div>`; }).join('')}</div>${tous.length > 80 && l.length === 80 ? '<p class="vide">80 premiers affichés : cherchez un nom, une ville ou un téléphone pour trouver les autres.</p>' : ''}` : '<p class="vide">Aucun tiers trouvé.</p>'}`;
   }
   function pageClient() {
     const t = tiersDe(S.client); if (!t) return `${entete('CRM', 'Client', 'clients')}<section class="widget"><p class="vide">Fiche introuvable.</p></section>`;
@@ -1795,7 +1575,8 @@
     const l = [...new Set(ids)].filter((id) => id && !S.produitsCache[id] && !fichesEnCours.has(id)); if (!l.length) return;
     l.forEach((id) => fichesEnCours.add(id));
     try { const { data } = await sb.from('crm_produits').select('id,data').in('id', l); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } catch { /* affiché sans la fiche */ }
-    l.forEach((id) => fichesEnCours.delete(id)); if (S.route === 'stock' || S.route === 'produit') rendre(true);
+    l.forEach((id) => { if (S.produitsCache[id]) fichesEnCours.delete(id); }); // produit introuvable (supprimé) : pas redemandé, sinon la page tourne en boucle
+    if (S.route === 'stock' || S.route === 'produit') rendre(true);
   }
   function ongletsCatalogue(vue) {
     return `<div class="cat-onglets" role="tablist" aria-label="Catalogue">${[['accueil', 'Accueil'], ['produits', 'Produits']].map(([k, n]) => `<button type="button" role="tab" aria-selected="${vue === k}" class="${vue === k ? 'actif' : ''}" data-cat-vue="${k}">${n}</button>`).join('')}</div>`;
@@ -1803,7 +1584,6 @@
   function accueilCatalogue() {
     const st = STK.stats || {}; const pret = STK.stats && !st.erreur; const nb = (v) => (pret ? v : '…');
     const kpis = `<div class="stk-kpis">
-        <section class="widget chaud kpi valeur"><small class="etq">Valeur du stock</small><b class="gros">${pret ? euros(st.valeur) : '…'}</b><small>au prix de revient · ${nb((st.refs || 0).toLocaleString('fr-FR'))} références${pret && st.vente ? ` · ${euros(st.vente)} au prix de vente${margeCachee ? '' : ` · marge potentielle ${euros(st.vente - st.valeur)}`}` : ''}</small></section>
         <section class="widget kpi"><span class="ic alerte">${ico('alerte', 20)}</span><div><b class="gros">${nb((st.bas || []).length)}</b><small>produits sous le seuil d’alerte</small></div></section>
         <section class="widget kpi"><span class="ic route">${ico('camion', 20)}</span><div><b class="gros">${S.crm ? commandesEnRoute() : '—'}</b><small>commandes fournisseurs en route</small></div></section></div>`;
     const v = statsVentes(); chargerFiches(v.plus.map(([id]) => id));
@@ -1834,9 +1614,9 @@
     const vue = S.rechStock ? 'produits' : S.catVue || 'accueil';
     if (vue === 'produits') chargerListeStock();
     chargerStatsStock();
-    return `<header class="entete stk-entete"><div class="titre-stk"><button type="button" class="retour" data-aller="accueil" aria-label="Retour">${ico('retour', 20, 2.2)}</button><h1>Catalogue</h1></div>
-        <div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit (réf., nom, code-barres, + fournisseur)" aria-label="Chercher un produit"></label>
-        <button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div></header>
+    const st = STK.stats && !STK.stats.erreur ? STK.stats : null;
+    return `${barreHaut('stock', S.rechStock, 'Réf., nom, code-barres…', 'Chercher un produit', `<button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button>`)}
+      ${vue === 'produits' ? '<h1 class="titre-court">Catalogue</h1>' : affiche({ classe: 'une-catalogue', objet: 'rayons/toolbox.webp', titre: 'Catalogue', texte: st ? `${nombre(st.total || 0, 'produit')}, dont ${nombre(st.refs || 0, 'référence')} en stock.` : 'Lecture du stock…', dedans: st ? `<div class="une-valeur"><b>${euros(st.valeur)}</b><small>Valeur du stock au prix de revient${st.vente ? `, ${euros(st.vente)} au prix de vente` : ''}</small>${!margeCachee && st.vente ? `<small>Marge possible : ${euros(st.vente - st.valeur)}</small>` : ''}</div>` : '', boutons: [['Voir les produits', 'data-cat-vue="produits"'], ['Scanner', 'data-scanner']] })}
       ${ongletsCatalogue(vue)}
       ${vue === 'produits' ? listeCatalogue() : accueilCatalogue()}`;
   }
@@ -1974,17 +1754,20 @@
     const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
     // recherche unique (18/12/2026, recherche.js) : n°, client, réf. client et articles des lignes, mots dans n'importe quel ordre
     const R = window.FMDERP && window.FMDERP.recherche; const okD = q && R ? new Set(R.documents(db, S.rechCommerce, ['prop', 'cmd']).flatMap((x) => x[2].map((d) => d.id))) : null;
+    const seuls = { ouvertes: (d) => d._k === 'propositions' && d.etat === 'ouvert', suivre: (d) => d._k === 'commandes' && ['validee', 'en_cours'].includes(d.etat), brouillons: (d) => d.etat === 'brouillon' }[f];
     let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
-      .filter((d) => !q || (okD ? okD.has(d.id) : normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q)));
+      .filter((d) => (!seuls || seuls(d)) && (!q || (okD ? okD.has(d.id) : normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q))));
     // date puis n° (18/12/2026, erp-donnees.js) ; tout est accessible : « Voir plus » (avant : 80 au maximum, les plus anciens n'apparaissaient pas)
     const tousDocs = window.FMDERP.triDocs(docs); docs = tousDocs.slice(0, S.comMax || 80);
     const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Proposition commerciale'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
     const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
-    return `${entete('Ventes', 'Commerce')}${enCours}
-      <div class="actions-tiers com-actions"><button type="button" class="btn-verre" data-nouveau-doc="prop">${ico('devis', 18)}Nouvelle proposition commerciale</button><button type="button" class="btn-verre" data-nouveau-doc="cmd">${ico('plus', 18, 2.4)}Nouvelle commande</button></div>
-      <label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="commerce" value="${esc(S.rechCommerce || '')}" placeholder="Chercher une proposition commerciale, une commande, un client…" aria-label="Chercher une proposition commerciale ou une commande"></label>
+    const ouvertes = (db.propositions || []).filter((d) => d.etat === 'ouvert'); const suivre = (db.commandes || []).filter((d) => ['validee', 'en_cours'].includes(d.etat)); const brouillons = [...(db.propositions || []), ...(db.commandes || [])].filter((d) => d.etat === 'brouillon');
+    const chiffre = (k, nom, l) => `<button type="button" class="chiffre ${f === k ? 'actif' : ''}" data-com-filtre="${f === k ? 'tout' : k}" aria-pressed="${f === k}"><b>${l.length.toLocaleString('fr-FR')}</b><span>${nom}</span><small>${euros(rond2(l.reduce((s, d) => s + htD(d), 0)))} HT</small></button>`;
+    return `${barreHaut('commerce', S.rechCommerce, 'N°, client, article…', 'Chercher une proposition commerciale ou une commande')}
+      ${q ? '<h1 class="titre-court">Commerce</h1>' : affiche({ classe: 'une-commerce', objet: 'assets/v4/boutique.webp', titre: 'Commerce', texte: `${ouvertes.length ? nombre(ouvertes.length, 'proposition attend', 'propositions attendent') + ' une réponse' : 'Aucune proposition en attente'}, ${suivre.length ? nombre(suivre.length, 'commande') + ' à suivre' : 'aucune commande à suivre'}.`, boutons: [['Nouvelle proposition commerciale', 'data-nouveau-doc="prop"'], ['Nouvelle commande', 'data-nouveau-doc="cmd"']] })}${enCours}
+      ${q ? '' : `<div class="chiffres-ligne" role="group" aria-label="À traiter">${chiffre('ouvertes', 'En attente', ouvertes)}${chiffre('suivre', 'À suivre', suivre)}${chiffre('brouillons', 'Brouillons', brouillons)}</div>`}
       <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Propositions commerciales')}${pil('cmd', 'Commandes')}</div>
-      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Propositions commerciales' : f === 'cmd' ? 'Commandes' : 'Propositions commerciales et commandes'}</h2><small>${tousDocs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>${tousDocs.length > docs.length ? `<button type="button" class="btn-verre plein" data-com-plus>Voir plus (${tousDocs.length - docs.length} de plus)</button>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>`;
+      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Propositions commerciales' : f === 'cmd' ? 'Commandes' : f === 'ouvertes' ? 'Propositions en attente' : f === 'suivre' ? 'Commandes à suivre' : f === 'brouillons' ? 'Brouillons' : 'Propositions commerciales et commandes'}</h2><small>${tousDocs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>${tousDocs.length > docs.length ? `<button type="button" class="btn-verre plein" data-com-plus>Voir plus (${tousDocs.length - docs.length} de plus)</button>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>`;
   }
   function pageDevis() {
     const d = S.devis; if (!d) return pageAccueil();
@@ -2541,19 +2324,8 @@
   // ---------- feuilles (formulaires et menus) ----------
   function ouvrirFeuille(html) { S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true">${html}</div></div>`; rendre(true); const i = app.querySelector('.panneau input'); if (i) i.focus(); }
   function fermerFeuille() { arreterScan(); if (S.envoi) { if (S.envoi.pdf) setTimeout(((u) => () => URL.revokeObjectURL(u))(S.envoi.pdf.url), 60000); S.envoi = null; } S.feuille = null; S.noteOuverte = null; rendre(true); }
-  function feuilleRdv(jour, heure) {
-    const d = jour || (S.route === 'agenda' ? AG.ref : aujISO()); const h = Number.isFinite(heure) ? heure : 9;
-    nouveauRdv({ quand: new Date(`${d}T${pad(h)}:00:00`) });
-  }
-  function feuilleTache() {
-    ouvrirFeuille(`<h3>Nouvelle tâche</h3><form data-form-tache style="display:flex;flex-direction:column;gap:10px">
-      <label class="champ">Tâche<input name="titre" required maxlength="300"></label>
-      <label class="champ">Pour le<input name="date" type="date" value="${S.route === 'agenda' ? S.jour : aujISO()}"></label>
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" name="urgente" style="width:22px;height:22px;accent-color:#C9987D"> Urgente</label>
-      <button class="btn-metal" type="submit">Ajouter</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
-  }
   function feuilleCompte() {
-    ouvrirFeuille(`<h3>${esc(nomDe(S.profil))}</h3><p class="vide" style="padding:0">${esc(S.user.email || '')}</p><p class="vide" style="padding:0">Données synchronisées avec le logiciel FMD sur PC.</p><p class="vide" style="padding:0">Version FMD ${esc(VERSION)}</p><button class="btn-verre" type="button" data-marge>${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}</button><button class="btn-verre" type="button" data-chercher-maj>Rechercher une mise à jour</button>${blocInstaller()}
+    ouvrirFeuille(`<h3>${esc(nomDe(S.profil))}</h3><p class="vide" style="padding:0">${esc(S.user.email || '')}</p><p class="vide" style="padding:0">Données synchronisées avec le logiciel FMD sur PC.</p><p class="vide" style="padding:0">Version FMD ${esc(VERSION)}</p><div class="choix-theme" role="group" aria-label="Apparence">${[['sombre', 'Sombre'], ['clair', 'Clair']].map(([k, n]) => `<button type="button" data-theme-choix="${k}" class="${document.documentElement.dataset.theme === k ? 'actif' : ''}" aria-pressed="${document.documentElement.dataset.theme === k}">${n}</button>`).join('')}</div><button class="btn-verre" type="button" data-marge>${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}</button><button class="btn-verre" type="button" data-chercher-maj>Rechercher une mise à jour</button>${blocInstaller()}
       <button class="btn-verre danger" type="button" data-deconnexion>Se déconnecter</button><button class="btn-verre" type="button" data-fermer>Fermer</button>`);
   }
   // ---------- nouveau client / prospect + modifier (25/11/2026, demande : « sur la version web je ne peux pas créer un
@@ -2708,10 +2480,6 @@
     const auteur = nomDe(S.profil);
     await modifierCRM((db) => { ['commandes', 'propositions', 'factures', 'achats'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; }); db.compteurs = db.compteurs || {}; return V.valider(db, id, ch, auteur); });
   }
-  function feuilleMessage(m) {
-    const mien = m.de === moi();
-    ouvrirFeuille(`<h3>Message</h3>${m.texte ? '<button class="btn-verre" type="button" data-copier="' + m.id + '">Copier le texte</button>' : ''}<button class="btn-verre" type="button" data-masquer="${m.id}">Supprimer pour moi</button>${mien ? `<button class="btn-verre danger" type="button" data-supprimer="${m.id}">Supprimer pour tout le monde</button>` : ''}<button class="btn-verre" type="button" data-fermer>Annuler</button>`);
-  }
 
   // ================= actions =================
   app.addEventListener('click', async (e) => {
@@ -2728,16 +2496,17 @@
     const al = t.closest('[data-aller]'); if (al) { aller(al.dataset.aller); return; }
     if (t.closest('[data-compte]')) { feuilleCompte(); return; }
     if (t.closest('[data-marge]')) { margeCachee = !margeCachee; try { localStorage.setItem(CLE_MARGE, margeCachee ? '1' : '0'); } catch { /* préférence non gardée */ } if (S.feuille) feuilleCompte(); else rendre(true); toast(margeCachee ? 'Marge cachée.' : 'Marge affichée.'); return; }
-    if (t.closest('[data-deconnexion]')) { S.feuille = null; if (S.canal) sb.removeChannel(S.canal); try { localStorage.removeItem(CACHE_CRM); } catch { /* ignoré */ } await sb.auth.signOut(); return; }
+    if (t.closest('[data-deconnexion]')) { S.feuille = null; if (S.canal) sb.removeChannel(S.canal); quitterPc(); window.FMDMessagerie.arreter(); try { localStorage.removeItem(CACHE_CRM); } catch { /* ignoré */ } await sb.auth.signOut(); return; }
     if (t.closest('[data-chercher-maj]')) { const b = t.closest('[data-chercher-maj]'); b.disabled = true; b.textContent = 'Recherche…'; const r = await rechargerSiNouvelle(null, true); S.feuille = null; rendre(true); if (!r) toast(`FMD est à jour (version ${VERSION}).`); return; }
-    if (clicNotes(t)) return;
+    if (t.closest('[data-nt-ouvrir]')) { aller('notes'); return; }
+    const nte = t.closest('[data-note]'); if (nte) { try { localStorage.setItem('fmd-notes-ouvrir', nte.dataset.note); } catch { /* la liste s'ouvre quand même */ } aller('notes'); return; }
+    const th = t.closest('[data-theme-choix]'); if (th) { changerTheme(th.dataset.themeChoix); feuilleCompte(); return; }
+    const rv = t.closest('[data-rdv]'); if (rv) { ouvrirDossierRdv(rv.dataset.rdv); return; }
     if (t.closest('[data-actualiser]')) { S.feuille = null; await Promise.all([chargerProfils(), chargerMessages(), chargerTaches(), chargerAgenda(), chargerCRM(), chargerNotes()]); STK.stats = null; S.produitsCharges = false; rendre(); toast('À jour avec le serveur.'); return; }
-    if (t.closest('[data-ajouter]')) { if (S.route === 'notes') feuilleNote(null); else if (S.route === 'agenda') feuilleRdv(); else if (S.route === 'clients' || S.route === 'client') nouveauDevis(S.route === 'client' ? S.client : null); else feuilleTache(); return; }
     if (t.closest('[data-reprendre-devis]')) { if (S.devis) { S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0); } return; }
     const nd = t.closest('[data-nouveau-doc]'); if (nd) { if (S.devis && S.devis.lignes.length && !window.confirm(S.devis.type === 'cmd' ? 'Une commande est en cours. L\'abandonner pour en commencer une nouvelle ?' : 'Une proposition commerciale est en cours. L\'abandonner pour en commencer une nouvelle ?')) return; nouveauDevis(null, nd.dataset.nouveauDoc); return; }
     const cf = t.closest('[data-com-filtre]'); if (cf) { S.comFiltre = cf.dataset.comFiltre; S.comMax = 80; rendre(true); return; }
     if (t.closest('[data-com-plus]')) { S.comMax = (S.comMax || 80) + 80; rendre(true); return; }
-    if (clicAgenda(t, e)) return;
     const ap = t.closest('[data-acc-produit]'); if (ap) { S.rechAccueil = ''; ouvrirFicheProduit(ap.dataset.accProduit); return; }
     if (t.closest('[data-toutes-commandes]')) { feuilleCommandes(); return; }
     if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; S.catVue = 'produits'; rendre(); ouvrirScanner(); return; }
@@ -2770,10 +2539,7 @@
     const cm = t.closest('[data-commander]'); if (cm) { feuilleCommander(cm.dataset.commander); return; }
     if (await clicDevis(t)) return;
     const rc = t.closest('[data-rdv-client]'); if (rc) { const x = tiersDe(rc.dataset.rdvClient); if (x) { const d = new Date(Date.now() + 36e5); d.setMinutes(0, 0, 0); nouveauRdv({ tiers: x.id, tiers_nom: x.nom, quand: d }); } return; }
-    if (t.closest('[data-nouveau-rdv]')) { feuilleRdv(); return; }
-    if (t.closest('[data-nouvelle-tache]')) { feuilleTache(); return; }
-    const j = t.closest('[data-jour]'); if (j) { S.jour = j.dataset.jour; rendre(true); return; }
-    const cv = t.closest('[data-conv]'); if (cv) { S.conv = cv.dataset.conv; S.route = 'conv'; rendre(); marquerLus(S.conv); return; }
+    const cv = t.closest('[data-conv]'); if (cv) { S.conv = cv.dataset.conv; S.route = 'conv'; S.feuille = null; rendre(); return; }
     const co = t.closest('[data-cocher]');
     if (co) {
       const ta = S.taches.find((x) => x.id === co.dataset.cocher); if (!ta) return;
@@ -2781,36 +2547,7 @@
       const { error } = await sb.from('taches').update({ fait, fait_le: ta.fait_le }).eq('id', ta.id);
       if (error) { ta.fait = !fait; rendre(true); toast('Non enregistré : ' + error.message); } return;
     }
-    if (t.closest('[data-joindre]')) { app.querySelector('[data-fichier]').click(); return; }
-    if (t.closest('[data-photo]')) { app.querySelector('[data-fichier-photo]').click(); return; }
-    const acc = t.closest('[data-accord]');
-    if (acc) { const m = S.messages.find((x) => x.id === acc.dataset.accord); if (!m) return; const oui = !!acc.dataset.oui;
-      let motif = '';
-      if (oui) { if (!window.confirm('Confirmer la remise et valider le document ? (commission 0 % sur les lignes hors limite)')) return; }
-      else { const r = window.prompt('Refuser : motif envoyé à la personne qui a demandé (facultatif)', ''); if (r === null) return; motif = r.trim(); }
-      acc.disabled = true;
-      try { const ref = await deciderAccord(m, oui, motif); toast(oui ? `Accord donné : ${ref} validé(e).` : `Refusé : ${ref} reste en brouillon.`); rendre(true); }
-      catch (er) { acc.disabled = false; toast('Non enregistré : ' + er.message); } return; }
-    const ct = t.closest('[data-controle]');
-    if (ct) { const m = S.messages.find((x) => x.id === ct.dataset.controle); if (!m) return; ct.disabled = true;
-      try { await inserer({ de: moi(), a: m.de, texte: `✅ Contrôlé : ${m.lien.libelle || 'votre création'}. Merci !`, lien: { module: m.lien.module, route: m.lien.route, libelle: m.lien.libelle, reponse: true } }); } catch (er) { ct.disabled = false; toast('Non envoyé : ' + er.message); } return; }
-    const o = t.closest('[data-ouvrir], [data-telecharger]');
-    if (o) { try { const u = o.dataset.ouvrir ? await lienFichier(o.dataset.ouvrir) : await lienFichier(o.dataset.telecharger, o.dataset.nom); window.open(u, '_blank'); } catch (er) { toast('Fichier indisponible : ' + er.message); } return; }
-    const cp = t.closest('[data-copier]'); if (cp) { const m = S.messages.find((x) => x.id === cp.dataset.copier); try { await navigator.clipboard.writeText(m.texte); toast('Texte copié.'); } catch { toast('Copie impossible.'); } fermerFeuille(); return; }
-    const ms = t.closest('[data-masquer]');
-    if (ms) { const m = S.messages.find((x) => x.id === ms.dataset.masquer); if (!m) return; const champ = m.de === moi() ? 'masque_de' : 'masque_a'; m[champ] = true; S.feuille = null; rendre(true);
-      const { error } = await sb.from('messages').update({ [champ]: true }).eq('id', m.id); if (error) { m[champ] = false; rendre(true); toast('Non supprimé : ' + error.message); } return; }
-    const sp = t.closest('[data-supprimer]');
-    if (sp) { const m = S.messages.find((x) => x.id === sp.dataset.supprimer); if (!m || m.de !== moi()) return; if (!window.confirm('Supprimer ce message pour tout le monde ?')) return;
-      const { error } = await sb.from('messages').delete().eq('id', m.id); if (error) { toast('Non supprimé : ' + error.message); return; }
-      if (m.piece && m.piece.chemin) sb.storage.from(ESPACE).remove([m.piece.chemin]).catch(() => {});
-      S.messages = S.messages.filter((x) => x.id !== m.id); S.feuille = null; rendre(true); return; }
   });
-  // Appui long sur un message → menu (copier, supprimer pour moi / pour tout le monde)
-  let appui = null;
-  app.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-msg]'); if (!b) return; clearTimeout(appui); appui = setTimeout(() => { const m = S.messages.find((x) => x.id === b.dataset.msg); if (m) feuilleMessage(m); }, 550); });
-  ['pointerup', 'pointercancel', 'pointermove'].forEach((ev) => app.addEventListener(ev, () => clearTimeout(appui)));
-  app.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-msg]')) e.preventDefault(); });
 
   app.addEventListener('input', (e) => {
     if (e.target.matches('[data-art-remise]') && S.devis && S.devis.saisie) { S.devis.saisie.remise = e.target.value; majArticle(); return; }
@@ -2826,25 +2563,17 @@
     if (r.dataset.recherche === 'clients') { const v = r.value; plusTard(() => { S.rechClients = v; rendre(true); }); }
     if (r.dataset.recherche === 'commerce') { const v = r.value; plusTard(() => { S.rechCommerce = v; rendre(true); }); }
     if (r.dataset.recherche === 'accueil') rechercheAccueil(r.value);
-    if (r.dataset.recherche === 'collegues') { const v = r.value; plusTard(() => { S.rechCollegues = v; rendre(true); }); }
-    if (r.dataset.recherche === 'notes') { const v = r.value; plusTard(() => { S.notesRech = v; rendre(true); }); }
     if (r.dataset.recherche === 'stock') { S.stkPage = 0; S.rechStock = r.value; STK.sel = null; STK.rayon = null; lancerRechercheStock(); }
   });
   app.addEventListener('change', (e) => {
     if (e.target.matches('[data-art-cond]') && S.devis && S.devis.saisie) { S.devis.saisie.cond = e.target.checked; return; }
     if (e.target.matches('[data-stk-positif]')) { S.stkPositif = e.target.checked; S.stkPage = 0; S.stkListe = null; rendre(true); return; }
     if (e.target.matches('[data-env-copie-moi]') && S.envoi) { S.envoi.copieMoi = e.target.checked; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
-    const aq = e.target.closest('[data-ag-qui]'); if (aq) { const id = aq.dataset.agQui; AG.qui = aq.checked ? [...new Set([...AG.qui, id])] : AG.qui.filter((x) => x !== id); if (!AG.qui.length) AG.qui = [moi()]; try { localStorage.setItem('fmd-agenda-qui', JSON.stringify(AG.qui)); } catch { /* */ } AG.cle = ''; rendre(true); return; }
-    if (e.target.matches('[data-fichier], [data-fichier-photo]')) { const f = [...e.target.files]; e.target.value = ''; envoyerFichiers(f); } });
+  });
   // Entrée dans la recherche du devis (douchette) : article exact ajouté directement (voir scanDevis).
   app.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-recherche="stock"]') && S.route === 'devis' && S.devis && S.devis.etape === 2) { e.preventDefault(); scanDevis(e.target.value); } });
-  app.addEventListener('keydown', (e) => { if (e.target.matches('[data-texte]') && e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); e.target.form.requestSubmit(); } });
   app.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
-    if (f.matches('[data-envoi]')) {
-      const t = f.querySelector('[data-texte]'); const texte = t.value.trim(); if (!texte || !S.conv) return;
-      t.value = ''; try { await inserer({ de: moi(), a: S.conv, texte }); } catch (er) { t.value = texte; toast('Non envoyé : ' + er.message); } return;
-    }
     if (f.matches('[data-form-produit]')) {
       const b = f.querySelector('[type="submit"]'); if (b.disabled) return; b.disabled = true;
       try { const { p, existe } = await creerProduitDevis(f); const d = S.devis; S.feuille = null; S.rechStock = p.ref; lancerRechercheStock();
@@ -2877,12 +2606,6 @@
       } catch (er) { b.disabled = false; b.textContent = lib; toast('Non enregistré : ' + er.message); }
       return;
     }
-    if (await envoiNotes(f)) return;
-    if (f.matches('[data-form-tache]')) {
-      const { error } = await sb.from('taches').insert({ titre: f.titre.value.trim(), date_prevue: f.date.value || null, priorite: f.urgente.checked ? 'urgente' : 'normale', pour: moi() });
-      if (error) { toast('Non enregistré : ' + error.message); return; }
-      S.feuille = null; await chargerTaches(); rendre(); toast('Tâche ajoutée.'); return;
-    }
   });
   app.addEventListener('input', (e) => { const f = e.target.closest('[data-form-verif]'); if (!f || !S.verif) return; if (e.target.name === 'categorie') S.verif.choisie = !!e.target.value; else if (e.target.name === 'naf') majVerif(f); });
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.profil && ROUTES.test(h) && h !== 'devis' && h !== S.route) aller(h); });
@@ -2906,7 +2629,9 @@
   // 18/12/2026 (« les mises à jour ne doivent pas toucher à l'inventaire ») : jamais de rechargement automatique pendant un
   // enregistrement ni quand l'inventaire est ouvert à l'écran (le bouton « Mettre à jour » reste possible, après l'envoi).
   const inventaireOuvert = () => !!(INV.hote && INV.hote.isConnected);
-  const occupe = () => { const t = app.querySelector('[data-texte]'); return !!S.ecritures || inventaireOuvert() || !!S.feuille || !!champActif() || !!(t && t.value.trim()); };
+  const fenetreOuverte = () => { const f = document.getElementById('fenetre'); return !!(f && !f.hidden) || !!document.querySelector('dialog[open]'); };
+  const saisiePc = () => !!PC.hote && [...PC.hote.querySelectorAll('textarea')].some((x) => x.value.trim() && x.value !== x.defaultValue); // message ou note commencés
+  const occupe = () => !!S.ecritures || inventaireOuvert() || !!S.feuille || !!champActif() || fenetreOuverte() || saisiePc();
   // Comme sur PC : alerte « Nouvelle mise à jour » (Mettre à jour / Plus tard), installée toute seule après 30 s si on ne
   // touche à rien et qu'aucune saisie n'est en cours. « Plus tard » : rappel 30 min plus tard (ou au retour dans l'appli).
   let alerteMaj = null; let reporteJusqua = 0;
@@ -2918,8 +2643,8 @@
   }
   function montrerAlerteMaj(v) {
     if (document.getElementById('alerte-maj')) return;
-    const b = document.createElement('div'); b.id = 'alerte-maj'; b.className = 'alerte-maj'; b.setAttribute('role', 'alertdialog'); b.setAttribute('aria-label', 'Nouvelle mise à jour');
-    b.innerHTML = `<div><b data-maj-texte>Nouvelle mise à jour : FMD ${esc(v)}</b><small data-maj-compte>Installation automatique dans 30 s</small></div><div class="alerte-maj-boutons"><button type="button" class="btn-verre" data-maj-plus-tard>Plus tard</button><button type="button" class="btn-metal" data-maj-ok>Mettre à jour</button></div>`;
+    const b = document.createElement('div'); b.id = 'alerte-maj'; b.className = 'maj-mobile'; b.setAttribute('role', 'alertdialog'); b.setAttribute('aria-label', 'Nouvelle mise à jour');
+    b.innerHTML = `<div><b data-maj-texte>Nouvelle mise à jour : FMD ${esc(v)}</b><small data-maj-compte>Installation automatique dans 30 s</small></div><div class="maj-boutons"><button type="button" class="btn-verre" data-maj-plus-tard>Plus tard</button><button type="button" class="btn-metal" data-maj-ok>Mettre à jour</button></div>`;
     document.body.appendChild(b);
     let reste = 30;
     alerteMaj = setInterval(() => { reste--; const c = b.querySelector('[data-maj-compte]'); if (occupe()) { if (c) c.textContent = inventaireOuvert() ? 'Installation en quittant l’inventaire (ou touchez « Mettre à jour »)' : 'Installation à la fin de votre saisie'; reste = Math.max(reste, 5); return; }
