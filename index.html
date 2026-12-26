@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="v4-mobile.css" data-ecrans="mobile">
 <link rel="stylesheet" href="ecrans-pc.css" data-ecrans="pc">
 <link rel="stylesheet" href="commun.css">
+<link rel="stylesheet" href="adresses.css">
 <script>/* avant le premier affichage : styles de l'appli seuls, sombre ou clair selon le choix gardé */
 document.querySelectorAll('link[data-ecrans="pc"]').forEach(function (l) { l.disabled = true; });
 try { document.documentElement.dataset.theme = localStorage.getItem('fmd-mobile-theme') === 'clair' ? 'clair' : 'sombre'; } catch (e) { document.documentElement.dataset.theme = 'sombre'; }</script>
@@ -53,6 +54,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('fmd-mobile-
 <script src="rayons-objets.js"></script>
 <script src="rayons-visuels.js"></script>
 <script src="erp-siret.js"></script>
+<script src="adresses.js"></script>
 <script src="verif-tiers.js"></script>
 <script src="recherche.js"></script>
 <script src="erp-inventaire.js"></script>

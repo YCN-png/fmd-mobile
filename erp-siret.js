@@ -80,6 +80,8 @@
     return p.slice(0, 2) || c.slice(0, 2);
   };
 
+  const nomDepartement = (dep) => (dep && DEPARTEMENTS[dep] ? `${dep} – ${DEPARTEMENTS[dep]}` : dep || '');
+
   const nettoyer = (s) => String(s || '').replace(/\D/g, '');
 
   // Clé de Luhn (les SIRET de La Poste suivent une autre règle : acceptés tels quels).
@@ -114,7 +116,7 @@
       adresse,
       cp,
       ville,
-      departement: dep ? (DEPARTEMENTS[dep] ? `${dep} – ${DEPARTEMENTS[dep]}` : dep) : '',
+      departement: nomDepartement(dep),
       region: REGIONS[regionCode] || '',
       pays: 'France',
       siren: r.siren || siret.slice(0, 9),
@@ -166,5 +168,5 @@
     return liste.length ? { ok: true, liste } : { ok: false, message: `Aucune entreprise trouvée pour « ${q} »${code ? ` au ${code}` : ''}. Vérifiez le nom, ou saisissez le SIRET.` };
   }
 
-  window.FMDSiret = { chercherNom, nettoyer, valide, chercher, convertir, tvaDepuisSiren };
+  window.FMDSiret = { chercherNom, nettoyer, valide, chercher, convertir, tvaDepuisSiren, departement: (cp, commune) => nomDepartement(departementDe(cp, commune)) };
 })();
