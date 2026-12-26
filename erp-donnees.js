@@ -558,7 +558,9 @@
   // Contact à qui l'on écrit : jamais une personne ajoutée par une commande et sans coordonnées.
   D.contactPrincipal = (db, tiersId) => { const l = (db.contacts || []).filter((k) => k.tiers === tiersId && !D.contactVide(k)); return l.find((k) => k.defaut) || l[0] || null; };
   D.posteContact = (k) => { const p = String(k.poste || ''); return [p, ...D.ROLES_CMD.filter(([r, t]) => k.roles && k.roles[r] && !p.toLowerCase().includes(t.toLowerCase())).map((x) => x[1])].filter(Boolean).join(', '); };
-  D.personnesDoc = (d) => D.ROLES_CMD.filter(([r]) => d[r]).map(([r, t]) => `${r === 'commande_par' ? 'Commandé par' : t} : ${d[r]}`).join(' · ');
+  // Choix fait sur la boutique (26/12/2026, demande de Yacine) : destination = 'stock' ou 'chantier'. Vide : commande saisie au logiciel.
+  D.destinationDoc = (d) => ({ stock: 'Commande pour le stock', chantier: 'Commande pour un chantier' })[d.destination] || '';
+  D.personnesDoc = (d) => [D.destinationDoc(d), ...D.ROLES_CMD.filter(([r]) => d[r]).map(([r, t]) => `${r === 'commande_par' ? 'Commandé par' : t} : ${d[r]}`)].filter(Boolean).join(' · ');
   // Même personne : accents, majuscules, « M. » et ordre prénom / nom ignorés ; « Dupont » seul = « Jean Dupont » s'il est le seul Dupont.
   D.trouverContact = (db, tiersId, nom) => {
     const m = motsNom(nom); if (!m.length) return null; const l = (db.contacts || []).filter((k) => k.tiers === tiersId);
