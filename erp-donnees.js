@@ -639,13 +639,12 @@
 
   // ---------- stock ----------
   // Réservé / attendu / virtuel (19 nov. 2026 ; déplacés ici depuis erp-catalogue.js le 30/11/2026 pour servir aussi à FMD Mobile).
-  // Réservé : tout ce qui est promis à un client et pas encore livré = commandes en brouillon, validées ou en préparation +
-  // propositions en brouillon, ouvertes ou signées sans commande (sinon elles compteraient deux fois). Attendu : commandes
+  // Réservé : tout ce qui est promis à un client et pas encore livré = commandes en brouillon, validées ou en préparation.
+  // Les propositions (devis) ne comptent plus (26/12/2026, demande de Yacine). Attendu : commandes
   // fournisseurs passées pas encore reçues. Virtuel = physique − réservé + attendu.
   const qteDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id).reduce((a, l) => a + (+l.qte || 0), 0);
   const livreDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id && l.livre).reduce((a, l) => a + D.livreLigne(l), 0); // déjà parti : plus réservé
-  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => !D.estTest(c) && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0)
-    + (db.propositions || []).filter((p) => !D.estTest(p) && ['brouillon', 'ouvert', 'signee'].includes(p.etat) && !(p.liens || []).some((x) => x.type === 'cmd')).reduce((s, p) => s + qteDe(p, id), 0);
+  D.stockReserve = (db, id) => (db.commandes || []).filter((c) => !D.estTest(c) && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
   // Commande au fournisseur depuis une commande client (24/12/2026, js/erp-commande-fournisseur.js) : l.cf = { id, tiers, recu }.
