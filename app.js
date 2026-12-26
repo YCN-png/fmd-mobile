@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.379"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.381"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -2432,12 +2432,12 @@
     const D = window.FMDERP; const V = D.verif; const db = S.crm; const t = tiersDe(id); if (!t || !db) { toast('Fiche introuvable.'); return; }
     ['tiers', 'commandes', 'propositions', 'factures', 'achats'].forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
     const x = V.etat(db, V.indexer(db), t); const e = x.encours; const nat = V.natureDe(t);
-    const refus = (k) => (k === nat ? '' : t.fournisseur && (k === 'client' || k === 'tiers') ? 'Retirer « fournisseur » se fait sur le PC.' : V.refusNature(db, t, k));
+    const refus = (k) => (k === nat ? '' : t.fournisseur && (k === 'client' || k === 'prospect' || k === 'tiers') ? 'Retirer « fournisseur » se fait sur le PC.' : V.refusNature(db, t, k));
     const etatEnc = { depasse: 'Plafond dépassé', proche: 'Proche du plafond', retard: 'Factures en retard', ok: 'Dans le plafond', sans: 'Sans plafond' }[e.statut];
     ouvrirFeuille(`<h3>Vérifier ${esc(t.nom)}</h3>
       <form class="form-tiers form-verif" data-form-verif="${esc(id)}">
       <p class="aide">${x.verifie ? `Vérifié le ${new Date(t.verif.d).toLocaleDateString('fr-FR')}${t.verif.par ? ` par ${esc(t.verif.par)}` : ''}.` : 'Jamais vérifié.'} Rien ne change tant que vous n’avez pas validé.</p>
-      <h4>Client ou simple tiers ?</h4>
+      <h4>Client, prospect ou simple tiers ?</h4>
       <div class="vt-nat" role="radiogroup" aria-label="Nature">${V.NATURES.map(([k, l, a]) => { const r = refus(k); return `<label class="${r ? 'bloque' : ''}"><input type="radio" name="nature" value="${k}"${k === nat ? ' checked' : ''}${r ? ' disabled' : ''}><span><b>${esc(l)}</b><small>${esc(r || a)}</small></span></label>`; }).join('')}</div>
       <h4>Doublons</h4>
       ${x.doublons.length ? x.doublons.slice(0, 8).map((d) => `<label class="vt-dbl"><input type="checkbox" data-pas-doublon="${esc(d.t.id)}"><span><b>${esc(d.t.nom)}</b><small>${esc([d.t.code_client || d.t.code_fourn, [d.t.cp, d.t.ville].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</small><small>${esc(V.NIVEAUX[d.niveau][1])} : ${esc(d.raisons.join(', '))}</small></span></label>`).join('') + '<p class="aide">Cochez ceux qui ne sont pas des doublons.</p>' : '<p class="aide">Aucune autre fiche avec le même SIRET, nom, e-mail ou téléphone.</p>'}

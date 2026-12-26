@@ -3013,6 +3013,7 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .vt-natures label:has(:focus-visible) { outline: 2px solid #C9987D; outline-offset: 2px; }
 .vt-natures label.bloque { cursor: not-allowed; } .vt-natures label.bloque b { color: var(--texte-3); }
 .vt-natures input, .vt-case input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: #C9987D; }
+/* Nature en toutes lettres dans « Vérifier les tiers » (26/12/2026) */ .vt-nature { white-space: nowrap; }
 .vt-natures small { display: block; margin-top: 2px; color: var(--texte-3); }
 .vt-doublons { list-style: none; margin: 0; padding: 0; }
 .vt-doublons li { padding: 12px 0; border-bottom: 1px solid var(--ligne); } .vt-doublons li:first-child { padding-top: 0; }
@@ -3044,6 +3045,10 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .ali-groupe { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; } .ali-groupe b { margin-right: 6px; font-variant-numeric: tabular-nums; }
 .ali-groupe { position: sticky; top: 0; z-index: 5; padding: 10px 14px; border: 1px solid var(--ligne); border-radius: 14px; background: var(--surface); } .ali-groupe:empty { display: none; }
 .ali-coche { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; } .ali-coche input { width: 20px; height: 20px; margin: 0; accent-color: #C9987D; cursor: pointer; } .ali-carte header .ali-coche { min-width: 32px; justify-content: center; }
+.ali-perso { border-radius: 14px; background: var(--surface-3); font-size: 13px; } .ali-perso summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-weight: 700; cursor: pointer; } .ali-perso summary::after { content: '+'; margin-left: auto; font-size: 18px; } .ali-perso[open] summary::after { content: '−'; }
+.ali-perso form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 14px 14px; } .ali-perso label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ali-perso input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--ligne-forte); border-radius: 12px; background: var(--surface); color: var(--texte); font: inherit; font-size: 15px; }
+.ali-perso p { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; font-variant-numeric: tabular-nums; } .ali-perso .btn { grid-column: 1 / -1; min-height: 44px; justify-content: center; }
 .ali-suite { display: flex; margin: 20px auto 0; min-height: 44px; }
 .ali-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
 .ali-carte { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; border: 1px solid var(--ligne); border-radius: 18px; background: var(--surface); }

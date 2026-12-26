@@ -76,16 +76,20 @@
   const NIVEAUX = { 3: ['ko', 'Doublon certain'], 2: ['att', 'Doublon probable'], 1: ['neutre', 'À regarder'] };
 
   // ---------- nature ----------
-  // Client ou prospect n'est pas un choix : la règle du 17/12/2026 décide (client = a une commande). Le choix porte sur ce
-  // qu'est le tiers pour FMD ; « Simple tiers » = ni client, ni prospect, ni fournisseur (D.recalerNatures n'y touche pas).
-  const NATURES = [['client', 'Client', 'Il nous achète, ou pourrait nous acheter'], ['fourn', 'Fournisseur', 'Nous lui achetons'], ['deux', 'Client et fournisseur', 'Les deux à la fois'], ['tiers', 'Simple tiers', 'Ni client ni fournisseur : banque, assurance, administration…']];
-  const natureDe = (t) => ((t.client || t.prospect) ? (t.fournisseur ? 'deux' : 'client') : t.fournisseur ? 'fourn' : 'tiers');
+  // Client et prospect sont deux lignes distinctes (26/12/2026, demande de Yacine), toujours selon la règle du 17/12/2026 :
+  // client = a une commande. La ligne qui contredit la règle est bloquée et l'explique (refusNature).
+  // « Simple tiers » = ni client, ni prospect, ni fournisseur (D.recalerNatures n'y touche pas).
+  const NATURES = [['client', 'Client', 'Il a déjà commandé'], ['prospect', 'Prospect', 'Il pourrait nous acheter, pas encore de commande'], ['fourn', 'Fournisseur', 'Nous lui achetons'], ['deux', 'Client ou prospect, et fournisseur', 'Il nous achète, ou pourrait nous acheter, et nous lui achetons'], ['tiers', 'Simple tiers', 'Ni client ni fournisseur : banque, assurance, administration…']];
+  const natureDe = (t) => ((t.client || t.prospect) ? (t.fournisseur ? 'deux' : t.client ? 'client' : 'prospect') : t.fournisseur ? 'fourn' : 'tiers');
   const aCommande = (db, id) => (db.commandes || []).some((c) => c.tiers === id && c.etat !== 'brouillon' && c.etat !== 'annulee');
   // Changement impossible sans casser des documents existants → phrase d'explication, sinon ''.
   function refusNature(db, t, choix) {
     const n = (k) => (db[k] || []).filter((d) => d.tiers === t.id).length; const s = (x, m) => `${x} ${m}${x > 1 ? 's' : ''}`;
-    if (choix === 'fourn' || choix === 'tiers') { const l = [[n('propositions'), 'proposition'], [n('commandes'), 'commande'], [n('factures'), 'facture']].filter((x) => x[0]).map((x) => s(...x)); if (l.length) return `Ce tiers a déjà ${l.join(', ')} : il doit rester client.`; }
-    if ((choix === 'client' || choix === 'tiers') && t.fournisseur) {
+    if (D.estParticulier(t)) return choix === 'client' ? '' : 'Compte générique des ventes au comptoir : toujours client.';
+    if (choix === 'client' && !aCommande(db, t.id)) return 'Pas encore de commande : il passera client tout seul à la première.';
+    if (choix === 'prospect' && aCommande(db, t.id)) return 'Il a déjà une commande : il est client.';
+    if (choix === 'fourn' || choix === 'tiers') { const l = [[n('propositions'), 'proposition'], [n('commandes'), 'commande'], [n('factures'), 'facture']].filter((x) => x[0]).map((x) => s(...x)); if (l.length) return `Ce tiers a déjà ${l.join(', ')} : il doit rester ${aCommande(db, t.id) ? 'client' : 'prospect'}.`; }
+    if ((choix === 'client' || choix === 'prospect' || choix === 'tiers') && t.fournisseur) {
       const l = [[n('achats'), 'commande fournisseur'], [(db.produits || []).filter((p) => (p.fournisseurs || []).some((f) => f.tiers === t.id)).length, 'produit']].filter((x) => x[0]);
       if (l.length) return `Ce tiers est le fournisseur de ${l.map((x) => (x[1] === 'produit' ? s(...x) : `${x[0]} commande${x[0] > 1 ? 's' : ''}`)).join(', ')} : il doit rester fournisseur.`; }
     return '';
@@ -105,7 +109,7 @@
     const fait = [];
     if (ch.nature && ch.nature !== natureDe(t)) {
       const refus = refusNature(db, t, ch.nature); if (refus) throw new Error(refus);
-      const cli = ch.nature === 'client' || ch.nature === 'deux'; const avec = cli && aCommande(db, id);
+      const cli = ['client', 'prospect', 'deux'].includes(ch.nature); const avec = cli && aCommande(db, id);
       t.client = avec; t.prospect = cli && !avec; t.fournisseur = ch.nature === 'fourn' || ch.nature === 'deux';
       const compta = String(t.nom || '').normalize('NFD').replace(/[^A-Za-z]/g, '').slice(0, 5).toUpperCase();
       if (cli && !t.code_client) { t.code_client = D.prochaineRef(db, 'cu'); t.compta_client = t.compta_client || '411' + compta; }
