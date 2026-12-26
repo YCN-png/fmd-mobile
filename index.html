@@ -17,23 +17,38 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone-192.png">
 <link rel="apple-touch-icon" href="icone-180.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Montserrat+Alternates:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="inventaire.css">
-<link rel="stylesheet" href="serveur-etat.css">
+<!-- 26/12/2026 : écrans Inventaire, Agenda, Notes et Messages = ceux du PC (mêmes fichiers). Deux jeux de styles, un seul actif
+     à la fois (app.js, choisirStyles) : data-ecrans="mobile" (pages de l'appli) ou "pc" (écrans du PC). Le reste sert aux deux. -->
+<link rel="stylesheet" href="css/polices.css">
+<link rel="stylesheet" href="style.css" data-ecrans="mobile">
+<link rel="stylesheet" href="css/app.css" data-ecrans="pc">
 <link rel="stylesheet" href="rayons.css">
+<link rel="stylesheet" href="inventaire.css">
+<link rel="stylesheet" href="css/inventaire-accueil.css" data-ecrans="pc">
+<link rel="stylesheet" href="serveur-etat.css">
 <link rel="stylesheet" href="leaflet.css">
 <link rel="stylesheet" href="rdv.css">
+<link rel="stylesheet" href="css/v4.css" data-ecrans="pc">
+<link rel="stylesheet" href="v4-mobile.css" data-ecrans="mobile">
+<link rel="stylesheet" href="ecrans-pc.css" data-ecrans="pc">
+<link rel="stylesheet" href="commun.css">
+<script>/* avant le premier affichage : styles de l'appli seuls, sombre ou clair selon le choix gardé */
+document.querySelectorAll('link[data-ecrans="pc"]').forEach(function (l) { l.disabled = true; });
+try { document.documentElement.dataset.theme = localStorage.getItem('fmd-mobile-theme') === 'clair' ? 'clair' : 'sombre'; } catch (e) { document.documentElement.dataset.theme = 'sombre'; }</script>
 </head>
 <body>
 <div id="app" class="app"><div class="chargement"><span class="spin" aria-hidden="true"></span>Connexion à FMD…</div></div>
-<div id="toast" class="toast" role="status" hidden></div>
+<div id="fenetre" class="alerte-maj" hidden role="dialog" aria-modal="true" aria-labelledby="fenetre-titre"></div>
+<div id="toast" class="toast-mobile" role="status" hidden></div>
 <script src="supabase.js"></script>
 <script src="config.js"></script>
 <script src="serveur-etat.js"></script>
 <script src="problemes.js"></script>
+<script src="adaptatif.js"></script>
+<script src="v4.js"></script>
+<script src="taches.js"></script>
+<script src="notes.js"></script>
+<script src="messagerie.js"></script>
 <script src="erp-donnees.js"></script>
 <script src="rayons-objets.js"></script>
 <script src="rayons-visuels.js"></script>
@@ -41,9 +56,11 @@
 <script src="verif-tiers.js"></script>
 <script src="recherche.js"></script>
 <script src="erp-inventaire.js"></script>
+<script src="erp-inventaire-accueil.js"></script>
 <script src="douchette.js"></script>
 <script src="leaflet.js"></script>
 <script src="agenda-rdv.js"></script>
+<script src="agenda.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
