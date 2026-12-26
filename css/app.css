@@ -1042,6 +1042,9 @@ form [data-carte-tiers] { margin-left: calc(var(--erp-lib, 190px) + 12px); }
 /* Import : nouvelles références à compléter une par une (16/12/2026, js/erp-echange.js) */
 .erp-ac { border-color: var(--rg, #C9987D); }
 .erp-ac-art { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; font-size: 13.5px; }
+.erp-mr { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin: 10px 0 14px; }
+.erp-mr-art { min-width: 0; padding: 14px 16px; border: 1px solid var(--trait, rgba(201, 152, 125, .3)); border-radius: 16px; }
+.erp-mr-t { margin: 0 0 8px; font-weight: 600; }
 .erp-ech-ac-note { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; }
 @media (min-width: 1251px) { .erp-compteurs:has(> :nth-child(6)) { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (max-width: 1250px) { .erp-compteurs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
