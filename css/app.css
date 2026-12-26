@@ -1785,6 +1785,16 @@ select.erp-inline { cursor: pointer; padding-right: 4px; }
 .erp-inline::placeholder { color: var(--texte-3); font-style: italic; }
 .erp-inline-ref { display: inline-flex; align-items: center; gap: 2px; }
 .erp-inline-ref .erp-inline { font-weight: 600; }
+/* Référence, conducteur et personne qui commande sur une seule ligne : les champs rétrécissent, les noms longs finissent par « … ». */
+.erp-refs-ligne { display: flex; align-items: center; gap: 4px 12px; min-width: 0; }
+.erp-refs-ligne .erp-inline-ref { min-width: 0; white-space: nowrap; }
+.erp-refs-ligne .erp-inline { min-width: 56px; flex: 0 1 auto; text-overflow: ellipsis; }
+@container erppage (max-width: 1000px) { /* fenêtre étroite : les pastilles passent dessous pour laisser la largeur à la ligne */
+  .erp-entete-fiche:has(.erp-refs-ligne) { flex-wrap: wrap; }
+  .erp-entete-fiche:has(.erp-refs-ligne) .erp-entete-txt { flex-basis: calc(100% - 84px); }
+  .erp-entete-fiche:has(.erp-refs-ligne) .erp-entete-d { width: 100%; justify-items: start; grid-auto-flow: column; justify-content: space-between; align-items: center; }
+}
+@container erppage (max-width: 700px) { .erp-refs-ligne { flex-wrap: wrap; } .erp-entete-fiche:has(.erp-refs-ligne) .erp-entete-txt { flex-basis: 0; } } /* téléphone */
 .erp-lignes td.nb { white-space: nowrap; }
 .erp-sugg[hidden] { display: none; }
 /* « Créer un nouveau produit » en bas des suggestions (22/12/2026) */
