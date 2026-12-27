@@ -3139,3 +3139,7 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .erp-cf-cote { padding: 12px 14px; margin-top: 10px; border: 1px solid var(--ligne); border-radius: 14px; text-align: left; }
 .erp-cf-cote header, .erp-cf-cote footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; } .erp-cf-cote footer { justify-content: flex-start; }
 .erp-cf-cote header small { display: block; opacity: .8; } .erp-cf-cote ul { margin: 10px 0; padding-left: 18px; }
+
+/* Trésorerie projetée d'une commande fournisseur (27/12/2026, js/erp-tresorerie.js) */
+.erp-treso td { vertical-align: top; } .erp-treso .nb { white-space: nowrap; } .erp-treso-total td { border-top: 1px solid var(--rg); font-size: 1.08em; }
+.erp-treso-solde { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 14px; } .erp-treso-solde label { display: grid; gap: 6px; } .erp-treso-solde input { width: 260px; max-width: 100%; }

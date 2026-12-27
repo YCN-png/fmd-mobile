@@ -22,6 +22,10 @@
   D.STATUTS_PROSPECT = [['jamais', 'Jamais contacté'], ['a_contacter', 'À contacter'], ['en_cours', 'Contact en cours'], ['fait', 'Contact réalisé'], ['ne_pas', 'Ne pas contacter']];
   D.POTENTIELS = ['', 'Faible', 'Moyen', 'Fort'];
   D.CONDITIONS = ['À réception', '30 jours', '30 jours fin de mois', '45 jours fin de mois', '60 jours'];
+  // Fournisseurs (27/12/2026, demande de Yacine) : 45 jours net tant que rien d'autre n'est choisi sur sa fiche.
+  D.COND_FOURN = '45 jours net';
+  D.CONDITIONS_FOURN = [...D.CONDITIONS.slice(0, 3), D.COND_FOURN, ...D.CONDITIONS.slice(3)];
+  D.condFourn = (t) => (t && t.cond_fourn) || D.COND_FOURN;
   D.MODES = ['Virement', 'Chèque', 'Carte bancaire', 'Prélèvement', 'Espèces'];
   D.EXPEDITIONS = ['Retrait au comptoir', 'Livraison FMD', 'Transporteur', 'Coursier', 'Livraison sur chantier en 2 h'];
   D.LIVRAISON_2H = D.EXPEDITIONS[4]; // proposée sur la boutique (site-v4/chantiers.mjs) : garder le même texte
