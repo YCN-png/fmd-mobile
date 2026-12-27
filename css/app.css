@@ -3048,13 +3048,13 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .fu-fiche { margin-top: 14px; overflow-wrap: anywhere; } .fu-fiche .erp-infos { margin-top: 10px; }
 .fu-alerte { margin-bottom: 16px; border-color: #C9987D; } .fu-alerte p, .fu-alerte ul { margin: 6px 0; } .fu-alerte ul { padding-left: 20px; } .fu-note { margin: 12px 0 0; } .fu-liste.erp-carte { padding: 16px 20px; }
 
-/* CRM › Stock › Minimal et optimal (26/12/2026, js/erp-seuils.js) */
-.seu-avance { margin-bottom: 16px; } .seu-avance b { font-size: 20px; font-variant-numeric: tabular-nums; }
-.seu-barre { height: 8px; margin-top: 10px; border-radius: 999px; overflow: hidden; background: var(--surface-3); } .seu-barre i { display: block; height: 100%; border-radius: inherit; background: #C9987D; }
-.seu-art { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; } .seu-art > div { min-width: 0; } .seu-art h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; } .seu-art p { margin: 4px 0 0; }
-.seu-champs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 12px; } .seu-champs label { display: grid; gap: 6px; min-width: 0; font-weight: 700; }
-.seu-champs input { width: 100%; min-width: 0; min-height: 56px; font-size: 24px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
-.seu-choix { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; } .seu-choix [hidden] { display: none; }
+/* CRM › Stock › Suggestions de stock (27/12/2026, js/erp-seuils.js) */
+.seu-puces { margin: 14px 0; } .seu-puces[hidden] { display: none; }
+.seu-sug { display: grid; grid-template-columns: 64px minmax(0, 1fr) 190px 190px; align-items: center; gap: 18px; margin-bottom: 12px; }
+.seu-txt { min-width: 0; overflow-wrap: anywhere; } .seu-txt h2 { margin: 0; font-size: 16px; } .seu-txt p { margin: 4px 0 0; }
+.seu-prop p { margin: 8px 0 0; font-size: 17px; font-variant-numeric: tabular-nums; } .seu-prop small { display: block; font-size: 12px; opacity: .75; } .seu-prop i { font-style: normal; opacity: .6; }
+.seu-act { display: grid; gap: 8px; } .seu-act .btn { width: 100%; min-height: 44px; justify-content: center; }
+@media (max-width: 1100px) { .seu-sug { grid-template-columns: 64px minmax(0, 1fr); } .seu-prop, .seu-act { grid-column: 1 / -1; } .seu-act { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } }
 
 /* CRM — demandes de compte de la boutique en ligne (23/12/2026, js/erp-site.js) */
 .site-dem { margin-bottom: 16px; }
