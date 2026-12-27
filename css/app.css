@@ -1960,6 +1960,14 @@ select.erp-sc-cache { position: absolute !important; width: 1px !important; heig
 .cp-grille3 p { color: var(--cp-txt-2); font-size: 13px; margin: 6px 0 12px; }
 .cp-retard { color: var(--cp-neg); font-style: normal; font-weight: 600; }
 .cp-courbe { width: 100%; height: 260px; display: block; overflow: visible; }
+.cp-parcours { position: relative; cursor: crosshair; touch-action: pan-y; border-radius: 12px; outline: none; -webkit-user-select: none; user-select: none; } .cp-parcours:focus-visible { box-shadow: 0 0 0 2px #C99A80; }
+.cp-curseur, .cp-repere, .cp-bulle { position: absolute; pointer-events: none; } .cp-curseur[hidden], .cp-repere[hidden], .cp-bulle[hidden] { display: none; }
+.cp-curseur { width: 0; border-left: 1.5px solid #EAC2A9; transition: left .12s ease-out; }
+.cp-repere { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #F7DAC5; border: 2px solid #0c0b0a; box-shadow: 0 0 0 5px rgba(247, 218, 197, .22); transition: left .12s ease-out, top .12s ease-out; }
+.cp-bulle { z-index: 2; min-width: 190px; padding: 12px 14px; border-radius: 16px; background: #1c1815; border: 1px solid rgba(247, 218, 197, .28); box-shadow: 0 14px 34px rgba(0, 0, 0, .5); color: var(--cp-txt); font-size: 12px; white-space: nowrap; }
+.cp-bulle small, .cp-bulle > span { display: block; color: var(--cp-txt-2); font-size: 12px; } .cp-bulle b { display: block; margin: 2px 0; font-size: 20px; font-variant-numeric: tabular-nums; } .cp-bulle b.neg { color: var(--cp-neg); }
+.cp-bulle dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--cp-bord); } .cp-bulle dt { color: var(--cp-txt-2); } .cp-bulle dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .cp-curseur, .cp-repere { transition: none; } }
 .cp-grille { stroke: rgba(247, 218, 197, .07); stroke-width: 1; } .cp-zero { stroke: rgba(240, 138, 128, .5); stroke-dasharray: 4 4; }
 .cp-axe { fill: var(--cp-txt-2); font: 500 11px "Montserrat", sans-serif; } .cp-axe.fort { fill: #F7DAC5; font-weight: 700; }
 .cp-auj { stroke: rgba(247, 218, 197, .35); stroke-dasharray: 3 5; } .cp-auj-t { fill: #EAC2A9; }

@@ -203,6 +203,7 @@
     :is(.cp-case,.cp-coche-tous) input{border-color:#A3735C;background-color:#fff}
     .cp-cherche{background:#fff!important;border:1px solid var(--v4-trait-fort)!important}
     .cp-pt{fill:#8A5A43;stroke:#fff;filter:none}.cp-pt.prev{fill:#C9987D}.cp-l-reel{stroke:#8A5A43}.cp-l-prev{stroke:#B98468}.cp-axe.fort{fill:#1A1310}.cp-auj{stroke:#8A5A43}
+    .cp-curseur{border-color:#8A5A43}.cp-repere{background:#8A5A43;border-color:#fff;box-shadow:0 0 0 5px rgba(138,90,67,.2)}.cp-bulle{background:#fff;border-color:rgba(111,74,60,.3);box-shadow:0 12px 30px rgba(111,74,60,.2)}
     .cp-legende span::before{border-top-color:#8A5A43}.cp-ico,.cp-lien-f.ok,.cp-depot em{color:#8A5A43}.cp-ico:not([class*=cat-]){background:#F8ECE3}
     .cp-valide{border-color:var(--v4-trait-fort)}.cp-op.a-valider{box-shadow:inset 3px 0 0 #C9987D}.cp-bcol.encours span{color:#8A5A43}.cp-bzone i.e{background:linear-gradient(180deg,#C9987D,#8A5A43);box-shadow:none}
     .cp-camembert path,svg path[stroke="#080808"],svg path[stroke="#0c0b0a"]{stroke:#fff}

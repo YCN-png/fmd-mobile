@@ -778,7 +778,7 @@
       db.produits.forEach((p) => { if (Array.isArray(p.fournisseurs)) p.fournisseurs = p.fournisseurs.filter((f) => !lie(f.tiers)); });
       ['propositions', 'commandes', 'factures', 'achats'].forEach((k) => db[k].forEach((d) => { if (Array.isArray(d.liens)) d.liens = d.liens.filter((l) => !lie(l.id)); }));
     }
-    // Époque : EPOQUE, ou EPOQUE + « -raz-<date> » après une remise à zéro des documents de test (js/erp-purge.js, 21 nov. 2026) :
+    // Époque : EPOQUE, ou EPOQUE + « -raz-<date> » après une remise à zéro des documents de test (21 nov. 2026 ; outil retiré le 27/12/2026) :
     // la fusion entre postes ne garde que les compteurs de la même époque → les anciens numéros ne reviennent pas.
     if (retire || !String(db.epoque || '').startsWith(EPOQUE)) {
       D.recalculerCompteurs(db); db.epoque = EPOQUE; retire = true;
