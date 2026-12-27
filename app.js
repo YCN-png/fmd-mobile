@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.398.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.399"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -818,6 +818,7 @@
   async function deciderAccord(m, oui, motif) {
     const [tete, , id] = String(m.lien.route || '').split('/'); const cle = tete === 'cmd' ? 'commandes' : tete === 'prop' ? 'propositions' : '';
     if (!cle || !id) throw new Error('document inconnu');
+    if (oui) { const vu = docPar(cle, id); if (vu) await chargerProduits((vu.lignes || []).map((l) => l.produit)); }
     const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0');
     for (let essai = 0; essai < 12; essai++) {
       if (essai) await pauseCRM(essai);
@@ -825,6 +826,8 @@
       const db = JSON.parse(await blob.text()); const rev = db._rev; db.compteurs = db.compteurs || {}; if (!Array.isArray(db.evenements)) db.evenements = [];
       const d = (db[cle] || []).find((x) => x.id === id); if (!d) throw new Error('document introuvable (supprimé ?)');
       if (etatAccordDoc(d) !== 'demande') throw new Error('déjà décidé (' + (d.etat !== 'brouillon' ? 'document validé' : 'plus de demande en attente') + ')');
+      if (oui && d.accord_remise && d.accord_remise.statut === 'demande') { const sous = sousMinFarid(d.lignes);
+        if (sous.length) throw new Error(`coefficient sous 1,3 sur ${sous.map((l) => refLigne(l) || l.desc).join(', ')} : donnez cet accord sur le PC`); }
       const maintenant = new Date().toISOString(); const ancien = d.ref; const dec = oui ? { statut: 'accorde', decide_par: auteur, decide_le: maintenant } : { statut: 'refuse', decide_par: auteur, decide_le: maintenant, motif: motif || '' };
       ['accord_remise', 'accord_encours'].forEach((k) => { if (d[k] && d[k].statut === 'demande') d[k] = { ...d[k], ...dec }; });
       const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
@@ -855,9 +858,13 @@
   }
   // ================= Demande de tarif à Farid (27/12/2026, comme le PC : règles dans js/erp-donnees.js) =================
   const refLigne = (l) => (S.produitsCache[l.produit] || {}).ref || '';
+  const signatureHors = (hors) => hors.map((l) => `${l.produit}:${l.qte}:${netLigne(l)}`).sort().join('|'); // comme js/erp-prix.js
   const netLigne = (l) => rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100));
   // Commande en cours de saisie : cases « Demande tarif » (jamais pour Farid, ni sur une commande saisie par lui, ni une fois validée).
   const tarifSaisie = (d) => !!d && d.type === 'cmd' && !estValideur() && (!d.edite || window.FMDERP.tarifPossible(docPar('commandes', d.edite.id)));
+  // Lignes dont le prix a été baissé (à la main ou au-delà de l'autorisé) sous le coefficient 1,3 : Farid les valide sur le PC.
+  const sousMinFarid = (lignes) => (lignes || []).filter((l) => { const p = S.produitsCache[l.produit]; const mini = minFarid(l.pa != null && l.pa !== '' ? +l.pa : prixRevient(p));
+    return mini > 0 && netLigne(l) < mini - 0.005 && (l.auto === 'prix modifié' || (typePrix(l) || {}).type === 'hors'); });
   const nbTarif = (d) => (tarifSaisie(d) ? window.FMDERP.lignesTarif(d, 'choisi').length : 0);
   const chargerProduits = async (ids) => { const manque = [...new Set(ids)].filter((x) => x && !S.produitsCache[x]);
     for (let i = 0; i < manque.length; i += 150) { const { data, error } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); if (error) throw new Error(error.message); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } };
@@ -882,7 +889,8 @@
     if (!vu || !D.tarifEnAttente(vu)) throw new Error('cette demande n’est plus en attente');
     const nb = (n) => Number(String(f.elements[n].value || '0').replace(/\s/g, '').replace(',', '.'));
     const prix = new Map(); (vu.lignes || []).forEach((l, i) => { if (l.tarif !== 'demande') return; const x = { pu: rond2(nb('pu_' + i)), remise: nb('re_' + i) };
-      if (!(x.pu > 0) || !(x.remise >= 0 && x.remise < 100)) throw new Error(`mettez un prix valable sur ${refLigne(l) || l.desc}`); prix.set(i, { ...x, produit: l.produit, qte: l.qte }); });
+      if (!(x.pu > 0) || !(x.remise >= 0 && x.remise < 100)) throw new Error(`mettez un prix valable sur ${refLigne(l) || l.desc}`); const p = S.produitsCache[l.produit]; const mini = minFarid(l.pa != null && l.pa !== '' ? +l.pa : prixRevient(p)); const net = netLigne(x);
+      if (mini && net < mini - 0.005 && Math.abs(net - netLigne(l)) >= 0.005) throw new Error(`${refLigne(l) || l.desc} : ${euros(mini)} HT minimum sur le téléphone (coefficient 1,3). En dessous, passez par le PC`); prix.set(i, { ...x, produit: l.produit, qte: l.qte }); });
     await chargerProduits((vu.lignes || []).map((l) => l.produit)); D.MOI = nomDe(S.profil);
     // Prix de Farid, type de prix figé, remises hors limite et encours : calculés sur la version du serveur, juste avant l'envoi.
     const appliquer = (db) => {
@@ -899,7 +907,7 @@
     if (!window.confirm(`Valider ${essai.d.ref} ?\n\n${D.texteTarifs(D.lignesTarif(essai.d, 'demande'), refLigne, true)}${essai.hors.length ? `\n\nRemise au-delà de l’autorisé sur ${essai.hors.map((l) => refLigne(l) || l.desc).join(', ')} (commission 0 %).` : ''}${essai.e.max > 0 && essai.apres > essai.e.max ? `\n\nEncours du client après cette commande : ${euros(essai.apres)} pour ${euros(essai.e.max)} autorisés.` : ''}`)) return null;
     const r = await modifierCRM((db) => {
       const { d, hors, e, apres, depasse } = appliquer(db); const dec = { statut: 'accorde', decide_par: D.MOI, decide_le: D.maintenant() };
-      if (hors.length) d.accord_remise = { ...(d.accord_remise || {}), ...dec, signature: hors.map((l) => `${l.produit}:${l.qte}:${netLigne(l)}`).sort().join('|') };
+      if (hors.length) d.accord_remise = { ...(d.accord_remise || {}), ...dec, signature: signatureHors(hors) };
       if (depasse) d.accord_encours = { ...(d.accord_encours || {}), ...dec, montant: apres, max: e.max, depassement: (apres - e.max) / e.max };
       const prixTxt = D.texteTarifs(D.lignesTarif(d, 'demande'), refLigne, true); D.donnerTarif(db, d, refLigne);
       const ancien = d.ref; if (/^\(PROV/.test(d.ref || '')) d.ref = D.prochaineRef(db, 'co', d.date || aujISO(), d.tiers);
@@ -1136,7 +1144,10 @@
   // { id, tiers, produit, pu, depuis, par }). Prix minimum accepté = le plus haut entre « prix de référence (promo sinon net) −
   // remise maximale autorisée » (règles de app/js/erp-prix.js) et le « prix de vente minimum HT » de la fiche produit (p.prix_min).
   // En dessous : impossible sur le téléphone (sur le PC : accord de Farid).
-  const plancherPrix = (p, qte = 1) => { if (!p) return 0; const ref = prixReference(p); return rond2(Math.max(ref ? ref * (1 - remiseAutorisee(p, qte) / 100) : 0, +p.prix_min || 0)); };
+  // Farid (27/12/2026, règle dans js/erp-donnees.js) : tous les prix qu'il veut, jamais sous le coefficient 1,3 ; en dessous, sur le PC.
+  // Prix d'achat inconnu : coefficient impossible à calculer, mêmes limites que les autres.
+  const minFarid = (pa) => (estValideur() ? window.FMDERP.prixMinCoef(pa, window.FMDERP.COEF_MIN_FARID) : 0);
+  const plancherPrix = (p, qte = 1) => { if (!p) return 0; const mf = minFarid(prixRevient(p)); if (mf) return mf; const ref = prixReference(p); return rond2(Math.max(ref ? ref * (1 - remiseAutorisee(p, qte) / 100) : 0, +p.prix_min || 0)); };
   const prixClientDe = (tiersId, prodId) => ((S.crm && S.crm.prixClients) || []).find((x) => x.tiers === tiersId && x.produit === prodId) || null;
   function produitsDuClient(tiersId, docs) {
     const m = new Map(); const ajoute = (id, desc) => { if (!m.has(id)) m.set(id, { id, desc: desc || '', qteCmd: 0, nbDevis: 0, dernier: null }); return m.get(id); };
@@ -1170,7 +1181,7 @@
       <form class="form-tiers" data-form-pxc="${esc(p.id)}" data-min="${min}">
         <label class="champ">Prix client HT (€)<input name="pu" type="number" inputmode="decimal" min="${min}" step="0.01" required value="${pxc ? pxc.pu : ''}" placeholder="${esc(String(net).replace('.', ','))}" data-pxc-prix></label>
         <p class="aide" data-pxc-info>${net ? 'Remise sur le prix net : —' : ''}</p>
-        <p class="erreur-remise" data-pxc-erreur hidden>Prix inférieur au minimum accepté (${euros(min)}) : impossible. Au-delà, l’accord de Farid se fait sur le PC.</p>
+        <p class="erreur-remise" data-pxc-erreur hidden>Prix inférieur au minimum accepté (${euros(min)}) : impossible. ${estValideur() ? 'En dessous, passez par le PC.' : 'Au-delà, l’accord de Farid se fait sur le PC.'}</p>
         <button class="btn-metal" type="submit">${pxc ? 'Modifier le prix client' : 'Enregistrer le prix client'}</button>
         ${pxc ? '<button class="btn-verre danger" type="button" data-pxc-supprimer>Supprimer ce prix client</button>' : ''}
         <button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
@@ -2015,6 +2026,7 @@
     const pu = rond2(x.pu * (1 - (invalide || trop ? 0 : r) / 100));
     return { p, l, x, max, r, invalide, trop, pu, ht: rond2(pu * x.qte), ttc: rond2(pu * x.qte * 1.2) };
   }
+  const texteTrop = (a) => (estValideur() && prixRevient(a.p) > 0 ? `Coefficient sous 1,3 : ${euros(plancherPrix(a.p, a.x.qte))} HT minimum sur le téléphone. En dessous, passez par le PC.` : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`);
   // Fiche article du devis (15/12/2026, croquis de l'utilisateur) : à gauche un pavé de remises qui se suivent (−10 % sur
   // 10 € = 9 €, encore −10 % = 8,10 €) ; au centre le tarif (comme avant, sans « Prix minimum accepté » ni « Remise maximale
   // autorisée ») + les remises selon la quantité (p.remises_qte, réglées sur la fiche produit du PC) ; à droite la photo puis
@@ -2040,8 +2052,8 @@
         <div class="ligne-prix"><span>Quantité</span><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-art-qte="-1" aria-label="Retirer un">−</button><span data-art-q>${x.qte}</span><button type="button" data-art-qte="1" aria-label="Ajouter un">+</button></div></div>
         ${FD().boitageVente(p) ? `<p class="boitage" data-art-boitage>${esc(texteBoitage(p, x.qte))}</p>` : ''}
         <label class="champ">Remise (%)<input type="number" inputmode="decimal" min="0" max="${a.max}" step="0.5" data-art-remise value="${esc(x.remise)}" placeholder="0"></label>
-        <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${a.r > 0 && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
-        <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`}</p>
+        <label class="champ">ou prix unitaire HT souhaité (€)<input type="number" inputmode="decimal" min="0" step="0.01" data-art-prix value="${(a.r > 0 || a.x.pu > a.x.pu0) && !a.trop && !a.invalide ? a.pu : ''}" placeholder="${esc(String(x.pu).replace('.', ','))}"></label>
+        <p class="erreur-remise" data-art-erreur ${a.trop || a.invalide ? '' : 'hidden'}>${a.invalide ? 'Remise invalide.' : texteTrop(a)}</p>
         <div class="totaux"><span>Prix unitaire HT <b data-art-pu>${euros(a.pu)}</b></span><span>Total HT <b data-art-ht>${euros(a.ht)}</b></span><span class="ttc">TTC <b data-art-ttc>${euros(a.ttc)}</b></span></div>
         ${d.tiers ? `<label class="coche-cond"><input type="checkbox" data-art-cond ${x.cond ? 'checked' : ''}><span>Enregistrer ce prix en condition client<small>${esc((tiersDe(d.tiers) || {}).nom || 'Ce client')} retrouvera ce prix sur ce produit (propositions commerciales, commandes, PC et mobile)${x.auto === 'prix client' ? ' · remplace le prix client actuel' : ''}.</small></span></label>` : ''}
         <button type="button" class="btn-metal plein" data-art-ok ${a.trop || a.invalide ? 'disabled' : ''}>${l ? 'Mettre à jour la ligne' : cmd ? 'Ajouter à la commande' : 'Ajouter à la proposition'}</button>
@@ -2095,14 +2107,14 @@
   function majArticle() {
     const d = S.devis; if (!d || !d.article) return; const a = saisieArticle(d);
     const q = (s2) => app.querySelector(s2);
-    const e = q('[data-art-erreur]'); if (e) { e.hidden = !(a.trop || a.invalide); e.textContent = a.invalide ? 'Remise invalide.' : `Prix sous le minimum accepté (remise maximale ${pc(a.max)}) : impossible.`; }
+    const e = q('[data-art-erreur]'); if (e) { e.hidden = !(a.trop || a.invalide); e.textContent = a.invalide ? 'Remise invalide.' : texteTrop(a); }
     const ch = q('[data-art-remise]'); if (ch) { ch.max = a.max; ch.classList.toggle('trop', a.trop || a.invalide); ch.setAttribute('aria-invalid', String(a.trop || a.invalide)); }
     const b = q('[data-art-ok]'); if (b) b.disabled = a.trop || a.invalide;
     const m = q('[data-art-max] b'); if (m) m.textContent = pc(a.max);
     const rt = q('[data-art-rtot]'); if (rt) rt.textContent = pc(a.trop || a.invalide ? 0 : a.r);
     const pl = q('[data-art-paliers]'); if (pl) pl.innerHTML = blocPaliers((a.p.remises_qte || []).filter((x2) => +x2.qte > 0 && +x2.remise > 0).sort((m2, n2) => m2.qte - n2.qte), a.x.qte);
     const mn = q('[data-art-min] b'); if (mn) mn.textContent = euros(plancherPrix(a.p, a.x.qte));
-    const px = q('[data-art-prix]'); if (px && document.activeElement !== px) px.value = a.r > 0 && !a.trop && !a.invalide ? a.pu : '';
+    const px = q('[data-art-prix]'); if (px && document.activeElement !== px) px.value = (a.r > 0 || a.x.pu > a.x.pu0) && !a.trop && !a.invalide ? a.pu : '';
     [['[data-art-pu]', a.pu], ['[data-art-ht]', a.ht], ['[data-art-ttc]', a.ttc]].forEach(([k, v]) => { const el = q(k); if (el) el.textContent = euros(v); });
   }
   async function clicDevis(t) {
@@ -2121,7 +2133,7 @@
       if (r > a.max + 1e-9) { r = a.max; toast(`Remise maximale appliquée : ${pc(a.max)} (le plus possible pour ${a.x.qte} unité${a.x.qte > 1 ? 's' : ''}).`); }
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { { const p = S.produitsCache[d.saisie.produit]; d.saisie.qte = Math.max(FD().pasVente(p), FD().qteSuivante(p, d.saisie.qte, +aq.dataset.artQte)); const z = app.querySelector('[data-art-boitage]'); if (z) z.textContent = texteBoitage(p, d.saisie.qte); } const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
-    if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(`Remise bloquée : maximum autorisé ${pc(a.max)}.`); return true; }
+    if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(a.trop ? texteTrop(a) : 'Remise invalide.'); return true; }
       if (!a.l || a.x.qte > a.l.qte) { const m = manqueStock(a.p, qteDoc(d, a.p.id, a.l) + a.x.qte); if (m) { toast(m); return true; } }
       if (a.l && a.x.qte < a.l.qte && !(await demanderPanier('Êtes-vous sûr de supprimer cette quantité ?', a.p, `Quantité ${a.l.qte} → ${a.x.qte}`, true))) return true;
       if (d.saisie.cond) { const t0 = tiersDe(d.tiers); const rc = (t0 && +t0.remise) || 0; const min = plancherPrix(a.p, 1);
@@ -2166,8 +2178,12 @@
   async function enregistrerDevis(d, valider, sansControle, tarif) {
     const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0'); const cmd = d.type === 'cmd';
     // Contrôle avant validation (comme le PC) : remise au-delà de l'autorisé (ex. prix négocié trop bas) → accord de Farid sur le PC
+    let horsFarid = [];
     if (valider) { const hors = d.lignes.filter((l) => { const x = typePrix(l); return x && x.type === 'hors'; });
-      if (hors.length) throw new Error(`remise au-delà de l’autorisé sur ${hors.map((l) => l.desc).join(', ')} : enregistrez en brouillon, l’accord de Farid se fait sur le PC`); }
+      if (estValideur()) { // Farid (27/12/2026) : pas d'accord à demander, seulement le coefficient 1,3
+        const sous = sousMinFarid(d.lignes); if (sous.length) throw new Error(`coefficient sous 1,3 sur ${sous.map((l) => l.desc).join(', ')} : à valider sur le PC`);
+        horsFarid = hors;
+      } else if (hors.length) throw new Error(`remise au-delà de l’autorisé sur ${hors.map((l) => l.desc).join(', ')} : enregistrez en brouillon, l’accord de Farid se fait sur le PC`); }
     for (let essai = 0; essai < 12; essai++) {
       if (essai) await pauseCRM(essai);
       const { data: blob, error } = await sb.storage.from('donnees-fmd').download('crm/crm.json'); if (error || !blob) throw new Error('CRM illisible (' + ((error && error.message) || 'vide') + ')');
@@ -2204,6 +2220,7 @@
         if (!cmd && valider && !dejaValide) Object.assign(ancien, { date, fin: o.fin, validite: 15 });
       } else (cmd ? db.commandes : db.propositions).push(o);
       const oid = ancien ? ancien.id : id;
+      if (horsFarid.length) (ancien || o).accord_remise = { ...((ancien || o).accord_remise || {}), statut: 'accorde', decide_par: auteur, decide_le: maintenant, signature: signatureHors(horsFarid) };
       if (tarif) { window.FMDERP.MOI = auteur; window.FMDERP.demanderTarif(db, ancien || o, moi(), refLigne); } // part à Farid au lieu d'être validée
       if (cmd && valider && t.id && t.prospect) { t.prospect = false; t.client = true; t.statut_prospect = 'fait'; } // première commande d'un prospect → client
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.tiers, objet: { type: cmd ? 'cmd' : 'prop', id: oid }, titre: ancien ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} modifiée${valider ? '' : ' (brouillon)'} (téléphone)` : valider ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} validée (téléphone)` : `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} créée (brouillon, téléphone)`, texte: '', type: 'auto' });
@@ -2676,6 +2693,8 @@
     if (e.target.matches('[data-art-remise]') && S.devis && S.devis.saisie) { S.devis.saisie.remise = e.target.value; majArticle(); return; }
     // Prix souhaité (25/11/2026) : converti en remise sur le prix de la ligne, même blocage au prix minimum accepté
     if (e.target.matches('[data-art-prix]') && S.devis && S.devis.saisie) { const s = S.devis.saisie; const v = parseFloat(String(e.target.value).replace(',', '.'));
+      // Farid (27/12/2026) : un prix au-dessus du prix de la ligne devient le prix de la ligne (une remise ne peut que baisser).
+      if (estValideur()) { if (!('pu0' in s)) { s.pu0 = s.pu; s.auto0 = s.auto; } const monte = Number.isFinite(v) && v > s.pu0; s.pu = monte ? rond2(v) : s.pu0; s.auto = monte ? 'prix modifié' : s.auto0; }
       s.remise = Number.isFinite(v) && v > 0 && s.pu > 0 ? String(Math.max(0, Math.round((1 - v / s.pu) * 10000) / 100)) : ''; const r = app.querySelector('[data-art-remise]'); if (r) r.value = s.remise; majArticle(); return; }
     if (e.target.matches('[data-env]') && S.envoi) { S.envoi[e.target.dataset.env] = e.target.value; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
     if (e.target.matches('[data-pxc-prix]')) { majPrixClient(); return; }
