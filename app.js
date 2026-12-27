@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.398"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.398.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -71,6 +71,10 @@
   let margeCachee = (() => { try { return localStorage.getItem(CLE_MARGE) === '1'; } catch { return false; } })();
   const boutonMarge = () => `<button type="button" class="oeil-marge" data-marge aria-pressed="${margeCachee}" aria-label="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}" title="${margeCachee ? 'Afficher la marge' : 'Cacher la marge'}">${ico(margeCachee ? 'oeilBarre' : 'oeil', 18)}</button>`;
   const blocMarge = (v) => `<span class="marge">${margeCachee ? '' : `Marge <b>${euros(v)}</b>`}${boutonMarge()}</span>`;
+  // Historique des ventes d'un article sur la page où on met le prix (27/12/2026) : ouvert ou caché, gardé sur l'appareil.
+  // Caché au départ : l'écran peut être montré à un client, et la liste donne les prix des autres.
+  const CLE_HISTO = 'fmd-mobile-historique-prix';
+  let histoVisible = (() => { try { return localStorage.getItem(CLE_HISTO) === '1'; } catch { return false; } })();
   const ROUTES = /^(accueil|agenda|taches|notes|messages|clients|stock|devis|inventaire|commerce)$/;
   const moi = () => (S.user ? S.user.id : null);
   const profil = (id) => S.profils.find((p) => p.id === id);
@@ -1426,6 +1430,18 @@
       if (compte) x.qte += FD().qteVendue(rendu, l); const dt = String(d.date || ''); if (dt >= x.date) { x.date = dt; x.pu = rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100)); } }));
     return h;
   }
+  // Ventes d'un article, la plus récente d'abord (27/12/2026, demande : « voir l'historique de vente pour voir les prix pratiqués »).
+  // Commandes validées + factures sans commande, avoirs exclus. Quantité reprise en avoir déduite ; vente entièrement reprise,
+  // ligne sans prix ou en attente du tarif de Farid : pas affichées. Client de test : visible seulement sur ses documents.
+  function ventesArticle(produitId, tiersId, saufId) { // saufId : document en cours de modification
+    const db = S.crm || {}; const D = FD(); const rendu = D.quantitesRendues({ ...db, factures: db.factures || [], commandes: db.commandes || [] }); const v = [];
+    const lire = (d) => { if (d.id === saufId || ['brouillon', 'annulee', 'attente_tarif'].includes(d.etat) || (D.estTest(d) && d.tiers !== tiersId)) return;
+      (d.lignes || []).forEach((l) => { if (l.produit !== produitId || l.tarif === 'demande') return; const qte = D.qteVendue(rendu, l); const pu = rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100));
+        if (qte > 0 && pu > 0) v.push({ date: String(d.date || '').slice(0, 10), tiers: d.tiers, ref: d.ref || '', qte, pu, remise: +l.remise || 0 }); }); };
+    (db.commandes || []).forEach(lire);
+    (db.factures || []).filter((f) => !f.avoir && !(f.liens || []).length && !f.origine && !f.cmd_importee).forEach(lire);
+    return v.sort((a, b) => b.date.localeCompare(a.date));
+  }
   async function chercherProduits(q, limite = 60, famille = 'tout') {
     const propre = String(q || '').replace(/[,()*%\\]/g, ' ').trim();
     const ry = choixRayon(famille);
@@ -2011,10 +2027,11 @@
     const desc = String(p.description || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
     return `<div class="fil-tete" style="border:0;padding:0 0 8px"><button type="button" class="retour" data-article-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><b style="font:700 20px var(--titre)">${esc(p.libelle || p.ref)}</b></div>
       <div class="article-3col">
-      <section class="widget article-pave"><h3>Remise rapide</h3><p class="aide-remise">Les pourcentages s’additionnent : −20 puis −20 = 40 % de remise.</p>
+      <div class="article-gauche"><section class="widget article-pave"><h3>Remise rapide</h3><p class="aide-remise">Les pourcentages s’additionnent : −20 puis −20 = 40 % de remise.</p>
         <div class="pave">${touches(-1)}${touches(1)}</div>
         <div class="pave-etat"><span>Remise totale</span><b data-art-rtot>${pc(a.invalide || a.trop ? 0 : a.r)}</b></div>
         <button type="button" class="btn-verre plein" data-art-pave="0">Annuler la remise</button></section>
+      ${blocHistorique(d)}</div>
       <section class="widget chaud article-prix">
         <div class="ligne-prix"><span>Prix net HT</span><b>${euros(net)}</b></div>
         ${promoActive(p) ? `<div class="ligne-prix"><span>Prix promo HT</span><b>${euros(+p.prix_promo)}</b></div>` : ''}
@@ -2035,6 +2052,30 @@
           <small class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `${st.toLocaleString('fr-FR')} en stock` : 'Rupture de stock'}${emp.length ? ' · ' + esc(emp[0]) : ''}</small>${blocPhoto(p)}</section>
         <section class="widget article-desc">${textesArticle(p, desc)}</section>
       </div></div>`;
+  }
+  // Historique des ventes de l'article (27/12/2026) : prix unitaire HT payé, remise déduite. « d.histo » = filtre et longueur.
+  function blocHistorique(d) {
+    const bouton = `<button type="button" class="btn-verre plein" data-histo-voir aria-expanded="${histoVisible}">${ico(histoVisible ? 'oeilBarre' : 'oeil', 18)}${histoVisible ? 'Cacher l’historique' : 'Voir l’historique des ventes'}</button>`;
+    if (!histoVisible) return `<section class="widget article-histo" data-histo>${bouton}</section>`;
+    const h = d.histo || {}; const t = d.tiers ? tiersDe(d.tiers) : null; const toutes = ventesArticle(d.article, d.tiers, d.edite && d.edite.id); const siennes = toutes.filter((x) => t && x.tiers === d.tiers);
+    const client = !!t && !!h.client; const l = client ? siennes : toutes; const vues = h.tout ? l : l.slice(0, 6);
+    const prix = l.map((x) => x.pu); const qte = l.reduce((s, x) => s + x.qte, 0); const moyen = qte ? l.reduce((s, x) => s + x.pu * x.qte, 0) / qte : 0;
+    const jourFr = (x) => (x ? new Date(x + 'T12:00:00').toLocaleDateString('fr-FR') : 'Sans date');
+    return `<section class="widget article-histo" data-histo><h3>Historique des ventes</h3>${bouton}
+      ${t ? `<div class="puces" role="group" aria-label="Ventes affichées"><button type="button" data-histo-client="" class="${client ? '' : 'actif'}" aria-pressed="${!client}">Tous · ${toutes.length}</button><button type="button" data-histo-client="1" class="${client ? 'actif' : ''}" aria-pressed="${client}">Ce client · ${siennes.length}</button></div>` : ''}
+      ${l.length ? `<dl class="histo-res"><div><dt>Plus bas</dt><dd>${euros(Math.min(...prix))}</dd></div><div><dt>Moyen</dt><dd>${euros(moyen)}</dd></div><div><dt>Plus haut</dt><dd>${euros(Math.max(...prix))}</dd></div></dl>
+      <ul>${vues.map((x) => `<li><span><b>${esc((tiersDe(x.tiers) || {}).nom || 'Client supprimé')}</b><small>${esc([jourFr(x.date), `Qté ${x.qte.toLocaleString('fr-FR')}`, x.ref].filter(Boolean).join(' · '))}</small></span><span class="px"><b>${euros(x.pu)}</b>${x.remise ? `<small>remise ${pc(x.remise)}</small>` : ''}</span></li>`).join('')}</ul>
+      ${l.length > vues.length ? `<button type="button" class="lien-tout" data-histo-tout>Voir les ${l.length} ventes</button>` : ''}<p class="aide">Prix unitaires HT, remise déduite.</p>`
+    : `<p class="vide" style="padding:0">${client ? 'Ce client n’a jamais acheté cet article.' : 'Aucune vente connue pour cet article.'}</p>`}</section>`;
+  }
+  // Redessine seulement ce bloc : la saisie du prix en cours et le défilement ne bougent pas.
+  function clicHistorique(t, d) {
+    const b = t.closest('[data-histo-voir],[data-histo-client],[data-histo-tout]'); if (!b || !d.article) return false;
+    if (b.dataset.histoVoir !== undefined) { histoVisible = !histoVisible; d.histo = null; try { localStorage.setItem(CLE_HISTO, histoVisible ? '1' : '0'); } catch { /* préférence non gardée */ } }
+    else if (b.dataset.histoTout !== undefined) d.histo = { ...d.histo, tout: true };
+    else d.histo = { client: !!b.dataset.histoClient };
+    const z = app.querySelector('[data-histo]'); if (z) z.outerHTML = blocHistorique(d);
+    return true;
   }
   // Fiche produit en 4 parties (15/12/2026, comme sur le PC) : description, utilisation, caractéristiques (p.donnees_techniques,
   // « Nom : valeur » par ligne), avantages.
@@ -2066,12 +2107,13 @@
   }
   async function clicDevis(t) {
     const d = S.devis; if (!d) return false;
-    const va = t.closest('[data-voir-article]'); if (va && !t.closest('[data-ajout-produit]')) { if (!S.produitsCache[va.dataset.voirArticle]) return true; d.article = va.dataset.voirArticle; d.saisie = null; rendre(); window.scrollTo(0, 0); lancerPhoto(d.article); return true; }
+    const va = t.closest('[data-voir-article]'); if (va && !t.closest('[data-ajout-produit]')) { if (!S.produitsCache[va.dataset.voirArticle]) return true; d.article = va.dataset.voirArticle; d.histo = null; d.saisie = null; rendre(); window.scrollTo(0, 0); lancerPhoto(d.article); return true; }
     const fa = t.closest('[data-famille]'); if (fa) { S.devisCat = fa.dataset.famille; S.produitsCharges = false; S.produits = []; lancerRechercheStock(); rendre(true); return true; }
     if (t.closest('[data-scanner-devis]')) { ouvrirScanner(); return true; }
     if (t.closest('[data-article-retour]')) { d.article = null; d.saisie = null; rendre(); return true; }
     // Pavé de remises (15/12/2026, rectifié par l'utilisateur : « −20 puis −20 = 40 %, pas 36 % ») : les pourcentages
     // s'ADDITIONNENT sur le prix de départ de la ligne (−k ajoute k points de remise, +k en retire, jamais sous 0) ; 0 = sans remise.
+    if (clicHistorique(t, d)) return true;
     const pv = t.closest('[data-art-pave]'); if (pv && d.saisie) { const a = saisieArticle(d); const k = +pv.dataset.artPave; const base = a.x.pu;
       if (!(base > 0)) return true; const avant = a.trop || a.invalide ? 0 : a.r;
       let r = k === 0 ? 0 : Math.max(0, Math.round((avant - k) * 100) / 100);
