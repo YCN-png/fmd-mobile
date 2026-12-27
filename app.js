@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.389"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.389.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1448,8 +1448,16 @@
   try { if (localStorage.getItem('fmd-stock-vue') === 'plan') STK.vue = 'plan'; } catch { /* vue 3D */ }
 
   // Chiffres sur TOUT le catalogue (pas seulement les 400 produits affichés) : lecture légère, par paquets de 1000.
+  // 27/12/2026 (demande : « que le nombre de références se mette à jour à chaque import ») : lus une seule fois par ouverture de
+  // l'appli avant. Maintenant, page Catalogue affichée : au plus toutes les 2 minutes, la date de la dernière fiche modifiée
+  // (index, une ligne) dit s'il faut tout relire. Les anciens chiffres restent affichés pendant la lecture.
+  const derniereModif = async () => { const { data, error } = await sb.from('crm_produits').select('modifie').order('modifie', { ascending: false }).limit(1);
+    if (error) throw new Error(error.message); return (data && data[0] && data[0].modifie) || ''; };
   async function chargerStatsStock(force) {
-    if (STK.chargement || (STK.stats && !force)) return; STK.chargement = true;
+    if (STK.chargement || (STK.stats && !force && Date.now() - (STK.vu || 0) < 120000)) return; STK.chargement = true;
+    let modif = null; STK.vu = Date.now();
+    try { modif = await derniereModif(); } catch { /* chiffres relus seulement s'il n'y en a pas */ }
+    if (STK.stats && !STK.stats.erreur && !force && (modif === null || modif === STK.modif)) { STK.chargement = false; return; }
     try {
       const l = [];
       // 14/12/2026 : pages lues « après le dernier id » (index) au lieu de range() : avec offset, Postgres relisait toutes les
@@ -1472,7 +1480,7 @@
       // fiches complètes des produits à afficher (à réapprovisionner + derniers mouvements)
       const ids = [...new Set([...bas.slice(0, 12).map((x) => x.id), ...((S.crm && S.crm.mouvements) || []).slice(0, 8).map((m) => m.produit)])].filter((id) => id && !S.produitsCache[id]);
       if (ids.length) { const { data } = await sb.from('crm_produits').select('id,data').in('id', ids); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); }
-      STK.stats = { valeur, vente, parts, total: l.length, refs: prods.length, bas: bas.map((x) => x.id) };
+      STK.stats = { valeur, vente, parts, total: l.length, refs: prods.length, enStock: prods.filter((x) => +x.stock > 0).length, bas: bas.map((x) => x.id) }; STK.modif = modif;
     } catch (e) { STK.stats = STK.stats || { erreur: e.message }; }
     STK.chargement = false; if (S.route === 'stock') rendre(true);
   }
@@ -1617,7 +1625,7 @@
     chargerStatsStock();
     const st = STK.stats && !STK.stats.erreur ? STK.stats : null;
     return `${barreHaut('stock', S.rechStock, 'Réf., nom, code-barres…', 'Chercher un produit', `<button type="button" class="scan" data-scanner aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button>`)}
-      ${vue === 'produits' ? '<h1 class="titre-court">Catalogue</h1>' : affiche({ classe: 'une-catalogue', objet: 'rayons/toolbox.webp', titre: 'Catalogue', texte: st ? `${nombre(st.total || 0, 'produit')}, dont ${nombre(st.refs || 0, 'référence')} en stock.` : 'Lecture du stock…', dedans: st ? `<div class="une-valeur"><b>${euros(st.valeur)}</b><small>Valeur du stock au prix de revient${st.vente ? `, ${euros(st.vente)} au prix de vente` : ''}</small>${!margeCachee && st.vente ? `<small>Marge possible : ${euros(st.vente - st.valeur)}</small>` : ''}</div>` : '', boutons: [['Voir les produits', 'data-cat-vue="produits"'], ['Scanner', 'data-scanner']] })}
+      ${vue === 'produits' ? '<h1 class="titre-court">Catalogue</h1>' : affiche({ classe: 'une-catalogue', objet: 'rayons/toolbox.webp', titre: 'Catalogue', texte: st ? `${nombre(st.total || 0, 'produit')}, dont ${nombre(st.enStock || 0, 'référence')} en stock.` : 'Lecture du stock…', dedans: st ? `<div class="une-valeur"><b>${euros(st.valeur)}</b><small>Valeur du stock au prix de revient${st.vente ? `, ${euros(st.vente)} au prix de vente` : ''}</small>${!margeCachee && st.vente ? `<small>Marge possible : ${euros(st.vente - st.valeur)}</small>` : ''}</div>` : '', boutons: [['Voir les produits', 'data-cat-vue="produits"'], ['Scanner', 'data-scanner']] })}
       ${ongletsCatalogue(vue)}
       ${vue === 'produits' ? listeCatalogue() : accueilCatalogue()}`;
   }
