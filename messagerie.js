@@ -94,7 +94,7 @@
 
   // ---------- notification de bureau ----------
   function notifierBureau(m) {
-    const p = profil(m.de); const titre = m.lien && m.lien.accord ? `🛑 Accord demandé (Confirmer / Refuser) — ${nomDe(p)}` : m.lien && m.lien.controle ? `🔎 À contrôler — ${nomDe(p)}` : `💬 ${nomDe(p)}`;
+    const p = profil(m.de); const titre = m.lien && m.lien.accord ? `🛑 Accord demandé (Confirmer / Refuser) — ${nomDe(p)}` : m.lien && m.lien.tarif ? `🏷 Demande de tarif — ${nomDe(p)}` : m.lien && m.lien.controle ? `🔎 À contrôler — ${nomDe(p)}` : `💬 ${nomDe(p)}`;
     const r = resume(m); const corps = r.length > 160 ? r.slice(0, 157) + '…' : r;
     const L = window.lanceur;
     try { if (L && L.alerte) L.alerte(); } catch { /* barre des tâches */ }
@@ -226,7 +226,7 @@
       const a = m.lien && m.lien.apercu; if (!a && !(m.lien && m.lien.controle)) return '';
       const auteur = nomDe(profil(m.de));
       const carte = carteCrm(m);
-      if (carte) return `<div class="msg-widget"><small class="msg-w-quoi">${m.lien.accord ? '🛑 Accord demandé : Confirmer ou Refuser' : '🔎 À contrôler'} · ${esc(m.lien.libelle || '')} — ${esc(auteur)}</small>${carte}</div>`;
+      if (carte) return `<div class="msg-widget"><small class="msg-w-quoi">${m.lien.accord ? '🛑 Accord demandé : Confirmer ou Refuser' : m.lien.tarif ? '🏷 Demande de tarif' : '🔎 À contrôler'} · ${esc(m.lien.libelle || '')} — ${esc(auteur)}</small>${carte}</div>`;
       if (!a) return '';
       if (a.type === 'tiers') return `<div class="msg-widget"><div class="msg-w-tete"><span class="msg-w-ico">▣</span><div><small>🔎 À contrôler · ${esc(a.titre)} créé par ${esc(auteur)}</small><b>${esc(a.ref)}</b></div></div>
         <dl class="msg-w-infos">${[['Adresse', [a.adresse, a.ville].filter(Boolean).join(', ')], ['Téléphone', a.tel], ['E-mail', a.email], ['SIRET', a.siret], ['Code', a.code]].filter((x) => x[1]).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join('') || '<dt>Infos</dt><dd>Aucune coordonnée saisie</dd>'}</dl></div>`;
@@ -237,6 +237,11 @@
         <div class="msg-w-totaux"><span>Total HT <b>${euros(a.ht)}</b></span><span>TTC <b>${euros(a.ttc)}</b></span>${a.marge != null ? `<span class="${a.marge < 0 ? 'msg-w-perte' : ''}">Marge <b>${euros(a.marge)}</b>${a.ht ? ` (${Math.round((a.marge / a.ht) * 100)} %${a.ht - a.marge > 0 ? ` · coef. ${(a.ht / (a.ht - a.marge)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''})` : ''}</span>` : ''}</div></div>`;
     };
     // Demande d'accord (remise hors limite / encours) : état actuel du document dans le CRM ('demande', 'accorde', 'refuse', '' si inconnu).
+    // Demande de tarif (27/12/2026) : 'demande' tant que Farid n'a pas mis ses prix, puis 'fait' ('' si annulée ou inconnue).
+    const etatTarif = (m) => { const D = window.FMDERP; if (!D || !D.charger || !D.tarifEnAttente) return '';
+      try { if (dbCrm === undefined) { dbCrm = D.charger(); if (D.ui) D.ui.dbCourant = dbCrm; }
+        const id = String(m.lien.route || '').split('/')[2]; const d = (dbCrm.commandes || []).find((x) => x.id === id); return !d ? '' : D.tarifEnAttente(d) ? 'demande' : d.demande_tarif && d.etat !== 'brouillon' ? 'fait' : '';
+      } catch { return ''; } };
     const etatAccord = (m) => {
       const D = window.FMDERP; const l = m.lien; if (!D || !D.charger || !l || !l.route) return '';
       const [tete, vue, id] = l.route.split('/'); if (vue !== 'fiche' || !CLE_DOC[tete]) return '';
@@ -248,13 +253,15 @@
     };
     const htmlLien = (m) => {
       if (!m.lien || !m.lien.route) return '';
-      const controler = m.lien.controle && !m.lien.accord && m.a === S.moi; // accord : Confirmer / Refuser ci-dessous
+      const controler = m.lien.controle && !m.lien.accord && !m.lien.tarif && m.a === S.moi; // accord : Confirmer / Refuser ci-dessous
       const fait = controler && dejaControle(m);
       // 17/12/2026 (demande de Yacine) : Farid confirme ou refuse directement depuis le message.
       let accord = '';
       if (m.lien.accord && m.a === S.moi) { const e = etatAccord(m);
         accord = e === 'demande' ? `<button type="button" class="btn btn-metal petit" data-msg-accord="${esc(m.id)}" data-action="accorder_enc">✓ Confirmer</button><button type="button" class="btn btn-ligne petit erp-danger" data-msg-accord="${esc(m.id)}" data-action="refuser_enc">✕ Refuser</button>`
           : e === 'accorde' ? '<span class="pastille st-ok">✓ Accord donné</span>' : e === 'refuse' ? '<span class="pastille st-ko">⛔ Refusé</span>' : ''; }
+      if (m.lien.tarif && m.a === S.moi) { const e = etatTarif(m); accord = e === 'fait' ? '<span class="pastille st-ok">✓ Prix envoyés</span>' : '';
+        if (e === 'demande') return `<div class="msg-lien-actions"><button type="button" class="btn btn-metal petit" data-msg-lien="${esc(m.id)}">Mettre les prix › ${esc(m.lien.libelle || 'la commande')}</button></div>`; }
       return `<div class="msg-lien-actions"><button type="button" class="btn btn-ligne petit" data-msg-lien="${esc(m.id)}">Ouvrir › ${esc(m.lien.libelle || 'la fiche')}</button>${accord}${controler ? (fait ? '<span class="pastille st-ok">✓ Contrôlé</span>' : `<button type="button" class="btn btn-metal petit" data-msg-controle="${esc(m.id)}">✓ Contrôlé</button>`) : ''}</div>`;
     };
 
@@ -273,7 +280,7 @@
       const bulles = fil.map((m) => { const j = new Date(m.created_at).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
         const sep = j !== jour ? `<div class="msg-jour"><span>${esc(j)}</span></div>` : ''; jour = j; const moi = m.de === S.moi;
         const etat = moi ? (m.lu_le ? ` · <span class="msg-lu" title="Lu le ${esc(new Date(m.lu_le).toLocaleString('fr-FR'))}">✓✓ ${esc(vuA(m.lu_le))}</span>` : ` · <span class="msg-envoye" title="Pas encore lu">✓ Envoyé${m === dernierAMoi ? ', pas encore vu' : ''}</span>`) : '';
-        return `${sep}<div class="msg-bulle ${moi ? 'moi' : 'lui'}${m.lien && m.lien.controle ? ' controle' : ''}${m.lien && (m.lien.apercu || m.lien.controle) ? ' widget' : ''}${m.piece && estImage(m.piece) && !m.texte ? ' image-seule' : ''}">${htmlPiece(m.piece)}${htmlApercu(m)}${m.texte && (!(m.lien && (m.lien.apercu || carteCrm(m))) || m.lien.accord) ? `<div class="msg-texte">${esc(m.texte).replace(/\n/g, '<br>')}</div>` : ''}${htmlLien(m)}<div class="msg-meta">${heure(m.created_at)}${etat}</div>
+        return `${sep}<div class="msg-bulle ${moi ? 'moi' : 'lui'}${m.lien && m.lien.controle ? ' controle' : ''}${m.lien && (m.lien.apercu || m.lien.controle) ? ' widget' : ''}${m.piece && estImage(m.piece) && !m.texte ? ' image-seule' : ''}">${htmlPiece(m.piece)}${htmlApercu(m)}${m.texte && (!(m.lien && (m.lien.apercu || carteCrm(m))) || m.lien.accord || m.lien.tarif) ? `<div class="msg-texte">${esc(m.texte).replace(/\n/g, '<br>')}</div>` : ''}${htmlLien(m)}<div class="msg-meta">${heure(m.created_at)}${etat}</div>
           <button type="button" class="msg-plus" data-msg-menu="${esc(m.id)}" title="Options du message" aria-label="Options du message">⋯</button>${menu === m.id ? `<div class="msg-menu" role="menu"><button type="button" role="menuitem" data-msg-masquer="${esc(m.id)}">Supprimer pour moi</button>${moi ? `<button type="button" role="menuitem" class="danger" data-msg-supprimer="${esc(m.id)}">Supprimer pour tout le monde</button>` : ''}</div>` : ''}</div>`; }).join('');
       const apercu = (c) => { if (!c.dernier) return 'Aucun message'; const d = c.dernier; const r = esc(resume(d).slice(0, 60));
         return d.de === S.moi ? `${d.lu_le ? '<i class="msg-vu">✓✓ Vu</i>' : '<i>✓</i>'} Vous : ${r}` : r; };

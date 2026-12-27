@@ -1837,7 +1837,7 @@ select.erp-inline { cursor: pointer; padding-right: 4px; }
 .erp-cond s { opacity: .65; font-size: 10.5px; }
 .erp-cond i { font-style: normal; font-weight: 700; }
 .erp-cond.niveau { background: linear-gradient(135deg, #e7e0ff, #b9a8ef); color: #231a45; }
-.erp-cond.remise { background: linear-gradient(135deg, #dff3e8, #9fd2b5); color: #12321f; }
+.erp-cond.remise, .erp-cond.regle { background: linear-gradient(135deg, #dff3e8, #9fd2b5); color: #12321f; }
 .erp-cond.modifie { background: linear-gradient(135deg, #ffe7c7, #f2b56b); color: #3d2405; }
 .erp-cond.aucune { background: rgba(127, 127, 127, .14); color: inherit; opacity: .8; }
 .erp-sugg-i .erp-cond { margin: 3px 0 0; font-size: 10.5px; }
@@ -3151,3 +3151,7 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 /* Trésorerie projetée d'une commande fournisseur (27/12/2026, js/erp-tresorerie.js) */
 .erp-treso td { vertical-align: top; } .erp-treso .nb { white-space: nowrap; } .erp-treso-total td { border-top: 1px solid var(--rg); font-size: 1.08em; }
 .erp-treso-solde { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 14px; } .erp-treso-solde label { display: grid; gap: 6px; } .erp-treso-solde input { width: 260px; max-width: 100%; }
+
+/* Demande de tarif à Farid sur une commande client (27/12/2026, js/erp-commerce.js) */
+.erp-lignes tr.erp-l-tarif > td { background: color-mix(in srgb, var(--rg) 9%, transparent); } .erp-lignes tr.erp-l-tarif > td:first-child { box-shadow: inset 3px 0 0 var(--rg); }
+.erp-tarif-coche { margin-top: 6px; font-size: 12px; } .erp-tarif-etat { margin-top: 6px; }

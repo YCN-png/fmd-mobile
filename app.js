@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.392"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.395"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -665,7 +665,7 @@
     if (q.trim().length < 2) { S.accProduits = []; return; }
     minuteurAcc = setTimeout(async () => { try { S.accProduits = await chercherProduits(q, 8); } catch { S.accProduits = []; } if (S.route === 'accueil' && S.rechAccueil === q) rendre(true); }, 300);
   }
-  const ETAT_DOC_TXT = (d) => (d._k === 'propositions' && d.etat === 'ouvert' ? ['Ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
+  const ETAT_DOC_TXT = (d) => (window.FMDERP.tarifEnAttente(d) ? ['En attente de tarif', 'bleu'] : d._k === 'propositions' && d.etat === 'ouvert' ? ['Ouvert', 'bleu'] : ETATS_DOC[d.etat] || [d.etat || '', '']);
   function resultatsAccueil() {
     const q = normaliser(S.rechAccueil.trim()); const db = S.crm || {};
     // 18/12/2026 : recherche unique (recherche.js, la même que le PC) : chaque mot dans n'importe quel ordre ; devis et
@@ -849,6 +849,69 @@
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
+  // ================= Demande de tarif à Farid (27/12/2026, comme le PC : règles dans js/erp-donnees.js) =================
+  const refLigne = (l) => (S.produitsCache[l.produit] || {}).ref || '';
+  const netLigne = (l) => rond2((+l.pu || 0) * (1 - (+l.remise || 0) / 100));
+  // Commande en cours de saisie : cases « Demande tarif » (jamais pour Farid, ni sur une commande saisie par lui, ni une fois validée).
+  const tarifSaisie = (d) => !!d && d.type === 'cmd' && !estValideur() && (!d.edite || window.FMDERP.tarifPossible(docPar('commandes', d.edite.id)));
+  const nbTarif = (d) => (tarifSaisie(d) ? window.FMDERP.lignesTarif(d, 'choisi').length : 0);
+  const chargerProduits = async (ids) => { const manque = [...new Set(ids)].filter((x) => x && !S.produitsCache[x]);
+    for (let i = 0; i < manque.length; i += 150) { const { data, error } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); if (error) throw new Error(error.message); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } };
+  const messageTarif = async (a, id, ref, texte, o) => { if (!a || a === moi()) return false; try { await inserer({ de: moi(), a, texte, lien: { module: 'crm', route: `cmd/fiche/${id}`, libelle: `Commande ${ref}`, ...o } }); return true; } catch { return false; } };
+  const prevenirFarid = (c, ref, nomClient) => messageTarif((S.profils.find((p) => window.FMDERP.estNomFarid(nomDe(p))) || {}).id, c.id, ref,
+    `🏷 Demande de tarif : ${nomDe(S.profil)} attend vos prix pour la commande ${ref} (${nomClient}). ${window.FMDERP.texteTarifs(window.FMDERP.lignesTarif(c, 'demande'), refLigne)}`, { controle: true, tarif: true });
+  function blocTarif(d) {
+    const q = d.demande_tarif; const n = window.FMDERP.lignesTarif(d, 'demande').length; const art = `${n} article${n > 1 ? 's' : ''}`;
+    return `<section class="widget"><div class="tete"><h2>En attente de tarif</h2></div><p>${estValideur() ? `${esc(q.demande_par || '')} attend votre prix sur ${art}.` : `Farid doit mettre le prix de ${art}. La commande sera validée ensuite.`}</p>
+      ${estValideur() ? '<button type="button" class="btn-metal plein" data-tarif-prix>Mettre les prix</button>' : ''}<button type="button" class="btn-verre plein" data-tarif-annuler>Repasser en brouillon</button></section>`;
+  }
+  function feuilleTarif(d) {
+    ouvrirFeuille(`<h3>Prix pour ${esc(d.ref)}</h3><form class="form-tiers" data-form-tarif="${esc(d.id)}" autocomplete="off">
+      ${(d.lignes || []).map((l, i) => { if (l.tarif !== 'demande') return ''; const p = S.produitsCache[l.produit]; const pa = l.pa != null && l.pa !== '' ? +l.pa : prixRevient(p);
+        return `<fieldset class="tarif-art"><legend>${esc([refLigne(l), l.desc].filter(Boolean).join(' · '))}</legend><p class="aide">Quantité ${(+l.qte || 0).toLocaleString('fr-FR')} · prix actuel ${euros(netLigne(l))} HT${pa > 0 ? ` · prix d’achat ${euros(pa)} HT` : ''}</p>
+        <div class="deux"><label class="champ">P.U. HT<input name="pu_${i}" inputmode="decimal" value="${esc(String(+l.pu || 0).replace('.', ','))}" required></label><label class="champ">Réduction (%)<input name="re_${i}" inputmode="decimal" value="${esc(String(+l.remise || 0).replace('.', ','))}"></label></div></fieldset>`; }).join('')}
+      <button class="btn-metal" type="submit">Valider les prix et la commande</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
+  }
+  // Mêmes effets que « Valider les prix et la commande » sur le PC (js/erp-commerce.js) : prix notés, accords donnés, commande validée.
+  async function validerTarif(f) {
+    const D = window.FMDERP; const id = f.dataset.formTarif; const vu = docPar('commandes', id); if (!estValideur()) throw new Error('seul Farid peut mettre ces prix');
+    if (!vu || !D.tarifEnAttente(vu)) throw new Error('cette demande n’est plus en attente');
+    const nb = (n) => Number(String(f.elements[n].value || '0').replace(/\s/g, '').replace(',', '.'));
+    const prix = new Map(); (vu.lignes || []).forEach((l, i) => { if (l.tarif !== 'demande') return; const x = { pu: rond2(nb('pu_' + i)), remise: nb('re_' + i) };
+      if (!(x.pu > 0) || !(x.remise >= 0 && x.remise < 100)) throw new Error(`mettez un prix valable sur ${refLigne(l) || l.desc}`); prix.set(i, { ...x, produit: l.produit, qte: l.qte }); });
+    await chargerProduits((vu.lignes || []).map((l) => l.produit)); D.MOI = nomDe(S.profil);
+    // Prix de Farid, type de prix figé, remises hors limite et encours : calculés sur la version du serveur, juste avant l'envoi.
+    const appliquer = (db) => {
+      const d = (db.commandes || []).find((x) => x.id === id); if (!d || !D.tarifEnAttente(d)) throw new Error('cette demande n’est plus en attente');
+      const attendus = d.lignes.filter((l) => l.tarif === 'demande').length;
+      if (attendus !== prix.size || [...prix].some(([i, x]) => { const l = d.lignes[i]; return !l || l.tarif !== 'demande' || l.produit !== x.produit || l.qte !== x.qte; })) throw new Error('la commande a changé entre-temps : rouvrez-la');
+      prix.forEach((x, i) => { const l = d.lignes[i]; if (Math.abs(l.pu - x.pu) >= 0.005 || (+l.remise || 0) !== x.remise) Object.assign(l, { pu: x.pu, remise: x.remise, auto: 'prix modifié' }); });
+      const memes = (l) => d.lignes.filter((x) => x.produit === l.produit && +x.pu === +l.pu && (+x.remise || 0) === (+l.remise || 0)); // vente coupée magasin / fournisseur : remise sur la quantité totale
+      d.lignes.forEach((l) => { if (!l.produit || l.type_prix) return; const m = memes(l); const tp = typePrix({ ...l, qte: m.some((x) => x.cf) ? m.reduce((s, x) => s + (+x.qte || 0), 0) : l.qte }); if (tp) Object.assign(l, { prix_net: rond2(tp.net), type_prix: tp.type, remise_eff: rond2(tp.remise), remise_autorisee: tp.autorise }); });
+      const hors = d.lignes.filter((l) => l.type_prix === 'hors'); const e = D.encoursDetail(db, d.tiers); const apres = rond2(e.total + ttcD(d)); const depasse = e.max > 0 && (apres - e.max) / e.max > 0.05;
+      return { d, hors, e, apres, depasse };
+    };
+    const essai = appliquer(JSON.parse(JSON.stringify(S.crm)));
+    if (!window.confirm(`Valider ${essai.d.ref} ?\n\n${D.texteTarifs(D.lignesTarif(essai.d, 'demande'), refLigne, true)}${essai.hors.length ? `\n\nRemise au-delà de l’autorisé sur ${essai.hors.map((l) => refLigne(l) || l.desc).join(', ')} (commission 0 %).` : ''}${essai.e.max > 0 && essai.apres > essai.e.max ? `\n\nEncours du client après cette commande : ${euros(essai.apres)} pour ${euros(essai.e.max)} autorisés.` : ''}`)) return null;
+    const r = await modifierCRM((db) => {
+      const { d, hors, e, apres, depasse } = appliquer(db); const dec = { statut: 'accorde', decide_par: D.MOI, decide_le: D.maintenant() };
+      if (hors.length) d.accord_remise = { ...(d.accord_remise || {}), ...dec, signature: hors.map((l) => `${l.produit}:${l.qte}:${netLigne(l)}`).sort().join('|') };
+      if (depasse) d.accord_encours = { ...(d.accord_encours || {}), ...dec, montant: apres, max: e.max, depassement: (apres - e.max) / e.max };
+      const prixTxt = D.texteTarifs(D.lignesTarif(d, 'demande'), refLigne, true); D.donnerTarif(db, d, refLigne);
+      const ancien = d.ref; if (/^\(PROV/.test(d.ref || '')) d.ref = D.prochaineRef(db, 'co', d.date || aujISO(), d.tiers);
+      d.etat = 'validee'; d.modifie_par = D.MOI; D.devenirClient(db, d.tiers);
+      D.evt(db, `Commande client ${d.ref} validée${ancien !== d.ref ? ` (brouillon ${ancien})` : ''} (téléphone)`, { tiers: d.tiers, objet: { type: 'cmd', id } });
+      return { ref: d.ref, a: d.demande_tarif.demande_par_id, prixTxt, cf: d.lignes.some((l) => l.cf) };
+    });
+    await messageTarif(r.a, id, r.ref, `✅ Prix de Farid pour ${r.ref} : ${r.prixTxt}. La commande est validée.`, { reponse: true });
+    return r;
+  }
+  async function annulerTarif(id) {
+    const D = window.FMDERP; D.MOI = nomDe(S.profil);
+    const r = await modifierCRM((db) => { const d = (db.commandes || []).find((x) => x.id === id); if (!d || !D.tarifEnAttente(d)) throw new Error('cette demande n’est plus en attente'); const q = D.annulerTarif(db, d); return { ref: d.ref, a: q.demande_par_id }; });
+    if (estValideur()) await messageTarif(r.a, id, r.ref, `Demande de tarif annulée par Farid pour ${r.ref} : la commande est repassée en brouillon.`, { reponse: true });
+    return r.ref;
+  }
   async function inserer(ligne) {
     const { data, error } = await sb.from('messages').insert(ligne).select().single();
     if (error) throw new Error(error.message);
@@ -929,7 +992,7 @@
           <div class="puces puces-docs" role="group" aria-label="Filtrer les documents">${[['tous', 'Tous'], ['propositions', 'Propositions commerciales'], ['commandes', 'Commandes'], ['factures', 'Factures']].map(([k, n]) => { const nb = k === 'tous' ? docs.length : docs.filter((d) => d._k === k).length; return `<button type="button" data-docs-filtre="${k}" class="${filtre === k ? 'actif' : ''}">${n} · ${nb}</button>`; }).join('')}</div>
           ${docsVus.length ? `<div class="docs docs-tous">${docsVus.slice(0, 200).map(carteDoc).join('')}</div>${docsVus.length > 200 ? `<p class="vide">200 plus récents affichés sur ${docsVus.length} : le reste sur le PC.</p>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>
         <section class="widget w-contact"><div class="tete"><h2>Contact</h2></div>${nomContact || tel || mail ? `${nomContact ? `<div class="contact"><span class="rond">${esc(nomContact.charAt(0).toUpperCase())}</span><div><b>${esc(nomContact)}</b>${contact.poste ? `<small>${esc(contact.poste)}</small>` : ''}</div></div>` : ''}${tel ? `<a class="lien-contact" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${esc(tel)}</a>` : ''}${mail ? `<a class="lien-contact" href="mailto:${esc(mail)}">${esc(mail)}</a>` : ''}` : '<p class="vide">Aucun contact.</p>'}</section>
-        <section class="widget w-conditions"><div class="tete"><h2>Conditions</h2></div><dl class="conditions"><dt>Niveau de prix</dt><dd>${niv} · ${esc(niveaux[niv - 1] || 'Prix ' + niv)}</dd><dt>Remise</dt><dd>${+t.remise ? `${t.remise} %` : 'Aucune'}</dd><dt>Paiement</dt><dd>${esc([t.cond, t.mode].filter(Boolean).join(' · ') || '—')}</dd></dl></section>
+        <section class="widget w-conditions"><div class="tete"><h2>Conditions</h2></div><dl class="conditions"><dt>Niveau de prix</dt><dd>${niv} · ${esc(niveaux[niv - 1] || 'Prix ' + niv)}</dd><dt>Remise</dt><dd>${+t.remise ? `${t.remise} %` : 'Aucune'}</dd>${(t.remises_ciblees || []).map((r) => `<dt>Remise ${esc(FD().texteCible(r))}</dt><dd>${esc(FD().texteTaux(r))}</dd>`).join('')}<dt>Paiement</dt><dd>${esc([t.cond, t.mode].filter(Boolean).join(' · ') || '—')}</dd></dl></section>
         <section class="widget w-produits"><div class="tete"><h2>Produits du client</h2><button type="button" class="btn-verre petit" data-prix-client="">${ico('plus', 16, 2.4)}Prix client</button></div>
           ${prods.length ? `<div class="convs">${prods.map(ligneProduitClient).join('')}</div>` : '<p class="vide">Aucun produit acheté ni prix client pour l’instant.</p>'}</section>
       </div>`;
@@ -972,14 +1035,14 @@
   // le modifier, sur la même page »). Possible tant que rien n'en découle : devis brouillon ou ouvert, commande brouillon ou validée,
   // sans commande ni facture liée, pas importé. Le document garde son numéro ; il est rouvert dans le panier (étape Produits).
   // 24/12/2026 : commande avec des articles commandés au fournisseur (l.cf) : à modifier sur le PC, qui tient les deux commandes d'accord.
-  const modifiable = (k, d) => !!d && !d.importe && !(d.lignes || []).some((l) => l.cf) && !(d.liens || []).some((x) => x.type === 'cmd' || x.type === 'fact')
+  const modifiable = (k, d) => !!d && !d.importe && !window.FMDERP.tarifEnAttente(d) && !(d.lignes || []).some((l) => l.cf) && !(d.liens || []).some((x) => x.type === 'cmd' || x.type === 'fact')
     && ((k === 'propositions' && ['brouillon', 'ouvert'].includes(d.etat)) || (k === 'commandes' && ['brouillon', 'validee'].includes(d.etat) && !d.facturee));
   async function modifierDoc(cle) {
     const [k, id] = cle.split(':'); const d = docPar(k, id); if (!modifiable(k, d)) { toast('Ce document ne peut plus être modifié ici (commande ou facture déjà faite, ou article commandé au fournisseur) : voir le PC.'); return; }
     const manque = [...new Set((d.lignes || []).map((l) => l.produit).filter((x) => x && !S.produitsCache[x]))];
     try { for (let i = 0; i < manque.length; i += 150) { const { data } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } } catch { /* prix relus plus tard */ }
     if (S.devisCat !== 'tout') { S.devisCat = 'tout'; S.produitsCharges = false; }
-    S.devis = { type: k === 'commandes' ? 'cmd' : 'prop', etape: 2, tiers: d.tiers, lignes: (d.lignes || []).map((l) => ({ produit: l.produit, desc: l.desc, tva: l.tva || 20, qte: +l.qte || 1, pu: +l.pu || 0, remise: +l.remise || 0, auto: l.auto })),
+    S.devis = { type: k === 'commandes' ? 'cmd' : 'prop', etape: 2, tiers: d.tiers, lignes: (d.lignes || []).map((l) => ({ produit: l.produit, desc: l.desc, tva: l.tva || 20, qte: +l.qte || 1, pu: +l.pu || 0, remise: +l.remise || 0, auto: l.auto, ...(l.tarif ? { tarif: l.tarif } : {}) })),
       note: d.note_pub || '', article: null, saisie: null, edite: { k, id, ref: d.ref, etat: d.etat } };
     if (!S.produitsCharges) lancerRechercheStock(); S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0);
   }
@@ -1038,7 +1101,7 @@
     const ligneArt = (l) => { const p = S.produitsCache[l.produit]; const pa = paL(l); const htl = htL(l); const ml = rond2(htl - pa * (+l.qte || 0));
       const tp = l.type_prix ? { type: l.type_prix, remise: +l.remise_eff || 0 } : typePrix(l); const tpt = tp && TYPE_PRIX_TXT[tp.type];
       const base = l.prix_net != null ? +l.prix_net : p ? prixNet(p) : 0;
-      const pills = [base ? `<span class="pastille neutre petite">Prix de base ${euros(base)}</span>` : '', tpt ? `<span class="etat ${tpt[1]}">${tpt[0]}${tp.type === 'reduction' || tp.type === 'hors' ? ` −${pc(tp.remise)}` : ''}</span>` : '', l.auto && !p ? `<span class="pastille neutre petite">${esc(l.auto)}</span>` : ''].join('');
+      const pills = [base ? `<span class="pastille neutre petite">Prix de base ${euros(base)}</span>` : '', tpt ? `<span class="etat ${tpt[1]}">${tpt[0]}${tp.type === 'reduction' || tp.type === 'hors' ? ` −${pc(tp.remise)}` : ''}</span>` : '', k === 'commandes' && l.tarif === 'demande' ? '<span class="etat bleu">Tarif demandé</span>' : k === 'commandes' && l.tarif === 'fait' ? '<span class="etat vert">Tarif de Farid</span>' : '', l.auto && !p ? `<span class="pastille neutre petite">${esc(l.auto)}</span>` : ''].join('');
       const cases = [['TVA', pc(l.tva ?? 20)], margeCachee ? null : ['P. achat', l.produit || l.pa != null ? euros(pa) : '—'], ['P.U. HT', euros(l.pu)], ['Qté', (+l.qte || 0).toLocaleString('fr-FR')], ['Réduc.', +l.remise ? pc(l.remise) : '—'], ['Total HT', `<b>${euros(htl)}</b>`],
         margeCachee || !(l.produit || l.pa != null) ? null : ['Marge', `<span class="${ml < 0 ? 'moins' : ''}">${euros(ml)}</span>${pa > 0 ? `<i>coef. ${coef(htl, pa * (+l.qte || 0))}</i>` : ''}`]].filter(Boolean);
       return `<div class="ligne-doc"><div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${p && p.ref ? `<span class="ref-doc">${esc(p.ref)}</span> ` : ''}${esc(l.desc || (p || {}).libelle || '')}</b>${pills ? `<span class="pills-doc">${pills}</span>` : ''}${p && k !== 'factures' ? `<small>Stock physique ${(+p.stock || 0).toLocaleString('fr-FR')}${p.emplacement ? ' · ' + esc(p.emplacement) : ''}</small>` : ''}</span></div>
@@ -1050,6 +1113,7 @@
     return `<header class="entete entete-doc"><div style="display:flex;align-items:flex-end;gap:12px"><button type="button" class="retour" data-doc-retour aria-label="Retour">${ico('retour', 20, 2.2)}</button><div><small>${esc(type)}${t ? ' · ' + esc(t.nom) : ''}</small><h1>${esc(d.ref || type)}</h1></div></div><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${modifiable(k, d) ? `<button type="button" class="btn-metal" data-modifier-doc>${ico('crayon', 16)} Modifier</button>` : ''}${btnSuppr}<span class="etat ${e[1]}">${esc(e[0])}</span></span></header>
       <div class="doc-page">
         <div class="doc-col">
+          ${k === 'commandes' && window.FMDERP.tarifEnAttente(d) ? blocTarif(d) : ''}
           <section class="widget"><div class="tete"><h2>Informations</h2></div>${blocClientDoc(t)}<dl class="doc-infos">${infos.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>${d.note_pub ? `<p class="doc-note">${esc(d.note_pub)}</p>` : ''}</section>
           <section class="widget"><div class="tete"><h2>Montants</h2></div>${montants}</section>
           <section class="widget"><div class="tete"><h2>Documents liés</h2><small>${lies.length}</small></div>${lies.length ? `<div class="convs">${lies.map(ligneDoc).join('')}</div>` : '<p class="vide">Aucun document lié (pas encore de commande ni de facture).</p>'}</section>
@@ -1057,7 +1121,7 @@
         <div class="doc-col">
           <section class="widget doc-lignes"><div class="tete"><h2>Lignes</h2><small>${lignes.length}</small></div><div class="liste-feuille">${lignes.map(ligneArt).join('') || '<p class="vide">Aucune ligne.</p>'}</div>
             <div class="totaux"><span>Total HT <b>${euros(ht)}</b></span><span>TVA <b>${euros(rond2(ttcD(d) - ht))}</b></span><span class="ttc">TTC <b>${euros(ttcD(d))}</b></span></div>
-            ${k !== 'factures' && d.etat !== 'brouillon' ? `<button type="button" class="btn-metal plein" data-envoyer-doc style="margin-top:10px">${ico('envoyer', 18, 2.2)} Envoyer le PDF par e-mail</button>${d.envoye ? `<p class="vide" style="padding:6px 0 0">Déjà envoyé le ${new Date(d.envoye).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.</p>` : ''}` : k !== 'factures' ? '<p class="vide" style="padding:8px 0 0">Brouillon : validez-le pour l’envoyer au client.</p>' : '<p class="vide" style="padding:8px 0 0">Le PDF des factures se fabrique sur le PC.</p>'}</section>
+            ${k !== 'factures' && d.etat !== 'brouillon' ? `<button type="button" class="btn-metal plein" data-envoyer-doc style="margin-top:10px">${ico('envoyer', 18, 2.2)} Envoyer le PDF par e-mail</button>${d.envoye ? `<p class="vide" style="padding:6px 0 0">Déjà envoyé le ${new Date(d.envoye).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.</p>` : ''}` : k !== 'factures' ? `<p class="vide" style="padding:8px 0 0">${window.FMDERP.tarifEnAttente(d) ? 'En attente des prix de Farid : envoi au client possible après.' : 'Brouillon : validez-le pour l’envoyer au client.'}</p>` : '<p class="vide" style="padding:8px 0 0">Le PDF des factures se fabrique sur le PC.</p>'}</section>
           <section class="widget"><div class="tete"><h2>Les 10 derniers événements</h2></div>${evts.length ? `<div class="evts-doc">${evts.map((x) => `<div><small>${x.d ? new Date(x.d).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}${x.par ? ' · ' + esc(String(x.par)) : ''}</small><span>${esc(x.titre || '')}</span></div>`).join('')}</div>` : '<p class="vide">Aucun événement.</p>'}</section>
         </div>
       </div>`;
@@ -1727,8 +1791,9 @@
     const spec = ((S.crm && S.crm.prixClients) || []).find((x) => x.tiers === tiersId && x.produit === p.id);
     // condition qui suit le prix d'achat (18/12/2026, comme le PC D.puClient) : coef × prix de revient s'il a augmenté
     if (spec) { let pu = +spec.pu; if (+spec.coef > 0 && +spec.pa > 0) { const pa = prixRevient(p); if (pa > +spec.pa + 0.005) pu = Math.max(pu, rond2(+spec.coef * pa)); } return { pu, remise, auto: 'prix client' }; }
-    if (+p.prix_promo > 0 && (!p.promo_du || p.promo_du <= j) && (!p.promo_au || p.promo_au >= j)) return { pu: +p.prix_promo, remise: 0, auto: 'prix promo' };
-    return { pu: prixNet(p), remise, auto: 'prix net' };
+    let px = { pu: prixNet(p), remise, auto: 'prix net' };
+    if (+p.prix_promo > 0 && (!p.promo_du || p.promo_du <= j) && (!p.promo_au || p.promo_au >= j)) px = { pu: +p.prix_promo, remise: 0, auto: 'prix promo' };
+    const c = FD().mieuxCible(t, p, px); return c ? { pu: c.pu, remise: c.remise, auto: 'remise ciblée' } : px; // remise par marque, référence ou nom (27/12/2026, réglée sur le PC)
   }
   // ---------- remises autorisées (mêmes règles que le PC : app/js/erp-prix.js) ----------
   // Demande du 25/11/2026 : « en cliquant sur l'article, une page avec le prix net et pouvoir saisir une remise jusqu'à la remise
@@ -1763,20 +1828,20 @@
     const db = S.crm || {}; const f = S.comFiltre || 'tout'; const q = normaliser(S.rechCommerce || '');
     // recherche unique (18/12/2026, recherche.js) : n°, client, réf. client et articles des lignes, mots dans n'importe quel ordre
     const R = window.FMDERP && window.FMDERP.recherche; const okD = q && R ? new Set(R.documents(db, S.rechCommerce, ['prop', 'cmd']).flatMap((x) => x[2].map((d) => d.id))) : null;
-    const seuls = { ouvertes: (d) => d._k === 'propositions' && d.etat === 'ouvert', suivre: (d) => d._k === 'commandes' && ['validee', 'en_cours'].includes(d.etat), brouillons: (d) => d.etat === 'brouillon' }[f];
+    const seuls = { ouvertes: (d) => d._k === 'propositions' && d.etat === 'ouvert', suivre: (d) => d._k === 'commandes' && ['validee', 'en_cours'].includes(d.etat), brouillons: (d) => d.etat === 'brouillon' && !window.FMDERP.tarifEnAttente(d), tarif: (d) => d._k === 'commandes' && window.FMDERP.tarifEnAttente(d) }[f];
     let docs = [...(f !== 'cmd' ? (db.propositions || []).map((d) => ({ ...d, _t: 'Proposition commerciale', _k: 'propositions' })) : []), ...(f !== 'prop' ? (db.commandes || []).map((d) => ({ ...d, _t: 'Commande', _k: 'commandes' })) : [])]
       .filter((d) => (!seuls || seuls(d)) && (!q || (okD ? okD.has(d.id) : normaliser([d.ref, (tiersDe(d.tiers) || {}).nom, d.auteur].join(' ')).includes(q))));
     // date puis n° (18/12/2026, erp-donnees.js) ; tout est accessible : « Voir plus » (avant : 80 au maximum, les plus anciens n'apparaissaient pas)
     const tousDocs = window.FMDERP.triDocs(docs); docs = tousDocs.slice(0, S.comMax || 80);
     const enCours = S.devis ? `<section class="widget com-encours"><div class="txt"><b>${S.devis.type === 'cmd' ? 'Commande' : 'Proposition commerciale'} en cours</b><small>${esc([(tiersDe(S.devis.tiers) || {}).nom || 'client à choisir', `${S.devis.lignes.length} article${S.devis.lignes.length > 1 ? 's' : ''}`].join(' · '))}</small></div><button type="button" class="btn-verre petit" data-reprendre-devis>Reprendre ›</button></section>` : '';
     const pil = (k, lib) => `<button type="button" class="${f === k ? 'actif' : ''}" data-com-filtre="${k}">${lib}</button>`;
-    const ouvertes = (db.propositions || []).filter((d) => d.etat === 'ouvert'); const suivre = (db.commandes || []).filter((d) => ['validee', 'en_cours'].includes(d.etat)); const brouillons = [...(db.propositions || []), ...(db.commandes || [])].filter((d) => d.etat === 'brouillon');
+    const ouvertes = (db.propositions || []).filter((d) => d.etat === 'ouvert'); const suivre = (db.commandes || []).filter((d) => ['validee', 'en_cours'].includes(d.etat)); const brouillons = [...(db.propositions || []), ...(db.commandes || [])].filter((d) => d.etat === 'brouillon' && !window.FMDERP.tarifEnAttente(d)); const aTarifer = (db.commandes || []).filter(window.FMDERP.tarifEnAttente);
     const chiffre = (k, nom, l) => `<button type="button" class="chiffre ${f === k ? 'actif' : ''}" data-com-filtre="${f === k ? 'tout' : k}" aria-pressed="${f === k}"><b>${l.length.toLocaleString('fr-FR')}</b><span>${nom}</span><small>${euros(rond2(l.reduce((s, d) => s + htD(d), 0)))} HT</small></button>`;
     return `${barreHaut('commerce', S.rechCommerce, 'N°, client, article…', 'Chercher une proposition commerciale ou une commande')}
       ${q ? '<h1 class="titre-court">Commerce</h1>' : affiche({ classe: 'une-commerce', objet: 'assets/v4/boutique.webp', titre: 'Commerce', texte: `${ouvertes.length ? nombre(ouvertes.length, 'proposition attend', 'propositions attendent') + ' une réponse' : 'Aucune proposition en attente'}, ${suivre.length ? nombre(suivre.length, 'commande') + ' à suivre' : 'aucune commande à suivre'}.`, boutons: [['Nouvelle proposition commerciale', 'data-nouveau-doc="prop"'], ['Nouvelle commande', 'data-nouveau-doc="cmd"']] })}${enCours}
       ${q ? '' : `<div class="chiffres-ligne" role="group" aria-label="À traiter">${chiffre('ouvertes', 'En attente', ouvertes)}${chiffre('suivre', 'À suivre', suivre)}${chiffre('brouillons', 'Brouillons', brouillons)}</div>`}
-      <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Propositions commerciales')}${pil('cmd', 'Commandes')}</div>
-      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Propositions commerciales' : f === 'cmd' ? 'Commandes' : f === 'ouvertes' ? 'Propositions en attente' : f === 'suivre' ? 'Commandes à suivre' : f === 'brouillons' ? 'Brouillons' : 'Propositions commerciales et commandes'}</h2><small>${tousDocs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>${tousDocs.length > docs.length ? `<button type="button" class="btn-verre plein" data-com-plus>Voir plus (${tousDocs.length - docs.length} de plus)</button>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>`;
+      <div class="com-filtres" role="group" aria-label="Filtrer">${pil('tout', 'Tout')}${pil('prop', 'Propositions commerciales')}${pil('cmd', 'Commandes')}${aTarifer.length || f === 'tarif' ? pil('tarif', `En attente de tarif · ${aTarifer.length}`) : ''}</div>
+      <section class="widget"><div class="tete"><h2>${f === 'prop' ? 'Propositions commerciales' : f === 'cmd' ? 'Commandes' : f === 'ouvertes' ? 'Propositions en attente' : f === 'suivre' ? 'Commandes à suivre' : f === 'brouillons' ? 'Brouillons' : f === 'tarif' ? 'Commandes en attente de tarif' : 'Propositions commerciales et commandes'}</h2><small>${tousDocs.length}</small></div>${docs.length ? `<div class="convs">${docs.map((d) => { const e = ETAT_DOC_TXT(d); const t = tiersDe(d.tiers); return `<button type="button" class="conv" data-voir-doc="${esc(d._k)}:${esc(d.id)}">${t ? avatarTiers(t, 44) : ''}<span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${esc(d._t)} · ${euros(htD(d))} HT</small></span><span class="etat ${e[1]}">${esc(e[0])}</span></button>`; }).join('')}</div>${tousDocs.length > docs.length ? `<button type="button" class="btn-verre plein" data-com-plus>Voir plus (${tousDocs.length - docs.length} de plus)</button>` : ''}` : '<p class="vide">Aucun document.</p>'}</section>`;
   }
   function pageDevis() {
     const d = S.devis; if (!d) return pageAccueil();
@@ -1793,9 +1858,9 @@
         <section class="widget"><div class="convs">${l.map((x) => `<button type="button" class="conv" data-devis-client="${esc(x.id)}">${avatarTiers(x)}<span class="txt"><b>${esc(x.nom)}</b><small>${esc([x.ville, x.remise ? `remise ${x.remise} %` : 'prix net'].filter(Boolean).join(' · '))}</small></span><span class="droite">›</span></button>`).join('') || '<p class="vide">Aucun client.</p>'}</div></section>`;
     }
     const recap = `<section class="widget panier"><div class="client-devis">${avatarTiers(t, 56)}<div style="flex:1;min-width:0"><b>${esc(t ? t.nom : '—')}</b><small>${esc([t && t.ville, `niveau de prix ${(t && +t.niveau) || 1}`, t && +t.remise ? `remise ${t.remise} %` : ''].filter(Boolean).join(' · '))}</small></div>${d.etape === 2 ? '<button type="button" class="btn-verre petit" data-devis-etape="1">Changer</button>' : ''}</div><div class="lignes-panier">
-      ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small class="trio-prix">${esc(trioTxt(trioPrix(S.produitsCache[l.produit], l.pu, l.remise)))}${l.auto ? ` · ${esc(l.auto)}` : ''}${l.remise ? '' : ' · remise ›'}</small>${FD().boitageVente(S.produitsCache[l.produit]) ? `<small class="boitage">${esc(texteBoitage(S.produitsCache[l.produit], l.qte))}</small>` : ''}</button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
+      ${d.lignes.map((l, i) => `<div class="ligne-devis">${vignetteLigne(l)}<button type="button" class="txt" data-voir-article="${esc(l.produit)}" title="Prix et remise"><b>${esc(l.desc)}</b><small class="trio-prix">${esc(trioTxt(trioPrix(S.produitsCache[l.produit], l.pu, l.remise)))}${l.auto ? ` · ${esc(l.auto)}` : ''}${l.remise ? '' : ' · remise ›'}</small>${FD().boitageVente(S.produitsCache[l.produit]) ? `<small class="boitage">${esc(texteBoitage(S.produitsCache[l.produit], l.qte))}</small>` : ''}</button><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-qte="${i}" data-pas="-1" aria-label="Retirer un">−</button><span>${l.qte}</span><button type="button" data-qte="${i}" data-pas="1" aria-label="Ajouter un">+</button></div></div>${tarifSaisie(d) ? `<button type="button" class="tarif-l" data-tarif-ligne="${i}" role="checkbox" aria-checked="${l.tarif === 'choisi'}"><i aria-hidden="true">${l.tarif === 'choisi' ? '✓' : ''}</i>Demande tarif</button>` : ''}`).join('') || '<p class="vide">Ajoutez des produits.</p>'}</div>
       <div class="totaux-devis"><div><span>Total HT</span><b>${euros(total.ht)}</b></div><div class="ligne-marge">${blocMarge(total.marge)}</div><div class="ttc"><span>Total TTC</span><b>${euros(total.ttc)}</b></div></div>
-      ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>Suivant : envoyer au client ${ico('envoyer', 18, 2.2)}</button>` : ''}</section>`;
+      ${d.etape === 2 ? `<button type="button" class="btn-metal plein" data-devis-etape="3" ${d.lignes.length ? '' : 'disabled'}>${nbTarif(d) ? 'Suivant : demander le tarif' : 'Suivant : envoyer au client'} ${ico('envoyer', 18, 2.2)}</button>` : ''}</section>`;
     if (d.etape === 2) {
       // « Rayons » sans recherche : les tuiles seulement, comme l'accueil de la boutique (rien à lire sur le serveur)
       const visuel = rayonsPrets(); const ray = visuel && choixRayon(S.devisCat); const accueilRayons = visuel && S.devisCat === 'tout' && !S.rechStock.trim();
@@ -1807,7 +1872,7 @@
       const liste = (histo ? S.produits.filter((p) => histo[p.id] && (!filtre || normaliser([p.ref, p.libelle, p.code_barres, p.marque].join(' ')).includes(filtre))) : S.produits).slice(0, histo ? 150 : ray ? 2000 : 40);
       // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
       // sinon prix de vente de base en noir.
-      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = px.auto === 'prix client' || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span>${FD().boitageVente(p) ? ` · <span class="boitage">${esc(texteBoitage(p).toLowerCase())}</span>` : ''}</small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
+      const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = ['prix client', 'remise ciblée'].includes(px.auto) || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span>${FD().boitageVente(p) ? ` · <span class="boitage">${esc(texteBoitage(p).toLowerCase())}</span>` : ''}</small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
       return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         ${visuel ? blocRayons(S.devisCat, [['vendus', 'Les + vendus'], ['historique', 'Historique']], 'data-famille', false, !!S.rechStock.trim()) : `<div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>`}
         ${accueilRayons ? '' : `<div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : S.produitsCharges ? 'Aucun produit dans cette famille.' : 'Chargement des produits…'}</p>`}</div>${ray && S.devisSuite && S.produitsCharges === true && !S.rechStock.trim() ? '<button type="button" class="btn-verre plein" data-ray-suite>Afficher plus de produits</button>' : ''}`}${boutonCreerProduit(liste)}</div>
@@ -1816,11 +1881,12 @@
     const modif = d.edite && d.edite.etat !== 'brouillon';
     return `${tete}${recap}
       <section class="widget"><label class="champ">Note sur ${cmd ? 'la commande' : 'la proposition commerciale'} (visible par le client)<textarea data-devis-note rows="3" maxlength="2000">${esc(d.note)}</textarea></label><p class="vide">${cmd ? 'Commande client : préparation et livraison suivies sur le PC.' : 'Valable 15 jours.'} ${t && t.cond ? 'Paiement : ' + esc(t.cond) + '.' : ''}</p></section>
-      <section class="widget envoi-etape"><div class="tete"><h2>Envoyer au client</h2></div>${blocClientDoc(t)}
+      ${nbTarif(d) ? `<section class="widget"><div class="tete"><h2>Demande tarif</h2></div><p>Farid mettra le prix de ${nbTarif(d)} article${nbTarif(d) > 1 ? 's' : ''}. La commande sera « En attente de tarif », puis validée avec ses prix.</p></section>
+      <button type="button" class="btn-metal plein" data-devis-tarif>Valider et demander le tarif</button><button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>` : `<section class="widget envoi-etape"><div class="tete"><h2>Envoyer au client</h2></div>${blocClientDoc(t)}
         <p>${cmd ? 'La confirmation de commande' : 'La proposition commerciale'} part en PDF par e-mail à <b>${esc(emailsClient(d.tiers)[0] || 'l’adresse que vous indiquerez')}</b>${patron() && patron().email !== (S.user && S.user.email) ? `, avec <b>${esc(nomDe(patron()))}</b> en copie` : ''}. Vous relisez le message et le PDF avant l’envoi.</p></section>
       <button type="button" class="btn-metal plein" data-devis-valider data-et-envoyer>${modif ? 'Enregistrer et envoyer au client' : cmd ? 'Valider la commande et l’envoyer' : 'Valider la proposition et l’envoyer'} ${ico('envoyer', 18, 2.2)}</button>
       <button type="button" class="btn-verre plein" data-devis-valider>${modif ? 'Enregistrer sans envoyer' : 'Valider sans envoyer'}</button>
-      <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`;
+      <button type="button" class="btn-verre plein" data-devis-brouillon>Enregistrer en brouillon</button>`}`;
   }
   // Confirmation d'ajout / de retrait (15/12/2026, demande : « quand j'ajoute un produit je veux une confirmation d'ajout, et
   // pareil quand j'en enlève un ») : bandeau en haut de l'écran (vert = ajouté, rouge = retiré) + petite vibration.
@@ -1953,6 +2019,7 @@
         <div class="ligne-prix"><span>Prix net HT</span><b>${euros(net)}</b></div>
         ${promoActive(p) ? `<div class="ligne-prix"><span>Prix promo HT</span><b>${euros(+p.prix_promo)}</b></div>` : ''}
         ${x.auto === 'prix client' ? `<div class="ligne-prix"><span>Prix négocié pour ce client</span><b>${euros(x.pu)}</b></div>` : ''}
+        ${x.auto === 'remise ciblée' ? `<div class="ligne-prix"><span>Remise de ce client sur cet article</span><b>${euros(a.pu)}</b></div>` : ''}
         <div class="ligne-prix"><span>Quantité</span><div class="stepper" role="group" aria-label="Quantité"><button type="button" data-art-qte="-1" aria-label="Retirer un">−</button><span data-art-q>${x.qte}</span><button type="button" data-art-qte="1" aria-label="Ajouter un">+</button></div></div>
         ${FD().boitageVente(p) ? `<p class="boitage" data-art-boitage>${esc(texteBoitage(p, x.qte))}</p>` : ''}
         <label class="champ">Remise (%)<input type="number" inputmode="decimal" min="0" max="${a.max}" step="0.5" data-art-remise value="${esc(x.remise)}" placeholder="0"></label>
@@ -2032,6 +2099,7 @@
     const a = t.closest('[data-ajout-produit]');
     if (a) { const p = S.produitsCache[a.dataset.ajoutProduit]; if (!p) return true;
       const n = ajouterAuDevis(d, p); if (!n) return true; rendre(true); confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true; }
+    const tl = t.closest('[data-tarif-ligne]'); if (tl) { const l = d.lignes[+tl.dataset.tarifLigne]; if (l) { if (l.tarif === 'choisi') delete l.tarif; else l.tarif = 'choisi'; rendre(true); } return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
       const pq = l.produit ? S.produitsCache[l.produit] : null; const delta = FD().qteSuivante(pq, l.qte, +q.dataset.pas) - l.qte; // un boîtage à la fois
       if (delta > 0 && l.produit) { const m = manqueStock(S.produitsCache[l.produit], qteDoc(d, l.produit) + delta); if (m) { toast(m); return true; } }
@@ -2041,19 +2109,19 @@
       else confirmer(`${delta > 0 ? 'Ajouté' : 'Retiré'} : ${l.desc} (quantité ${l.qte})`, delta < 0);
       if (l.qte > 0) { const p = S.produitsCache[l.produit]; const mx = p ? remiseMaxLigne(p, l.pu, l.qte) : +l.remise || 0; if ((+l.remise || 0) > mx) { l.remise = mx; toast(`Remise ramenée à ${pc(mx)} (maximum pour ${l.qte} unité${l.qte > 1 ? 's' : ''}).`); } }
       rendre(true); return true; }
-    if (t.closest('[data-devis-valider]') || t.closest('[data-devis-brouillon]')) { const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
+    if (t.closest('[data-devis-valider]') || t.closest('[data-devis-tarif]') || t.closest('[data-devis-brouillon]')) { const tarif = !!t.closest('[data-devis-tarif]'); const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
       const n = app.querySelector('[data-devis-note]'); if (n) d.note = n.value;
       const etEnvoyer = valider && !!t.closest('[data-et-envoyer]');
-      try { const r = await enregistrerDevis(d, valider, etEnvoyer); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id);
+      try { const r = await enregistrerDevis(d, valider, etEnvoyer, tarif); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id);
         if (etEnvoyer) { feuilleEnvoi((r.cmd ? 'commandes:' : 'propositions:') + r.id); return true; }
-        toast(r.modif ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} modifiée : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} validée${r.envoye ? ' et envoyée pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
+        toast(tarif ? (r.prevenu ? `${r.ref} envoyée à Farid : en attente de tarif.` : `${r.ref} est en attente de tarif, mais le message à Farid n’a pas pu partir : prévenez-le.`) : r.modif ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} modifiée : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} validée${r.envoye ? ' et envoyée pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
       catch (er) { b.disabled = false; toast((d.type === 'cmd' ? 'Commande' : 'Proposition commerciale') + ' non enregistrée : ' + er.message); } return true; }
     return false;
   }
   // Enregistrement dans le CRM en ligne (donnees-fmd/crm/crm.json), comme un PC : lecture de la dernière version du serveur,
   // ajout du devis, nouvelle révision (_rev / _parent) → les PC la fusionnent. Si un PC enregistre entre la lecture et l'envoi,
   // le téléphone relit et recommence (jamais d'écrasement). Puis signal « crm » aux PC ouverts et carte « À contrôler ».
-  async function enregistrerDevis(d, valider, sansControle) {
+  async function enregistrerDevis(d, valider, sansControle, tarif) {
     const auteur = nomDe(S.profil); const pad = (n, l) => String(n).padStart(l, '0'); const cmd = d.type === 'cmd';
     // Contrôle avant validation (comme le PC) : remise au-delà de l'autorisé (ex. prix négocié trop bas) → accord de Farid sur le PC
     if (valider) { const hors = d.lignes.filter((l) => { const x = typePrix(l); return x && x.type === 'hors'; });
@@ -2081,7 +2149,7 @@
         if (dep > 0 && essai === 0 && !window.confirm(`Encours après cette commande : ${euros(apres)} pour ${euros(t.encours_max)} autorisés. Valider quand même ?`)) throw new Error('validation annulée');
       }
       const fin = new Date(date + 'T12:00:00'); fin.setDate(fin.getDate() + 15);
-      const lignes = d.lignes.map((l) => { const x = { produit: l.produit, desc: l.desc, tva: 20, pu: rond2(l.pu), qte: l.qte, remise: +l.remise || 0, auto: l.auto };
+      const lignes = d.lignes.map((l) => { const x = { produit: l.produit, desc: l.desc, tva: 20, pu: rond2(l.pu), qte: l.qte, remise: +l.remise || 0, auto: l.auto, ...(cmd && (l.tarif === 'fait' || (l.tarif === 'choisi' && !valider)) ? { tarif: l.tarif } : {}) };
         if (valider) { const tp = typePrix(l); if (tp) Object.assign(x, { prix_net: rond2(tp.net), type_prix: tp.type, remise_eff: rond2(tp.remise), remise_autorisee: tp.autorise }); } return x; });
       const o = cmd
         ? { id, ref, tiers: d.tiers, ref_client: '', date, livraison: '', cond: t.cond || '', mode: t.mode || '', expedition: '', origine: 'Mobile', etat: valider ? 'validee' : 'brouillon', facturee: false,
@@ -2094,6 +2162,7 @@
         if (!cmd && valider && !dejaValide) Object.assign(ancien, { date, fin: o.fin, validite: 15 });
       } else (cmd ? db.commandes : db.propositions).push(o);
       const oid = ancien ? ancien.id : id;
+      if (tarif) { window.FMDERP.MOI = auteur; window.FMDERP.demanderTarif(db, ancien || o, moi(), refLigne); } // part à Farid au lieu d'être validée
       if (cmd && valider && t.id && t.prospect) { t.prospect = false; t.client = true; t.statut_prospect = 'fait'; } // première commande d'un prospect → client
       db.evenements.unshift({ id: 'ev' + Date.now().toString(36), d: maintenant, par: auteur, tiers: o.tiers, objet: { type: cmd ? 'cmd' : 'prop', id: oid }, titre: ancien ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} modifiée${valider ? '' : ' (brouillon)'} (téléphone)` : valider ? `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} validée (téléphone)` : `${cmd ? 'Commande client' : 'Proposition commerciale'} ${ref} créée (brouillon, téléphone)`, texte: '', type: 'auto' });
       if (db.evenements.length > 600) db.evenements.length = 600;
@@ -2106,7 +2175,7 @@
       if (!(await verifierEnvoiCRM(db._rev, rev))) continue;
       try { await sb.from('evenements').insert({ module: 'crm', cle: 'donnees', poste: 'mobile-' + moi() }); } catch { /* les PC relisent toutes les minutes */ }
       S.crm = db;
-      let envoye = false;
+      let envoye = false; const prevenu = tarif && await prevenirFarid(ancien || o, ref, t.nom || 'client');
       // 16/12/2026 : envoyé directement au client avec Farid en copie → plus de carte « À contrôler » (restriction levée).
       if (valider && !dejaValide && !sansControle && S.profil && S.profil.controle_par && S.profil.controle_par !== moi()) {
         const lignes = o.lignes.map((l) => { const p = S.produitsCache[l.produit]; return { ref: p ? p.ref : '', desc: l.desc, qte: l.qte, pu: l.pu, remise: l.remise, ht: htL(l) }; });
@@ -2114,7 +2183,7 @@
         const libelle = cmd ? `La commande client ${ref}` : `La proposition commerciale ${ref}`;
         try { await sb.from('messages').insert({ de: moi(), a: S.profil.controle_par, texte: `🔎 À contrôler : ${auteur} vient de valider ${libelle.toLowerCase()} (${t.nom || ''}) — ${lignes.length} ligne${lignes.length > 1 ? 's' : ''}, ${euros(apercu.ht)} HT.`, lien: { module: 'crm', route: `${cmd ? 'cmd' : 'prop'}/fiche/${oid}`, libelle, controle: true, apercu } }); envoye = true; } catch { /* devis enregistré quand même */ }
       }
-      return { ref, id: oid, tiers: o.tiers, envoye, cmd, modif: dejaValide };
+      return { ref, id: oid, tiers: o.tiers, envoye, cmd, modif: dejaValide, prevenu };
     }
     throw new Error('le CRM change en ce moment sur un autre poste, réessayez dans quelques secondes');
   }
@@ -2521,6 +2590,9 @@
     if (t.closest('[data-scanner-accueil]')) { S.route = 'stock'; S.catVue = 'produits'; rendre(); ouvrirScanner(); return; }
     const vd = t.closest('[data-voir-doc]'); if (vd) { ouvrirDoc(vd.dataset.voirDoc); return; }
     const dl = t.closest('[data-doc-lie]'); if (dl) { ouvrirDoc(dl.dataset.docLie, true); return; }
+    if (t.closest('[data-tarif-prix]')) { const d = docPar(...String(S.doc || '').split(':')); if (!d) return; try { await chargerProduits((d.lignes || []).map((l) => l.produit)); } catch { /* sans prix d'achat */ } feuilleTarif(d); return; }
+    if (t.closest('[data-tarif-annuler]')) { if (!window.confirm('Repasser la commande en brouillon ? La demande de tarif sera annulée.')) return;
+      try { const ref = await annulerTarif(String(S.doc).split(':')[1]); rendre(true); toast(`${ref} est repassée en brouillon.`); prevenirCrm(); } catch (er) { toast('Non enregistré : ' + er.message); } return; }
     if (t.closest('[data-modifier-doc]')) { if (S.doc) modifierDoc(S.doc); return; }
     if (t.closest('[data-supprimer-doc]')) { const cle = S.doc; const [k, id] = String(cle || '').split(':'); const d = docPar(k, id); if (!d) return;
       if (!window.confirm(`Supprimer ${d.ref || 'ce document'} ? Il ira dans « Récemment supprimés » (sur le PC, CRM › Outils) : il pourra être restauré pendant 30 jours.`)) return;
@@ -2583,6 +2655,9 @@
   app.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-recherche="stock"]') && S.route === 'devis' && S.devis && S.devis.etape === 2) { e.preventDefault(); scanDevis(e.target.value); } });
   app.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
+    if (f.matches('[data-form-tarif]')) { const bt = f.querySelector('[type="submit"]'); bt.disabled = true;
+      try { const r = await validerTarif(f); if (!r) { bt.disabled = false; return; } S.feuille = null; rendre(true); prevenirCrm(); toast(`${r.ref} validée avec vos prix.${r.cf ? ' Articles à commander au fournisseur : à ajouter sur le PC.' : ''}`); }
+      catch (er) { bt.disabled = false; toast('Non validée : ' + er.message); } return; }
     if (f.matches('[data-form-produit]')) {
       const b = f.querySelector('[type="submit"]'); if (b.disabled) return; b.disabled = true;
       try { const { p, existe } = await creerProduitDevis(f); const d = S.devis; S.feuille = null; S.rechStock = p.ref; lancerRechercheStock();

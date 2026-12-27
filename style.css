@@ -678,3 +678,9 @@ form:has([name^=vers_]:checked) .evt-envoi span + span { display: inline; }
 .vt-res { display: grid; gap: 8px; } .vt-res:empty { display: none; }
 .vt-res .btn-verre { justify-content: flex-start; height: auto; min-height: 44px; padding: 10px 14px; border-radius: 16px; text-align: left; white-space: normal; }
 .form-verif .aide:empty { display: none; }
+
+/* Demande de tarif à Farid (27/12/2026) */
+.tarif-l { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: -4px 0 4px; padding: 0 4px; border: 0; background: none; color: var(--texte-2); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tarif-l i { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--rg); font-style: normal; font-size: 13px; line-height: 1; } .tarif-l[aria-checked="true"] i { background: var(--rg-clair); color: var(--noir); }
+.tarif-art { margin: 0; padding: 12px 0 4px; border: 0; border-top: 1px solid var(--ligne); min-width: 0; } .tarif-art legend { float: left; width: 100%; padding: 0; font-weight: 700; } .tarif-art .aide { clear: both; margin: 4px 0 10px; }
+.ligne-devis:has(+ .tarif-l) { border-bottom: 0; padding-bottom: 2px; } .tarif-l + .ligne-devis { border-top: 1px solid var(--ligne); } [data-tarif-annuler] { justify-content: center; }

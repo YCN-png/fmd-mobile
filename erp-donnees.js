@@ -36,7 +36,7 @@
   D.ETATS = {
     prop: [['brouillon', 'Brouillon', 'neutre', 'Brouillon'], ['ouvert', 'Ouvert', 'att', 'Ouvert'], ['signee', 'Signée (à facturer)', 'ok', 'Signée'],
       ['non_signee', 'Non signée (fermée)', 'ko', 'Non signée'], ['facturee', 'Facturée', 'info', 'Facturée']],
-    cmd: [['brouillon', 'Brouillon', 'neutre', 'Brouillon'], ['validee', 'Validée', 'att', 'Validée'], ['en_cours', 'En cours', 'info', 'En cours'],
+    cmd: [['brouillon', 'Brouillon', 'neutre', 'Brouillon'], ['attente_tarif', 'En attente de tarif', 'att', 'En attente de tarif'], ['validee', 'Validée', 'att', 'Validée'], ['en_cours', 'En cours', 'info', 'En cours'],
       ['livree', 'Livrée', 'ok', 'Livrée'], ['facturee', 'Facturée', 'info', 'Facturée'], ['annulee', 'Annulée', 'ko', 'Annulée']],
     // Commandes fournisseurs (19 nov. 2026, demande : même visuel que les chantiers de FM'RENOV) : Commande envoyée → AR reçu →
     // Commande reçue → Attente de facture → Classée facturée. Anciens « Validé » / « Approuvé » : repassés en brouillon (D.migrerAchats).
@@ -161,7 +161,37 @@
   D.resteCommande = (c) => D.arrondi((c.lignes || []).reduce((s, l) => s + Math.max(0, D.resteLigne(l)), 0));
   D.livraisonEntamee = (c) => (c.lignes || []).some((l) => D.livreLigne(l) > 0);
   D.livreeEnPartie = (c) => ['validee', 'en_cours'].includes(c.etat) && D.livraisonEntamee(c);
-  D.etatCommande = (c) => (c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
+  D.etatCommande = (c) => (D.tarifEnAttente(c) ? 'attente_tarif' : c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
+  // ---------- demande de tarif à Farid (27/12/2026, demande de Yacine) ----------
+  // Commande pas saisie par Farid : on coche des articles (l.tarif = 'choisi'). À la validation elle part à Farid (l.tarif = 'demande',
+  // d.demande_tarif.statut = 'demande') et s'affiche « En attente de tarif ». Farid met le prix de ces articles seulement, puis la
+  // commande est validée (l.tarif = 'fait'). En attente, d.etat RESTE « brouillon » : le stock reste réservé, rien n'est facturable,
+  // et un FMD pas encore à jour la voit comme un brouillon. Règles communes au PC (erp-commerce.js) et à FMD Mobile (mobile/app.js).
+  D.estNomFarid = (nom) => { const n = String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().split(/\s+/).sort().join(' '); return n === 'farid medegueb'; };
+  D.tarifEnAttente = (d) => !!(d && d.etat === 'brouillon' && d.demande_tarif && d.demande_tarif.statut === 'demande');
+  D.tarifPossible = (d) => !!d && d.etat === 'brouillon' && !d.importe && !D.tarifEnAttente(d) && !D.estNomFarid(d.auteur);
+  D.lignesTarif = (d, etat) => (d.lignes || []).filter((l) => l.tarif === etat);
+  // refDe(l) = référence de l'article d'une ligne ('' si inconnue)
+  D.texteTarifs = (lignes, refDe, prix) => lignes.map((l) => `${refDe(l) || l.desc || 'Article'} × ${D.nombre(l.qte)}${prix ? ` : ${D.euros(D.arrondi((+l.pu || 0) * (1 - (+l.remise || 0) / 100)))} HT` : ''}`).join(' ; ');
+  const evtTarif = (db, d, titre) => D.evt(db, titre, { tiers: d.tiers, objet: { type: 'cmd', id: d.id } });
+  D.demanderTarif = (db, d, parId, refDe) => {
+    const l = D.lignesTarif(d, 'choisi');
+    l.forEach((x) => { x.tarif = 'demande'; x.tarif_avant = { pu: +x.pu || 0, remise: +x.remise || 0 }; ['prix_net', 'type_prix', 'remise_eff', 'remise_autorisee'].forEach((k) => delete x[k]); });
+    d.demande_tarif = { statut: 'demande', demande_par: D.MOI, demande_par_id: parId || '', demande_le: D.maintenant() };
+    ['accord_remise', 'accord_encours'].forEach((k) => { if (d[k] && d[k].statut === 'demande') delete d[k]; }); // Farid voit tout en validant : une seule demande
+    D.toucher(d); evtTarif(db, d, `Tarif demandé à Farid pour ${d.ref} : ${D.texteTarifs(l, refDe)}`);
+  };
+  D.donnerTarif = (db, d, refDe) => {
+    const l = D.lignesTarif(d, 'demande'); l.forEach((x) => { x.tarif = 'fait'; delete x.tarif_avant; });
+    d.demande_tarif = { ...d.demande_tarif, statut: 'fait', decide_par: D.MOI, decide_le: D.maintenant() };
+    D.toucher(d); evtTarif(db, d, `Tarif mis par ${D.MOI} pour ${d.ref} : ${D.texteTarifs(l, refDe, true)}`);
+  };
+  // Retour en brouillon : les articles restent cochés, les prix d'avant la demande sont remis.
+  D.annulerTarif = (db, d) => {
+    D.lignesTarif(d, 'demande').forEach((x) => { if (x.tarif_avant && ((+x.pu || 0) !== x.tarif_avant.pu || (+x.remise || 0) !== x.tarif_avant.remise)) Object.assign(x, x.tarif_avant, { auto: 'prix modifié' }); x.tarif = 'choisi'; delete x.tarif_avant; });
+    const q = d.demande_tarif || {}; delete d.demande_tarif; D.toucher(d); evtTarif(db, d, `Demande de tarif annulée pour ${d.ref} : retour en brouillon`); return q;
+  };
+  D.sansTarif = (d) => { delete d.demande_tarif; (d.lignes || []).forEach((l) => { delete l.tarif; delete l.tarif_avant; }); };
   // Commandes à facturer (facturation de fin de mois) : validées, en cours ou livrées, sans facture
   D.commandeNonFacturee = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((l) => l.type === 'fact');
   // Facture déjà faite sur une commande client (24/12/2026) : { ref } ('' si le n° est inconnu), sinon null.
@@ -310,7 +340,7 @@
     (d.lignes || []).forEach((l) => { const p = l.produit && D.produit(db, l.produit); if (!p) return;
       const nom = p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref; if (nom && l.desc !== nom) { l.desc = nom; ch = true; }
       if (type !== 'achat' && l.auto && l.auto !== 'prix modifié') { const px = D.prixPour(db, d.tiers, p.id); const t = db.tiers.find((x) => x.id === d.tiers) || {};
-        const auto = px.source === 'client' ? 'prix client' : px.source === 'promo' ? 'prix promo' : 'prix net';
+        const auto = D.autoPrix(px);
         if (Math.abs((+l.pu || 0) - px.pu) >= 0.005 || (+l.remise || 0) !== (+px.remise || 0) || l.auto !== auto) { l.pu = px.pu; l.remise = px.remise || 0; l.auto = auto; ch = true; } } });
     if (ch) D.toucher(d); return ch; };
   // Condition client qui suit le prix d'achat (18/12/2026, demande : « condition client augmentée selon le prix d'achat : tu calcules
@@ -323,6 +353,30 @@
     db.prixClients = (db.prixClients || []).filter((x) => !(x.tiers === tiersId && x.produit === p.id));
     const o = { id: D.id('px'), tiers: tiersId, produit: p.id, pu, depuis: D.auj(), par: D.MOI, ...(pa > 0 && pu > 0 ? { pa, coef: Math.round((pu / pa) * 10000) / 10000 } : {}) };
     db.prixClients.push(o); return o; };
+  // Remises ciblées d'un client (27/12/2026, demande de Yacine : « une remise globale à un client, du type remise ou coef, sur une
+  // marque, un début de réf. ou par nom, jamais sur tous les produits »). Fiche client : t.remises_ciblees = [{ id, champ, valeur,
+  // type, taux, depuis, par }] ; champ 'marque' (marque exacte) | 'ref' (début de référence) | 'nom' (tous les mots dans le nom) ;
+  // type 'remise' (% sur le prix net) | 'coef' (prix = coef × prix de revient). Accents, majuscules et ponctuation ne comptent pas.
+  // Jamais de cumul : le prix le plus bas entre promo, remise générale et remises ciblées. Un prix négocié sur l'article passe avant.
+  // Une cible vide ou trop courte ne touche AUCUN produit. Même règle dans infra/vps/boutique/comptes.py : changer les deux ensemble.
+  const motsDe = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const colle = (s) => motsDe(s).join('');
+  const singulier = (m) => (m.length > 3 ? m.replace(/[sx]$/, '') : m);
+  D.regleValable = (r) => !!r && colle(r.valeur).length >= ({ marque: 2, ref: 2, nom: 3 }[r.champ] || Infinity) && (r.type === 'coef' ? +r.taux >= 1 : r.type === 'remise' && +r.taux > 0 && +r.taux < 100);
+  // Test prêt à servir sur tout le catalogue (la cible n'est préparée qu'une fois).
+  D.testRegle = (r) => { if (!D.regleValable(r)) return () => false; const v = colle(r.valeur);
+    if (r.champ === 'marque') return (p) => colle(p.marque) === v;
+    if (r.champ === 'ref') return (p) => colle(p.ref).startsWith(v);
+    const l = motsDe(r.valeur).map(singulier); return (p) => { const m = new Set(motsDe(p.libelle || p.modele).map(singulier)); return l.every((x) => m.has(x)); }; };
+  D.prixRegle = (r, p) => { const base = +(p.prix || [])[0] || 0; if (!(base > 0)) return null;
+    if (r.type === 'remise') return { pu: base, remise: +r.taux, net: D.arrondi(base * (1 - r.taux / 100)), regle: r };
+    const pa = D.prixRevient(p); if (!(pa > 0)) return null; const pu = D.arrondi(r.taux * pa); return { pu, remise: 0, net: pu, regle: r }; };
+  D.prixCible = (t, p) => ((t && t.remises_ciblees) || []).filter((r) => D.testRegle(r)(p)).map((r) => D.prixRegle(r, p)).filter(Boolean).sort((a, b) => a.net - b.net)[0] || null;
+  D.texteCible = (r) => (r.champ === 'marque' ? `marque ${r.valeur}` : r.champ === 'ref' ? `réf. commençant par ${r.valeur}` : `nom contenant « ${r.valeur} »`);
+  D.texteTaux = (r) => (r.type === 'coef' ? `coef. ${D.nombre(r.taux)}` : `−${D.nombre(r.taux)} %`);
+  // Remise ciblée si elle est plus basse que le prix habituel px ({ pu, remise }), sinon null.
+  D.mieuxCible = (t, p, px) => { const c = D.prixCible(t, p); return c && c.net < D.arrondi(px.pu * (1 - (+px.remise || 0) / 100)) - 0.005 ? c : null; };
+  D.autoPrix = (px) => ({ client: 'prix client', promo: 'prix promo', regle: 'remise ciblée' })[px.source] || 'prix net';
   D.prixPour = (db, tiersId, produitId) => {
     const p = D.produit(db, produitId); const t = D.tiers(db, tiersId);
     if (!p) return { pu: 0, remise: 0, detail: '' };
@@ -330,8 +384,10 @@
     const spec = db.prixClients.find((x) => x.tiers === tiersId && x.produit === produitId);
     // 23 nov. 2026 : prix net (plus de niveaux) ; prix promo en cours → proposé tel quel (sans remise client) ; prix négocié pour ce client sinon.
     if (spec) { const pu = D.puClient(spec, p); return { pu, remise, source: 'client', detail: `Prix négocié pour ce client${+spec.coef > 0 ? ` (suit le prix d’achat : coef ${D.nombre(spec.coef)}${pu > +spec.pu + 0.005 ? `, ajusté de ${D.euros(spec.pu)} à ${D.euros(pu)}` : ''})` : ''} (prix net : ${D.euros(p.prix[0])})${remise ? ` · remise client ${remise} %` : ''}` }; }
-    if (D.promoActive && D.promoActive(p)) return { pu: +p.prix_promo, remise: 0, source: 'promo', detail: `Prix promo (prix net : ${D.euros(p.prix[0])})` };
-    return { pu: p.prix[0], remise, source: 'net', detail: `Prix net${remise ? ` · remise client ${remise} %` : ''}` };
+    const px = D.promoActive && D.promoActive(p) ? { pu: +p.prix_promo, remise: 0, source: 'promo', detail: `Prix promo (prix net : ${D.euros(p.prix[0])})` }
+      : { pu: p.prix[0], remise, source: 'net', detail: `Prix net${remise ? ` · remise client ${remise} %` : ''}` };
+    const c = D.mieuxCible(t, p, px);
+    return c ? { pu: c.pu, remise: c.remise, source: 'regle', regle: c.regle, detail: `Remise ciblée de ce client : ${D.texteCible(c.regle)}, ${D.texteTaux(c.regle)} (prix net : ${D.euros(p.prix[0])})` } : px;
   };
   // Condition client d'un produit (19 nov. 2026, demande : « sur chaque produit je veux savoir si on a mis une condition au
   // client, avec le prix qu'on lui a donné et le prix de base juste à côté »). Prix de base = prix de vente public (niveau 1).
@@ -340,9 +396,9 @@
     const p = D.produit(db, produitId); const t = D.tiers(db, tiersId); if (!p || !t) return null;
     const base = +(p.prix || [])[0] || 0; const px = D.prixPour(db, tiersId, produitId); const remise = +px.remise || 0;
     const net = D.arrondi(px.pu * (1 - remise / 100)); const n = 1;
-    const type = px.source === 'client' ? 'client' : px.source === 'promo' ? 'promo' : remise ? 'remise' : null;
+    const type = px.source === 'client' ? 'client' : px.source === 'promo' ? 'promo' : px.source === 'regle' ? 'regle' : remise ? 'remise' : null;
     const spec = db.prixClients.find((x) => x.tiers === tiersId && x.produit === produitId);
-    return { type, base, pu: px.pu, remise, net, ecart: base ? Math.round(((net - base) / base) * 100) : 0, niveau: n, depuis: spec && spec.depuis };
+    return { type, base, pu: px.pu, remise, net, ecart: base ? Math.round(((net - base) / base) * 100) : 0, niveau: n, depuis: spec && spec.depuis, regle: px.regle };
   };
   D.dernierPrix = (db, tiersId, produitId) => {
     const docs = [...db.factures, ...db.commandes].filter((d) => d.tiers === tiersId).sort((a, b) => (b.date > a.date ? 1 : -1));
