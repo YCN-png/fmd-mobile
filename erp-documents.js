@@ -234,6 +234,8 @@ ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond ||
     setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch { /* impression indisponible */ } setTimeout(() => fr.remove(), 1500); }, 300);
   }
 
+  D.imprimerHtml = imprimerSansLanceur;
+
   D.ouvrirPdf = async (v, type, d) => {
     v.notifier('Préparation du PDF…');
     try { const f = await D.produirePdf(v, type, d); if (f) await window.lanceur.docAfficher(f); }
