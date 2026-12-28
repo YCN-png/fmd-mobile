@@ -2354,6 +2354,7 @@ button.cp-lien-f.non { cursor: pointer; } button.cp-lien-f.non:hover { backgroun
 .erp-page .erp-obj-mois { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .erp-obj-rep { align-items: center; } .erp-page .erp-obj-mois input, .erp-obj-rep input { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ligne-forte); background: var(--surface-2); color: var(--texte); font: inherit; font-size: 14px; }
 .erp-obj-table { overflow-x: auto; }
+.erp-page .erp-obj-cl { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); } .erp-obj-cl label { text-transform: none; }
 .erp-top3 { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .erp-top3 li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 14px; border: 1px solid var(--ligne); cursor: pointer; }
 .erp-top3 li:hover { border-color: var(--rg); }
