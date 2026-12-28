@@ -2315,6 +2315,7 @@ button.cp-lien-f.non { cursor: pointer; } button.cp-lien-f.non:hover { backgroun
 .erp-jauge-enc.ko i { background: var(--danger); }
 .erp-enc-tete { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .erp-enc-total { font-size: 22px; font-family: var(--titre); }
+.erp-enc-bandeau .erp-enc-tete { margin-bottom: 0; } .erp-enc-bandeau .erp-enc-tete .erp-lien { margin-left: auto; } .erp-enc-bandeau .erp-jauge-enc { margin-top: 10px; }
 .erp-alerte-encours { display: block; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 9%, transparent); }
 .erp-accord-enc { margin: 6px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -3017,32 +3018,18 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .erp-mail-puce { border: 1px solid var(--surface-3, #ddd); background: none; color: var(--texte-2); border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer; }
 .erp-mail-puce:hover { background: var(--surface-2, #f4ece6); color: var(--texte); }
 
-/* CRM › Tiers › Vérifier les tiers (22/12/2026, erp-verif-tiers.js) */
-.vt-ranger { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
-.vt-ranger p { margin: 4px 0 0; }
+/* CRM › Tiers › Fusionner deux comptes : cartes, doublons, bas de page (22/12/2026, erp-fusion-tiers.js) */
 .vt-grille { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; align-items: start; }
-.vt-point { margin: 0; min-width: 0; }
-.vt-n { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 8px; border-radius: 50%; background: var(--surface-3); color: var(--texte); font-size: 13px; }
-.vt-natures { display: grid; gap: 8px; }
-.vt-natures label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; min-height: 44px; border: 1px solid var(--ligne); border-radius: 12px; cursor: pointer; }
-.vt-natures label:has(:checked) { border-color: #C9987D; background: rgba(201, 152, 125, .14); }
-.vt-natures label:has(:focus-visible) { outline: 2px solid #C9987D; outline-offset: 2px; }
-.vt-natures label.bloque { cursor: not-allowed; } .vt-natures label.bloque b { color: var(--texte-3); }
-.vt-natures input, .vt-case input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: #C9987D; }
-/* Nature en toutes lettres dans « Vérifier les tiers » (26/12/2026) */ .vt-nature { white-space: nowrap; }
-.vt-natures small { display: block; margin-top: 2px; color: var(--texte-3); }
+.vt-case input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: #C9987D; }
 .vt-doublons { list-style: none; margin: 0; padding: 0; }
 .vt-doublons li { padding: 12px 0; border-bottom: 1px solid var(--ligne); } .vt-doublons li:first-child { padding-top: 0; }
 .vt-doublons p { margin: 8px 0; }
 .vt-d-tete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .vt-d-act { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .vt-case { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
-.vt-choix { display: grid; gap: 6px; margin: 8px 0; } .vt-choix:empty { display: none; }
-.vt-choix button { display: grid; gap: 2px; padding: 10px 12px; text-align: left; font: inherit; color: var(--texte); background: var(--surface-2); border: 1px solid var(--ligne); border-radius: 12px; cursor: pointer; }
-.vt-choix button:hover { border-color: #C9987D; } .vt-choix small { color: var(--texte-3); }
 .vt-pied { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding: 12px 0; background: var(--fond, var(--surface)); }
 .vt-form.erp-form { padding: 0; border: 0; background: none; box-shadow: none; max-width: none; }
 .vt-form .erp-ligne-f { padding: 6px 0; } .vt-form .erp-ligne-f > div { min-width: 0; } .vt-form select { width: 100%; }
-.vt-form .erp-jauge-enc { margin: 10px 0; } .vt-natures + p { margin: 10px 0 0; }
+.vt-form .erp-jauge-enc { margin: 10px 0; }
 /* Fusionner deux comptes (24/12/2026, js/erp-fusion-tiers.js) */
 .fu-deux { margin: 12px 0 16px; } .fu-choix { margin: 0; min-width: 0; } .fu-choix select { width: 100%; } .fu-choix p { margin: 0 0 10px; }
 .fu-fiche { margin-top: 14px; overflow-wrap: anywhere; } .fu-fiche .erp-infos { margin-top: 10px; }

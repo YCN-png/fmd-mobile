@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.399"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.403.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -305,7 +305,7 @@
     const actif = champActif(); const cleActif = actif && !actif.matches('[data-recherche]') ? cleChamp(actif) : null;
     const memo = cleActif ? { v: actif.value, deb: actif.selectionStart, fin: actif.selectionEnd } : null;
     const champsFeuille = S.feuille ? [...app.querySelectorAll('.feuille input:not([type=file]), .feuille textarea, .feuille select')].map((el) => [cleChamp(el), el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value]).filter((x) => x[0]) : [];
-    const y = window.scrollY;
+    const y = window.scrollY; const yPanier = garderDefilement ? (app.querySelector('.colonne-panier') || {}).scrollTop || 0 : 0;
     const r = S.route;
     const page = r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'devis');
@@ -315,6 +315,7 @@
     if (S.feuille) champsFeuille.forEach(([k, v]) => { const el = app.querySelector('.feuille ' + k); if (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; } });
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
     if (garderDefilement) window.scrollTo(0, y);
+    placerPanier(yPanier);
     adresseRoute();
   }
   function adresseRoute() {
@@ -983,10 +984,7 @@
     const ca = rond2(cmdsAn.reduce((s, c) => s + htD(c), 0)); const m = margeDocs(cmdsAn);
     const mois = Array.from({ length: 6 }, (_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + i); return jourISO(d).slice(0, 7); });
     const parMois = mois.map((k) => vendues.filter((c) => String(c.date).slice(0, 7) === k).reduce((s, c) => s + htD(c), 0)); const mx = Math.max(...parMois, 1);
-    // Encours (comme le PC, js/erp-encours.js) : factures non payées + commandes validées non facturées, TTC
-    const nonFact = (c) => ['validee', 'en_cours', 'livree'].includes(c.etat) && !c.facturee && !(c.liens || []).some((x) => x.type === 'fact');
-    const encours = rond2((db.factures || []).filter((f) => f.tiers === t.id && !f.payee).reduce((s, f) => s + ttcD(f), 0) + vendues.filter(nonFact).reduce((s, c) => s + ttcD(c), 0));
-    const plafond = +t.encours_max || 0;
+    const enc = window.FMDERP.encoursDetail(db, t.id); // même calcul que le PC (js/erp-donnees.js)
     const adresse = [t.adresse, t.cp, t.ville].filter(Boolean).join(' ');
     const contact = (db.contacts || []).find((k) => k.tiers === t.id && !(k.auto && !k.email && !k.tel_pro && !k.tel_perso && !k.portable)) || null; // pas une personne ajoutée par une commande, sans coordonnées
     const nomContact = contact ? [contact.prenom, contact.nom].filter(Boolean).join(' ') : '';
@@ -997,7 +995,7 @@
     return `<header class="entete fiche-entete"><div class="gauche"><button type="button" class="retour" data-aller="clients" aria-label="Retour">${ico('retour', 20, 2.2)}</button><span class="avatar-carre">${avatarTiers(t, 76)}</span><div class="nom"><h1>${esc(t.nom)}</h1><div class="sous"><span class="pastille neutre">${t.prospect && !t.client ? 'Prospect' : t.client ? 'Client' : 'Simple tiers'}</span>${esc([[t.cp, t.ville].filter(Boolean).join(' '), t.code_client].filter(Boolean).join(' · '))}</div></div></div>
         <div class="boutons">${tel ? `<a class="btn-verre" href="tel:${esc(String(tel).replace(/\s/g, ''))}">${ico('tel', 18)}Appeler</a>` : ''}${adresse ? `<a class="btn-verre" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(adresse)}" target="_blank" rel="noopener">${ico('carte', 18)}Itinéraire</a>` : ''}<button type="button" class="btn-verre" data-rdv-client="${esc(t.id)}">${ico('agenda', 18)}Rendez-vous</button><button type="button" class="btn-verre" data-modifier-tiers="${esc(t.id)}">${ico('crayon', 18)}Modifier</button><button type="button" class="btn-verre" data-verifier-tiers="${esc(t.id)}">${ico('cherche', 18)}Vérifier</button><button type="button" class="btn-verre" data-nouvelle-commande="${esc(t.id)}">${ico('commande', 18)}Commande</button><button type="button" class="btn-metal" data-nouveau-devis="${esc(t.id)}">${ico('plus', 18, 2.4)}Nouvelle proposition commerciale</button></div></header>
       <div class="grille fiche-client">
-        <section class="widget w-encours"><div class="tete"><h2>Encours</h2></div><div class="centre">${anneauSVG(plafond ? (encours / plafond) * 100 : 0, euros(encours), '', 150, 'anneau-encours')}<small>${plafond ? `Plafond ${euros(plafond)}` : 'Sans plafond'}</small></div></section>
+        <section class="widget w-encours"><div class="tete"><h2>Encours</h2></div><div class="centre">${anneauSVG(enc.pct * 100, euros(enc.total), '', 150, 'anneau-encours')}<small>${enc.max ? `Plafond ${euros(enc.max)}, disponible ${euros(enc.dispo)}` : 'Pas d’encours autorisé'}</small>${enc.echu ? `<small class="encours-retard">Dont ${euros(enc.echu)} en retard</small>` : ''}</div></section>
         <section class="widget w-annee"><div class="tete"><h2>Cette année</h2></div><b class="gros">${euros(ca)}</b><small class="sous">${m && !margeCachee ? `Marge ${euros(m.ht - m.cout)}${m.cout > 0 ? ` · coef. ${(m.ht / m.cout).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}` : ''}` : 'CA HT des commandes'}</small>
           <div class="barres" role="img" aria-label="CA des 6 derniers mois">${parMois.map((x, i) => `<i class="${i === 5 ? 'actuel' : ''}" style="height:${Math.max(10, Math.round((x / mx) * 100))}%" title="${esc(new Date(mois[i] + '-15').toLocaleDateString('fr-FR', { month: 'long' }))} : ${euros(x)}"></i>`).join('')}</div></section>
         <section class="widget w-docs"><div class="tete"><h2>Propositions commerciales, commandes et factures</h2><small class="compte-docs">${docs.length}</small></div>
@@ -2477,7 +2475,7 @@
     potentiels: ['—', 'Faible', 'Moyen', 'Fort'],
     conditions: ['À réception', '30 jours', '30 jours fin de mois', '45 jours fin de mois', '60 jours'],
     modes: ['Virement', 'Chèque', 'Carte bancaire', 'Prélèvement', 'Espèces'],
-    commerciaux: ['Farid MEDEGUEB', 'Benoît CRASNIER'],
+    commerciaux: ['Farid MEDEGUEB'],
     effectifs: ['', '1-5', '6-10', '11-50', '51-100', '100+'],
   };
   const boutonsNouveauTiers = (pourDevis) => (S.crm ? `<div class="actions-tiers"><button type="button" class="btn-verre" data-nouveau-tiers="C"${pourDevis ? ' data-pour-devis' : ''}>${ico('clientPlus', 18)}Nouveau client</button><button type="button" class="btn-verre" data-nouveau-tiers="P"${pourDevis ? ' data-pour-devis' : ''}>${ico('plus', 18, 2.4)}Nouveau prospect</button></div>` : '');
@@ -2760,6 +2758,24 @@
   const tactile = () => window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   document.addEventListener('focusin', (e) => { if (tactile() && estSaisie(e.target)) document.body.classList.add('clavier'); });
   document.addEventListener('focusout', () => { setTimeout(() => { if (!estSaisie(document.activeElement)) document.body.classList.remove('clavier'); }, 120); });
+  // Panier de la tablette (28/12/2026, bug : « la barre de menu cache le bouton Demande prix sur le panier ») : le panier s'arrête
+  // au-dessus de la barre des modules. Le faire défiler cache la barre et lui donne toute la hauteur ; toucher ailleurs la ramène.
+  const PANIER = { geste: false, y: 0 };
+  function placerPanier(y) {
+    const c = app.querySelector('.colonne-panier'); if (!c || window.innerWidth < 900) { document.body.classList.remove('panier-defile'); return; }
+    const barre = app.querySelector('.dock'); const cachee = document.body.classList.contains('panier-defile') || document.body.classList.contains('clavier');
+    const bas = cachee || !barre ? 12 : barre.offsetHeight + 22;
+    c.style.setProperty('--panier-h', Math.max(220, Math.round(window.innerHeight - Math.max(20, c.getBoundingClientRect().top) - bas)) + 'px');
+    if (y !== undefined) { c.scrollTop = y; PANIER.y = c.scrollTop; }
+  }
+  const gestePanier = (e) => { PANIER.geste = !!(e.target.closest && e.target.closest('.colonne-panier')); if (!PANIER.geste && document.body.classList.contains('panier-defile')) { document.body.classList.remove('panier-defile'); placerPanier(); } };
+  document.addEventListener('pointerdown', gestePanier, true); document.addEventListener('wheel', gestePanier, { capture: true, passive: true });
+  document.addEventListener('scroll', (e) => {
+    const c = e.target; if (c === document) { placerPanier(); return; }
+    if (!PANIER.geste || window.innerWidth < 900 || !c.classList || !c.classList.contains('colonne-panier') || Math.abs(c.scrollTop - PANIER.y) < 2) return;
+    PANIER.y = c.scrollTop; if (!document.body.classList.contains('panier-defile')) { document.body.classList.add('panier-defile'); placerPanier(); }
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', () => placerPanier());
   // Clavier du téléphone (25/11/2026, bug : « le clavier s'ouvre et se referme aussitôt » sur la remise) : ouvrir le clavier change
   // la HAUTEUR de la fenêtre ; on ne redessine que si la LARGEUR change (rotation, fenêtre) et jamais pendant une saisie.
   let largeurVue = window.innerWidth;
