@@ -12,7 +12,7 @@
   const CLE = 'fmd-crm-demo-v3';
   D.TVA = 20;
   D.MOI = 'Farid MEDEGUEB';
-  D.COMMERCIAUX = ['Farid MEDEGUEB', 'Benoît CRASNIER'];
+  D.COMMERCIAUX = ['Farid MEDEGUEB'];
   // Niveaux de prix (comme Dolibarr : chaque client a un niveau, chaque produit a un prix par niveau).
   // Niveaux de prix supprimés (23 nov. 2026, choix de l'utilisateur) : un seul prix, le prix net (p.prix[0]). Voir js/erp-prix.js.
   D.NIVEAUX = ['Prix net'];

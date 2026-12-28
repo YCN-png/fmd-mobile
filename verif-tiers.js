@@ -1,4 +1,5 @@
-// FMD — « Vérifier tiers » : règles communes au CRM du PC (js/erp-verif-tiers.js) et à FMD Mobile (mobile/app.js).
+// FMD — « Vérifier tiers » : règles communes au CRM du PC (catégories, doublons de la fusion) et à FMD Mobile (mobile/app.js).
+// 28/12/2026 : page « Vérifier les tiers » du PC retirée (demande de Yacine) ; FMD Mobile garde son bouton « Vérifier ».
 // 22/12/2026, demande : « creer un truc "verifier tiers" choisir si c bien un tiers ou un client verifier les doublons, les
 // encours, les rangers dans la bonne categories avec le code APE/NAF ».
 // Rien n'est modifié tant que la personne n'a pas validé ; aucune fiche n'est supprimée ni fusionnée.

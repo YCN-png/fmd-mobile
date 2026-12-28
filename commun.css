@@ -26,6 +26,8 @@ body { -webkit-text-size-adjust: 100%; }
 @media (max-width: 899px) { .en-conversation .dock { display: none; } }
 /* 16/12/2026 : pendant la saisie au clavier (écran tactile), la barre des modules est cachée */
 body.clavier .dock { display: none !important; }
+/* 28/12/2026 : tablette, la barre s'efface pendant qu'on fait défiler le panier (app.js, placerPanier) */
+@media (min-width: 900px) { .dock { transition: transform .2s, opacity .2s, visibility .2s; } body.panier-defile .dock { transform: translate(-50%, 140%); opacity: 0; visibility: hidden; pointer-events: none; } }
 
 .toast-mobile { position: fixed; z-index: 95; left: 50%; transform: translateX(-50%); bottom: calc(22px + var(--m-dock) + var(--m-bas)); width: max-content; max-width: min(480px, 92vw); padding: 13px 20px; border-radius: 22px; background: #1C1714; color: #F4ECE6; border: 1px solid rgba(247, 218, 197, .26); font: 600 14px/1.4 Montserrat, sans-serif; text-align: center; }
 .toast-mobile[hidden] { display: none; }

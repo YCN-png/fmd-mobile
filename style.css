@@ -360,6 +360,7 @@ a { color: var(--rg-lire); }
 .fiche-entete .boutons .btn-metal { min-height: 44px; font-size: 14px; border-radius: 999px; }
 .fiche-client .widget { display: flex; flex-direction: column; }
 .w-encours .centre { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--texte-3); font-size: 13px; }
+.w-encours .encours-retard { color: var(--rouge); font-weight: 600; }
 .w-annee .gros { font: 700 32px/1.1 var(--titre); } .w-annee .sous { color: var(--texte-3); font-size: 13px; margin-top: 6px; }
 .barres { flex: 1; min-height: 90px; display: flex; align-items: flex-end; gap: 8px; margin-top: 16px; }
 .barres i { flex: 1; border-radius: 8px; background: rgba(var(--voile),0.1); }
@@ -435,8 +436,9 @@ a { color: var(--rg-lire); }
 @media (min-width: 900px) {
   .devis-grille { grid-template-columns: minmax(0, 1fr) 400px; }
   .produits-widgets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-  .colonne-panier { position: sticky; top: 20px; }
-  .colonne-panier .panier { min-height: calc(100vh - 160px); }
+  /* 28/12/2026 : le panier s'arrête au-dessus de la barre des modules et défile seul ; --panier-h est mesuré par app.js (placerPanier). */
+  .colonne-panier { position: sticky; top: 20px; display: flex; flex-direction: column; height: var(--panier-h, calc(100vh - 260px)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; border-radius: 28px; scrollbar-width: none; }
+  .colonne-panier .panier { flex: 1 0 auto; margin-bottom: 0; }
 }
 .devis-grille .stk-cherche { width: auto; }
 .ligne-marge .marge { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; }
