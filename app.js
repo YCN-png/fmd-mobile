@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.407"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.411"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -309,11 +309,13 @@
     const r = S.route;
     const page = r === 'clients' ? pageClients() : r === 'client' ? pageClient() : r === 'stock' ? pageStock() : r === 'produit' ? pageProduit() : r === 'devis' ? pageDevis() : r === 'commerce' ? pageCommerce() : r === 'doc' ? pageDoc() : pageAccueil();
     app.classList.toggle('en-conversation', r === 'devis');
-    const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart, v: champRech.value } : null;
+    const champRech = app.querySelector('[data-recherche]'); const rech = champRech && document.activeElement === champRech ? { n: champRech.dataset.recherche, pos: champRech.selectionStart, fin: champRech.selectionEnd, v: champRech.value } : null;
     app.innerHTML = `<div class="coquille">${page}</div>${dock()}${S.feuille ? S.feuille : ''}`;
-    if (rech) { const c = app.querySelector(`[data-recherche="${rech.n}"]`); if (c) { if (c.value !== rech.v) c.value = rech.v; /* lettres pas encore prises en compte (attente de 250 ms) */ c.focus(); try { c.setSelectionRange(rech.pos, rech.pos); } catch { /* */ } } }
+    if (rech) { const c = app.querySelector(`[data-recherche="${rech.n}"]`); if (c) { if (c.value !== rech.v) c.value = rech.v; /* lettres pas encore prises en compte (attente de 250 ms) */ c.focus(); try { c.setSelectionRange(rech.pos, rech.fin); } catch { /* */ } } }
     if (S.feuille) champsFeuille.forEach(([k, v]) => { const el = app.querySelector('.feuille ' + k); if (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; } });
     if (cleActif) { const el = app.querySelector(cleActif); if (el) { el.value = memo.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(memo.deb, memo.fin); } catch { /* champ nombre */ } } }
+    // Douchette déjà utilisée sur ce document : retour sur la barre de recherche après un bouton (+, −, retour d'un article…).
+    if (STK.douchette && STK.douchette === S.devis && r === 'devis' && S.devis.etape === 2 && !S.devis.article && !S.feuille && !champActif()) { const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus({ preventScroll: true }); }
     if (garderDefilement) window.scrollTo(0, y);
     placerPanier(yPanier);
     adresseRoute();
@@ -1898,7 +1900,7 @@
       // Prix affiché (15/12/2026) : condition du client (prix négocié ou remise client) = prix client en bronze lumineux ;
       // sinon prix de vente de base en noir.
       const prods = S.produitsCharges === true ? liste.map((p) => { const px = prixPour(d.tiers, p); const st = +p.stock || 0; const cond = ['prix client', 'remise ciblée'].includes(px.auto) || +px.remise > 0; const tr = trioPrix(p, px.pu, px.remise); const aff = tr.net; const hx = histo && histo[p.id]; return `<div class="widget-produit" data-voir-article="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.libelle || p.ref)} : prix et remise"><div class="visuel"><span class="photo-doc">${p.image && /^(data:image|https:)/.test(p.image) ? `<img src="${esc(p.image)}" alt="" data-zoom="${esc(p.image)}" title="Voir la photo en grand">` : ''}</span>${promoActive(p) ? '<span class="badge-promo">Promo</span>' : ''}</div><b class="nom">${esc(p.libelle || p.ref)}</b><small>${esc(p.ref || '')} · <span class="${st > 0 ? 'en-stock' : 'rupture'}">${st > 0 ? `stock ${st.toLocaleString('fr-FR')}` : 'rupture'}</span>${FD().boitageVente(p) ? ` · <span class="boitage">${esc(texteBoitage(p).toLowerCase())}</span>` : ''}</small><small class="trio-prix">Base ${euros(tr.base)} · remise ${tr.remise ? pc(tr.remise) : '0 %'}</small>${hx ? `<small class="histo-ligne">Déjà pris : ${hx.qte.toLocaleString('fr-FR')} · ${euros(hx.pu)}${hx.date ? ` le ${new Date(hx.date).toLocaleDateString('fr-FR')}` : ''}</small>` : ''}<div class="bas"><b class="prix${cond ? ' cond' : ''}" title="${cond ? 'Prix client' : 'Prix de vente'}">${euros(aff)}${cond ? '<small>prix client</small>' : ''}</b><button type="button" class="ajout ${dans.has(p.id) ? 'dans' : ''}" data-ajout-produit="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">${dans.has(p.id) ? `× ${dans.get(p.id)} ajouté${dans.get(p.id) > 1 ? 's' : ''}` : '+'}</button></div></div>`; }).join('') : '<p class="vide">Chargement du catalogue…</p>';
-      return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
+      return `${tete}<div class="devis-grille"><div><div class="stk-cherche"><label class="recherche">${ico('cherche', 18)}<input type="search" data-recherche="stock" data-scan-ici value="${esc(S.rechStock)}" placeholder="Chercher un produit ou scanner un code-barres" aria-label="Chercher un produit"></label><button type="button" class="scan verre" data-scanner-devis aria-label="Scanner un code-barres">${ico('codebarre', 22)}</button></div>
         ${visuel ? blocRayons(S.devisCat, [['vendus', 'Les + vendus'], ['historique', 'Historique']], 'data-famille', false, !!S.rechStock.trim()) : `<div class="puces" role="group" aria-label="Familles">${FAMILLES_DEVIS.map(([k, n]) => `<button type="button" data-famille="${k}" class="${S.devisCat === k ? 'actif' : ''}">${n}</button>`).join('')}</div>`}
         ${accueilRayons ? '' : `<div class="produits-widgets">${prods || `<p class="vide">${S.produitsCharges === true && S.rechStock.trim() && S.devisCat !== 'historique' ? `Aucun produit ne correspond à « ${esc(S.rechStock.trim())} ».` : S.devisCat === 'historique' ? 'Ce client n’a encore rien acheté (ou aucun article ne correspond à la recherche).' : S.produitsCharges ? 'Aucun produit dans cette famille.' : 'Chargement des produits…'}</p>`}</div>${ray && S.devisSuite && S.produitsCharges === true && !S.rechStock.trim() ? '<button type="button" class="btn-verre plein" data-ray-suite>Afficher plus de produits</button>' : ''}`}${boutonCreerProduit(liste)}</div>
         <div class="colonne-panier">${recap}</div></div>`;
@@ -2007,11 +2009,14 @@
     let l = []; try { l = await chercherProduits(q, 8, 'tout'); } catch { return false; }
     const ex = l.filter((p) => String(p.code_barres || '').replace(/\s/g, '') === cb || String(p.ref || '').trim().toLowerCase() === qn);
     if (ex.length !== 1 || S.devis !== d) return false;
-    const p = ex[0]; S.produitsCache[p.id] = p; S.rechStock = ''; const c0 = app.querySelector('[data-recherche="stock"]'); if (c0) c0.value = '';
+    const p = ex[0]; S.produitsCache[p.id] = p; 
+    // Champ vidé, sauf si le scan suivant y est déjà en train d'arriver (28/12/2026).
+    const champ = () => app.querySelector('[data-recherche="stock"]'); const c0 = champ(); const suivant = !!c0 && document.activeElement === c0 && c0.value.trim() !== q;
+    S.rechStock = suivant ? c0.value : ''; if (c0 && !suivant) c0.value = '';
     // 16/12/2026 (demande : « on va enlever le message de validation quand j'ajoute un produit ») : ajout direct.
     const n = ajouterAuDevis(d, p); if (!n) return true;
-    S.rechStock = ''; lancerRechercheStock(); rendre(true);
-    const c = app.querySelector('[data-recherche="stock"]'); if (c) c.focus();
+    lancerRechercheStock(); rendre(true);
+    const c = champ(); if (c && document.activeElement !== c) c.focus();
     confirmer(n > 1 ? `Quantité ${n} : ${p.libelle || p.ref}` : `Ajouté au panier : ${p.libelle || p.ref}`); return true;
   }
   // Page article (25/11/2026) : prix net, prix de la ligne, quantité, remise (bloquée au maximum autorisé)
@@ -2711,7 +2716,9 @@
     if (e.target.matches('[data-env-copie-moi]') && S.envoi) { S.envoi.copieMoi = e.target.checked; S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; return; }
   });
   // Entrée dans la recherche du devis (douchette) : article exact ajouté directement (voir scanDevis).
-  app.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-recherche="stock"]') && S.route === 'devis' && S.devis && S.devis.etape === 2) { e.preventDefault(); scanDevis(e.target.value); } });
+  app.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-recherche="stock"]') && S.route === 'devis' && S.devis && S.devis.etape === 2) { e.preventDefault();
+    // Texte sélectionné tout de suite : le scan suivant le remplace, même si l'article est introuvable ou pas encore ajouté.
+    const d = S.devis; e.target.select(); scanDevis(e.target.value).then((ok) => { if (ok && S.devis === d) STK.douchette = d; }); } });
   app.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = e.target;
     if (f.matches('[data-form-tarif]')) { const bt = f.querySelector('[type="submit"]'); bt.disabled = true;
