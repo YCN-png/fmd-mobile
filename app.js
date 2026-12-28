@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.416"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.417"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -836,7 +836,7 @@
       const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
       const evts = [`Accord ${oui ? 'donné' : 'refusé'} par ${auteur} pour ${ancien}${!oui && motif ? ` : ${motif}` : ''} (téléphone)`];
       if (oui) {
-        if (/^\(PROV/.test(d.ref || '')) d.ref = window.FMDERP.prochaineRef(db, tete === 'cmd' ? 'co' : 'pr', d.date || aujISO(), d.tiers); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
+        window.FMDERP.numeroDefinitif(db, tete === 'cmd' ? 'co' : 'pr', d, d.date || aujISO()); // 18/12 : suite des n° de l'ancien logiciel (erp-donnees.js)
         if (tete === 'cmd') { d.etat = 'validee'; if (t.id && !t.client) { t.client = true; t.prospect = false; t.statut_prospect = 'fait'; t.modifie = maintenant; } }
         else { const f = new Date((d.date || aujISO()) + 'T12:00:00'); f.setDate(f.getDate() + (+d.validite || 15)); d.etat = 'ouvert'; d.fin = jourISO(f); }
         evts.push(`${tete === 'cmd' ? 'Commande client' : 'Proposition commerciale'} ${d.ref} validée avec l’accord de ${auteur}${ancien !== d.ref ? ` (brouillon ${ancien})` : ''}`);

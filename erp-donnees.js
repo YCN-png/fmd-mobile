@@ -223,6 +223,10 @@
   D.factureDeCommande = (db, c, index = D.indexFactures(db)) => { const ids = (c.liens || []).filter((x) => x.type === 'fact').map((x) => x.id);
     const f = [c.id, ...ids].map((id) => index.get(id)).find(Boolean);
     return f ? { ref: f.ref || '' } : ids.length || c.facturee || c.etat === 'facturee' ? { ref: '' } : null; };
+  // Commande importée encore provisoire (n° PROV…, 28/12/2026, demande de Yacine : « permets-moi de modifier la commande PROV620 ») :
+  // modifiable tant qu'aucune facture ne lui est liée. « facturee » n'est pas regardé : l'import le met sur toutes ses commandes.
+  D.importModifiable = (db, c) => !!c && !!c.importe && c.etat !== 'annulee' && /^\(?PROV/i.test(String(c.ref || '').trim())
+    && !(c.liens || []).some((x) => x.type === 'fact') && !D.indexFactures(db).has(c.id);
   // Commande importée de l'ancien logiciel (24/12/2026) : payée ou non, choisi à la main sur la fiche (c.reglement : { paye, date, mode, par, le }).
   // Sans choix : état des factures importées liées ; sans facture liée : null (non renseigné). Indicatif : ni facture, ni montant, ni encours touchés.
   D.paiementImporte = (db, c, index) => {
@@ -531,6 +535,12 @@
     if (type === 'rf') return `RF${aamm(date)}-${String(n).padStart(4, '0')}`;
     return `(PROV${n})`; // brouillon
   };
+  // Validation : un n° provisoire devient définitif, aussi « PROV73 » des devis importés (28/12/2026 : sans parenthèse, ils le gardaient).
+  // Le devis quitte la numérotation importée (import_lot rangé, ancien n° dans ref_fmd) : sinon D.suivreAncienneNumerotation prendrait
+  // ce n° pour le dernier de l'ancien logiciel et renuméroterait les devis faits dans FMD.
+  D.numeroDefinitif = (db, type, d, date) => { const ancien = String(d.ref || ''); if (!/^\(?PROV/.test(ancien)) return;
+    if (d.import_lot && !d.importe) { d.import_lot_origine = d.import_lot; delete d.import_lot; d.ref_fmd = ancien; }
+    d.ref = D.prochaineRef(db, type, date || d.date, d.tiers); };
   // Brouillon : la référence dit de quel document il s'agit (19 nov. 2026, demande : « distinguer proposition commerciale
   // et commande ») → (PROV-PR3) proposition, (PROV-CO3) commande client, (PROV-PO3) commande fournisseur. Même compteur
   // « prov » qu'avant (aucun numéro réutilisé) ; remplacée par PR-… / CO-… / PO… à la validation.
