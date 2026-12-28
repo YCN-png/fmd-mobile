@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.404"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.404.1"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -2757,7 +2757,7 @@
   const estSaisie = (el) => !!el && (el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type || '')));
   const tactile = () => window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   document.addEventListener('focusin', (e) => { if (tactile() && estSaisie(e.target)) document.body.classList.add('clavier'); });
-  document.addEventListener('focusout', () => { setTimeout(() => { if (!estSaisie(document.activeElement)) document.body.classList.remove('clavier'); }, 120); });
+  document.addEventListener('focusout', () => { setTimeout(() => { if (!estSaisie(document.activeElement)) { document.body.classList.remove('clavier'); placerPanier(); } }, 120); });
   // Panier de la tablette (28/12/2026, bug : « la barre de menu cache le bouton Demande prix sur le panier ») : le panier s'arrête
   // au-dessus de la barre des modules. Le faire défiler cache la barre et lui donne toute la hauteur ; toucher ailleurs la ramène.
   const PANIER = { geste: false, y: 0 };
