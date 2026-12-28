@@ -3169,3 +3169,13 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .erp-garanties { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .erp-gar { font: inherit; font-size: 11.5px; font-weight: 600; color: inherit; text-align: left; background: none; border: 1px solid var(--ligne-forte); border-radius: 999px; padding: 4px 10px; }
 button.erp-gar { cursor: pointer; } button.erp-gar:hover, button.erp-gar:focus-visible { border-color: #C9987D; } .erp-gar.plus { border-style: dashed; }
+
+/* CRM › valider une commande : articles à proposer au client (28/12/2026, js/erp-proposer.js) */
+.pro-boite h3 { margin: 18px 0 8px; font-size: 15px; } .pro-liste { list-style: none; margin: 0; padding: 0; }
+.pro-l { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto 96px 116px; align-items: center; gap: 14px; padding: 10px 0; border-top: 1px solid var(--ligne); } .pro-l:first-child { border-top: 0; }
+.pro-t { min-width: 0; overflow-wrap: anywhere; } .pro-t b { display: block; font-size: 14px; } .pro-t small, .pro-t em { display: block; margin-top: 2px; font-size: 12px; font-style: normal; } .pro-t small, .pro-p small { opacity: .75; }
+.pro-p { text-align: right; font-variant-numeric: tabular-nums; } .pro-p small { display: block; font-size: 12px; }
+.pro-l input { width: 100%; min-height: 40px; } .pro-l .btn { width: 100%; min-height: 40px; justify-content: center; } .pro-ok { grid-column: 4 / -1; text-align: right; font-weight: 600; }
+.pro-boite.suite, .pro-boite.suite * { animation: none !important; } /* rouverte après un ajout : ne clignote pas */
+.pro-total { flex: 1 1 160px; align-self: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .pro-l { grid-template-columns: 52px minmax(0, 1fr) auto; } .pro-l input { grid-column: 2; } .pro-l .btn { grid-column: 3; } .pro-ok { grid-column: 2 / -1; text-align: left; } }

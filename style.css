@@ -524,6 +524,12 @@ form:has([name^=vers_]:checked) .evt-envoi span + span { display: inline; }
 .modale-panier-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .modale-panier-boutons button { min-height: 56px; font-size: 17px; }
 .modale-panier-boutons button { display: flex; align-items: center; justify-content: center; text-align: center; }
+/* Articles proposés avant de valider une commande (28/12/2026) */
+.modale-proposer { width: min(620px, 100%); max-height: calc(100dvh - 40px); grid-template-rows: auto minmax(0, 1fr) auto auto; text-align: left; } .modale-proposer h3 { text-align: center; }
+.pro-corps { overflow-y: auto; overscroll-behavior: contain; } .pro-corps p, .pro-total { margin: 0; } .pro-corps h4 { margin: 18px 0 4px; font: 700 15px var(--titre); } .pro-corps ul { list-style: none; margin: 0; padding: 0; }
+.pro-corps li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--ligne-forte); } .pro-corps li:first-child { border-top: 0; }
+.pro-corps li b, .pro-corps li small { display: block; overflow-wrap: anywhere; } .pro-corps li b { font-size: 15px; } .pro-corps li small { margin-top: 2px; font-size: 13px; color: var(--texte-3); } .pro-corps li button { min-height: 48px; min-width: 88px; }
+.pro-total { text-align: center; font-weight: 700; }
 /* Page d'un document (15/12/2026) : infos + documents liés à gauche, articles à droite (une colonne sur téléphone) */
 .doc-page { display: grid; gap: 14px; }
 @media (min-width: 900px) { .doc-page { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; } }

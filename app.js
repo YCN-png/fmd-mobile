@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.414"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.416"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1055,7 +1055,7 @@
     try { for (let i = 0; i < manque.length; i += 150) { const { data } = await sb.from('crm_produits').select('id,data').in('id', manque.slice(i, i + 150)); (data || []).forEach((x) => { if (x.data && x.data.id) S.produitsCache[x.data.id] = x.data; }); } } catch { /* prix relus plus tard */ }
     if (S.devisCat !== 'tout') { S.devisCat = 'tout'; S.produitsCharges = false; }
     S.devis = { type: k === 'commandes' ? 'cmd' : 'prop', etape: 2, tiers: d.tiers, lignes: (d.lignes || []).map((l) => ({ produit: l.produit, desc: l.desc, tva: l.tva || 20, qte: +l.qte || 1, pu: +l.pu || 0, remise: +l.remise || 0, auto: l.auto, ...(l.tarif ? { tarif: l.tarif } : {}) })),
-      note: d.note_pub || '', article: null, saisie: null, edite: { k, id, ref: d.ref, etat: d.etat } };
+      note: d.note_pub || '', article: null, saisie: null, edite: { k, id, ref: d.ref, etat: d.etat, site: !!d.site } };
     if (!S.produitsCharges) lancerRechercheStock(); S.route = 'devis'; S.feuille = null; rendre(); window.scrollTo(0, 0);
   }
   // 16/12/2026 : page refaite comme la fiche du PC (demande de Yacine : « sur la partie mobile des commandes et propositions
@@ -1939,6 +1939,36 @@
       document.addEventListener('keydown', esc2, true); document.body.appendChild(f);
     });
   }
+  // Articles proposés au moment de valider une commande (28/12/2026, demande de Yacine) : mêmes listes que le PC (erp-proposer.js).
+  // Rend true pour valider, false pour revenir à la commande. Rien à proposer, hors ligne ou commande déjà validée : true tout de suite.
+  async function proposerArticles(d) {
+    const G = FD().proposer; if (!G || d.type !== 'cmd' || (d.edite && (d.edite.etat !== 'brouillon' || d.edite.site))) return true;
+    const cle = () => G.idsDe(d).sort().join(); if (!d.lignes.length || d.propose === cle()) return true;
+    let l;
+    try {
+      const hab = G.habitudes(S.crm || {}, d.tiers).slice(0, 40); const comp = await G.complements(G.idsDe(d));
+      const fiches = new Map((await sourceInventaire.produits([...comp, ...hab].map((x) => x.id))).map((p) => [p.id, p])); const refs = new Map();
+      const sansId = hab.filter((x) => !x.id).map((x) => x.ref);
+      if (sansId.length) { const { data } = await sb.from('crm_produits').select('id,data').eq('supprime', false).in('ref', [...new Set(sansId.flatMap((r) => [r, r.toUpperCase()]))]).limit(100); lignesProduits(data).forEach((p) => { S.produitsCache[p.id] = p; refs.set(String(p.ref || '').trim().toLowerCase(), p); }); }
+      l = G.choisir(S.crm || {}, d, comp, hab, (x) => (x.id ? fiches.get(x.id) : refs.get(x.ref)), (p) => +prixPour(d.tiers, p).pu || 0);
+    } catch (e) { console.warn('articles proposés', e); return true; }
+    if (S.devis !== d) return false; if (!l.avec.length && !l.souvent.length) return true;
+    const nom = (tiersDe(d.tiers) || {}).nom || 'ce client'; const faits = new Map();
+    const ligne = ({ p, dit }) => `<li>${imageProduit(p, 56)}<div><b>${esc(p.libelle || p.ref)}</b><small>${esc(detailPrix(d, p))}${FD().boitageVente(p) ? ` · ${esc(texteBoitage(p))}` : ''}</small>${dit ? `<small>${esc(dit)}</small>` : ''}</div><button type="button" class="btn-verre petit" data-pro="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">Ajouter</button></li>`;
+    const groupe = (t, x) => (x.length ? `<h4>${esc(t)}</h4><ul>${x.map(ligne).join('')}</ul>` : '');
+    return new Promise((ok) => {
+      const f = document.createElement('div'); f.className = 'modale-panier';
+      f.innerHTML = `<div class="modale-panier-boite modale-proposer" role="dialog" aria-modal="true" aria-label="Avant de valider"><h3>Avant de valider</h3><div class="pro-corps"><p>Ces articles peuvent intéresser ${esc(nom)}.</p>${groupe('Va avec cette commande', l.avec)}${groupe('Ce client en commande souvent', l.souvent)}</div>
+        <p class="pro-total" role="status"></p><div class="modale-panier-boutons"><button type="button" class="btn-verre" data-non>Revenir à la commande</button><button type="button" class="btn-metal" data-oui>Finaliser</button></div></div>`;
+      const total = () => { f.querySelector('.pro-total').textContent = `Total : ${euros(htD(d))} HT`; }; total();
+      const fin = (v) => { document.removeEventListener('keydown', echap, true); f.remove(); if (v) d.propose = cle(); else if (faits.size) rendre(true); ok(v); };
+      const echap = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(false); } };
+      f.addEventListener('click', (e) => { const b = e.target.closest('[data-pro]');
+        if (b) { const p = S.produitsCache[b.dataset.pro]; const n = p && ajouterAuDevis(d, p); if (n) { faits.set(p.id, n); b.textContent = `✓ ${n}  +`; b.setAttribute('aria-label', `${p.libelle || p.ref} : ${n} dans la commande, en ajouter`); total(); } return; }
+        if (e.target.closest('[data-oui]')) fin(true); else if (e.target.closest('[data-non]') || e.target === f) fin(false); });
+      document.addEventListener('keydown', echap, true); document.body.appendChild(f);
+    });
+  }
   // 18/12/2026 (demande : « dans l'étape 2 et l'étape 3, je veux voir le prix de base, la remise et le prix après remise ») :
   // base = prix net du catalogue (ou le prix de la ligne libre), remise = écart total avec la base (prix client, promo, remise),
   // net = prix unitaire facturé (P.U. × (1 − remise)).
@@ -2169,6 +2199,7 @@
     if (t.closest('[data-devis-valider]') || t.closest('[data-devis-tarif]') || t.closest('[data-devis-brouillon]')) { const tarif = !!t.closest('[data-devis-tarif]'); const b = t.closest('button'); b.disabled = true; const valider = !!t.closest('[data-devis-valider]');
       const n = app.querySelector('[data-devis-note]'); if (n) d.note = n.value;
       const etEnvoyer = valider && !!t.closest('[data-et-envoyer]');
+      if ((valider || tarif) && !(await proposerArticles(d))) { b.disabled = false; return true; }
       try { const r = await enregistrerDevis(d, valider, etEnvoyer, tarif); S.devis = null; S.route = 'commerce'; ouvrirDoc((r.cmd ? 'commandes:' : 'propositions:') + r.id);
         if (etEnvoyer) { feuilleEnvoi((r.cmd ? 'commandes:' : 'propositions:') + r.id); return true; }
         toast(tarif ? (r.prevenu ? `${r.ref} envoyée à Farid : en attente de tarif.` : `${r.ref} est en attente de tarif, mais le message à Farid n’a pas pu partir : prévenez-le.`) : r.modif ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} modifiée : visible sur le PC.` : valider ? `${r.cmd ? 'Commande' : 'Proposition commerciale'} ${r.ref} validée${r.envoye ? ' et envoyée pour contrôle' : ''} : visible sur le PC.` : `Brouillon ${r.ref} enregistré : à finir sur le PC.`); }
