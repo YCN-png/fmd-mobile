@@ -136,6 +136,10 @@
   // Prix de Farid (27/12/2026, demande de Yacine : « Farid peut mettre tous les prix qu'il veut tant qu'il ne descend pas en dessous de
   // 1,3 de coef. ; sur le PC, tant que le coef. est positif, juste une confirmation en dessous de 1,3 »). Coefficient = vente / achat.
   // Téléphone : jamais sous 1,3. PC (js/erp-prix.js) : confirmation sous 1,3, refus sous 1 (vente à perte). Prix d'achat inconnu : 0.
+  // Objectif de marge (28/12/2026, demande de Yacine : « un mois à 25k de CA doit générer 15K de marge », coefficient 2,5) :
+  // calculé sur l'OBJECTIF de CA HT, jamais sur le CA réalisé. Marge = CA − CA / 2,5 (achats) : 25 000 − 10 000 = 15 000.
+  D.COEF_OBJECTIF = 2.5;
+  D.objectifMarge = (objectifCa) => { const o = Math.max(0, +objectifCa || 0); return D.arrondi(o - o / D.COEF_OBJECTIF); };
   D.COEF_MIN_FARID = 1.3;
   D.prixMinCoef = (revient, coef) => (+revient > 0 ? Math.ceil(+revient * coef * 100 - 1e-6) / 100 : 0);
   // Prix moyen d'achat (23/12/2026, demande de Yacine : « avoir un prix moyen du produit à l'achat, pour que l'inventaire se base

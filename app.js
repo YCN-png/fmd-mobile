@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.406"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.407"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -699,7 +699,7 @@
   function carteVentes(v, margePc) {
     const mois = new Date().toLocaleDateString('fr-FR', { month: 'long' }); const pc = v && v.pc !== null ? v.pc : null;
     return `<section class="or ventes-or" aria-label="Ventes du mois"><h2>Ventes ${/^[aeiouhé]/i.test(mois) ? 'd’' : 'de '}${esc(mois)}</h2><b class="or-gros">${v ? euros(v.ca) : '—'}</b>
-      ${pc !== null ? `<div class="or-barre" role="img" aria-label="${pc} % de l’objectif"><i style="width:${Math.min(100, Math.max(2, pc))}%"></i></div><p><b>${pc} %</b> de l’objectif de ${euros(v.objectif)}</p>` : '<p>Aucun objectif fixé pour ce mois.</p>'}
+      ${pc !== null ? `<div class="or-barre" role="img" aria-label="${pc} % de l’objectif"><i style="width:${Math.min(100, Math.max(2, pc))}%"></i></div><p><b>${pc} %</b> de l’objectif de ${euros(v.objectif)}</p>${margeCachee ? '' : `<p>Objectif de marge : <b>${euros(window.FMDERP.objectifMarge(v.objectif))}</b></p>`}` : '<p>Aucun objectif fixé pour ce mois.</p>'}
       <div class="or-pied"><span><b>${v ? v.nb : 0}</b> commande${v && v.nb > 1 ? 's' : ''}</span>${margeCachee ? '' : `<span>Marge <b>${margePc !== null ? margePc + ' %' : '—'}</b></span>`}${boutonMarge()}</div></section>`;
   }
   function pageAccueil() {
