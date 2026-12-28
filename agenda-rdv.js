@@ -11,6 +11,7 @@
 (function () {
   'use strict';
   const MAGASIN = { lat: 47.487904, lon: -0.546032, nom: 'le magasin FMD', adresse: '3 quai Félix Faure, Angers' };
+  const LIEU_FMD = '3 quai Félix Faure, 49100 Angers'; // rendez-vous au magasin (28/12/2026, demande de Yacine)
   const GEO = 'https://data.geopf.fr/geocodage/search';
   const TUILES = 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
   const ESPACE = 'rendez-vous', MAX_FICHIER = 50 * 1024 * 1024;
@@ -50,6 +51,7 @@
   const adresseTiers = (t) => (t ? [t.adresse, [t.cp, t.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '');
   const cleAdresse = (a) => plat(typeof a === 'string' ? a : [a.adresse, a.cp, a.ville].filter(Boolean).join(' '));
   const POS = (() => { try { return JSON.parse(lire('fmd-positions') || '{}') || {}; } catch { return {}; } })(); // adresse → [lat, lon, approchée] ; 0 = introuvable
+  POS[cleAdresse(LIEU_FMD)] = [MAGASIN.lat, MAGASIN.lon, 0]; // le magasin est déjà situé
   const position = (a) => { const p = POS[cleAdresse(a || '')]; return p ? { lat: p[0], lon: p[1], approche: !!p[2] } : null; };
   const lignesCsv = (texte) => { const l = [], champs = /("(?:[^"]|"")*"|[^,\r\n]*)(,|\r?\n|$)/g; let c = [], m;
     while ((m = champs.exec(texte)) && (m[0] || c.length)) { c.push(m[1].startsWith('"') ? m[1].slice(1, -1).replace(/""/g, '"') : m[1]); if (m[2] !== ',') { l.push(c); c = []; } } return l; };
@@ -197,6 +199,7 @@
       dlg.innerHTML = `<form novalidate><aside class="rv-ap"><div data-ap-logo></div><h2 data-ap-nom></h2><p class="rv-but" data-ap-but></p><div class="rv-date" data-ap-date></div><p class="rv-gris" data-ap-lieu></p></aside>
         <div class="rv-corps"><header><h2>${e ? 'Modifier le rendez-vous' : 'Nouveau rendez-vous'}</h2><button type="button" class="rv-x" data-annuler aria-label="Fermer">×</button></header>
         <section><h3>Avec qui ?</h3><label class="rv-rech">${ic('loupe')}<input name="tiers_nom" maxlength="200" autocomplete="off" aria-label="Entreprise" value="${esc(v.tiers_nom)}" placeholder="${tiers.length ? 'Chercher une entreprise' : 'Nom de l’entreprise'}"></label><div class="rv-choix" data-choix-tiers></div>
+          <div class="rv-champ">Lieu du rendez-vous<div class="rv-puces" role="group" aria-label="Lieu du rendez-vous">${[['client', 'Adresse du client'], ['magasin', 'Magasin FMD'], ['libre', 'Adresse libre']].map(([k, n]) => `<button type="button" data-lieu="${k}">${n}</button>`).join('')}</div></div>
           <label class="rv-champ">Adresse<input name="lieu" maxlength="300" autocomplete="off" value="${esc(v.lieu)}" placeholder="Remplie avec l’adresse de la fiche client"></label></section>
         <section><h3>Pour quoi faire ?</h3><div class="rv-puces" data-buts>${BUTS.map((b) => `<button type="button" data-but="${b}">${b}</button>`).join('')}</div><input name="but" maxlength="300" autocomplete="off" aria-label="But du rendez-vous" value="${esc(v.but)}" placeholder="Ou écrivez le but du rendez-vous">
           ${e ? '' : '<label class="rv-champ" data-devis-l hidden>Devis à présenter<select name="devis"></select></label>'}</section>
@@ -220,6 +223,7 @@
       function apercu() {
         const t = trouver(), nom = c.tiers_nom.value.trim() || c.titre.value.trim(), a = lireDate(c.d1.value, c.h1.value);
         $('[data-ap-logo]').innerHTML = nom ? rond(t, nom, 'geant') : `<span class="rv-rond geant vide">${ic('plus')}</span>`; $('[data-ap-nom]').textContent = nom || 'Choisissez une entreprise'; $('[data-ap-but]').textContent = c.but.value.trim() || 'But à préciser'; $('[data-ap-lieu]').textContent = c.lieu.value.trim();
+        f.querySelectorAll('[data-lieu]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lieu === lieuChoisi()));
         $('[data-ap-date]').innerHTML = Number.isNaN(+a) ? '' : tuileDate(a, c.journee.checked ? null : new Date(+a + duree));
         f.querySelectorAll('[data-but]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.but === c.but.value.trim())); f.querySelectorAll('[data-duree]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.duree * 6e4 === duree));
         const auj = new Date(); auj.setHours(12, 0, 0, 0); const dans = Number.isNaN(+a) ? 0 : Math.round((new Date(a).setHours(12, 0, 0, 0) - auj) / 864e5); const dep = dans >= 0 && dans < 14 ? auj : new Date(+a - 3 * 864e5);
@@ -231,8 +235,17 @@
         z.innerHTML = l.map((t) => `<button type="button" data-tiers="${esc(t.id)}">${rond(t, t.nom)}<span><b>${esc(t.nom)}</b><small>${esc([t.cp, t.ville].filter(Boolean).join(' '))}</small></span></button>`).join(''); z.hidden = !l.length;
       }
       let lieuAuto = v.tiers && v.lieu === adresseTiers(tiers.find((t) => t.id === v.tiers)) ? v.lieu : '';
+      let libre = false; // « Adresse libre » touchée : le champ vide n'est plus rempli avec l'adresse du client
+      const adresseClient = () => adresseTiers(trouver()).slice(0, 300);
+      const lieuChoisi = () => { const l = c.lieu.value.trim(); return libre ? 'libre' : l && plat(l) === plat(LIEU_FMD) ? 'magasin' : !l || l === adresseClient() ? 'client' : 'libre'; };
+      function choisirLieu(k) {
+        const a = adresseClient(); if (k === 'client' && !a) return dire(trouver() ? 'Cette fiche n’a pas d’adresse : écrivez-la dans « Adresse libre ».' : 'Choisissez d’abord une entreprise.');
+        if (k === 'libre' && lieuChoisi() !== 'libre') c.lieu.value = '';
+        dire(''); libre = k === 'libre'; if (k === 'client') { lieuAuto = a; c.lieu.value = a; } else if (k === 'magasin') c.lieu.value = LIEU_FMD;
+        apercu(); if (libre) c.lieu.focus();
+      }
       function client() {
-        const t = trouver(); const auto = t ? adresseTiers(t).slice(0, 300) : ''; if (!c.lieu.value || c.lieu.value === lieuAuto) { lieuAuto = auto; c.lieu.value = auto; }
+        const t = trouver(); const auto = t ? adresseTiers(t).slice(0, 300) : ''; if (!libre && (!c.lieu.value || c.lieu.value === lieuAuto)) { lieuAuto = auto; c.lieu.value = auto; }
         if (c.devis) { const l = t && db ? (db.propositions || []).filter((x) => x.tiers === t.id && ['ouvert', 'signee'].includes(x.etat)).sort((a, b) => String(b.date).localeCompare(String(a.date))) : []; const garde = c.devis.value || v.devis;
           c.devis.innerHTML = `<option value="">Aucun</option>${l.map((x) => `<option value="${esc(x.id)}" ${x.id === garde ? 'selected' : ''}>${esc(x.ref)}, ${euros(ht(x))} HT${x.etat === 'signee' ? ', accepté' : ''}</option>`).join('')}`; $('[data-devis-l]').hidden = !l.length; }
         proposer(); apercu();
@@ -245,6 +258,7 @@
       [c.d2, c.h2].forEach((x) => x.addEventListener('change', () => { const n = lireDate(c.d2.value, c.h2.value) - lireDate(c.d1.value, c.h1.value); if (n > 0) duree = n; apercu(); }));
       f.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; const k = b.dataset;
         if (k.tiers) { const t = tiers.find((x) => x.id === k.tiers); choisi = t.id; c.tiers_nom.value = t.nom; client(); }
+        else if (k.lieu) choisirLieu(k.lieu);
         else if (k.but) { c.but.value = c.but.value.trim() === k.but ? '' : k.but; apercu(); }
         else if (k.jour) { c.d1.value = k.jour; suivre(); const z = $('[data-jours]'), y = z.scrollLeft; apercu(); z.scrollLeft = y; const n = $(`[data-jour="${k.jour}"]`); if (n) n.focus({ preventScroll: true }); }
         else if (k.duree) { duree = +k.duree * 6e4; suivre(); apercu(); }
@@ -260,6 +274,7 @@
         const j = c.journee.checked, a = lireDate(c.d1.value, j ? '00:00' : c.h1.value), b = j ? new Date(+lireDate(c.d2.value, '23:59') + 59999) : lireDate(c.d2.value, c.h2.value);
         if (Number.isNaN(+a) || Number.isNaN(+b)) return dire('Indiquez la date et l’heure.');
         if (b < a) return dire('La fin doit être après le début.');
+        if (libre && !c.lieu.value.trim() && t) { dire('Écrivez l’adresse du rendez-vous, ou choisissez un autre lieu.'); c.lieu.focus(); return; }
         const l = { titre, journee: j, debut: a.toISOString(), fin: b.toISOString(), lieu: c.lieu.value.trim() || null, couleur: c.couleur.value || 'rg', prive: c.prive.checked, proprietaire: c.proprietaire ? c.proprietaire.value : (e ? e.proprietaire : ctx.moi.id), tiers: t ? t.id : null, tiers_nom: nom || null, but: c.but.value.trim() || null };
         if (c.description) l.description = c.description.value.trim() || null;
         if (c.devis && c.devis.value) l.devis = c.devis.value;
@@ -300,7 +315,7 @@
     const tiersDe = (e) => { const db = ctx.crm(); return e && e.tiers && db ? window.FMDERP.tiers(db, e.tiers) || null : null; }; // suit un compte fusionné
     const idTiers = (e) => (tiersDe(e) || {}).id || e.tiers;
     const lieuDe = (e) => { const t = tiersDe(e); return e.lieu || adresseTiers(t); };
-    const posDe = (e) => { const t = tiersDe(e); return (e.lieu && position(e.lieu)) || (t && position(t)) || null; };
+    const posDe = (e) => { const t = tiersDe(e); return e.lieu && e.lieu !== adresseTiers(t).slice(0, 300) ? position(e.lieu) : (t && position(t)) || (e.lieu && position(e.lieu)) || null; }; // autre lieu que la fiche : jamais la position du client à la place
     // Adresse située : le trajet s'ouvre sur la carte, avec les entreprises à voir en route. Sinon Google Maps cherche l'adresse.
     const versGoogle = (l) => `target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(l)}"`;
     const itineraire = (e) => { const l = lieuDe(e); return !l ? '' : posDe(e) ? `<button type="button" class="rv-b" data-aller="${esc(e.id)}">Itinéraire</button>` : `<a class="rv-b" ${versGoogle(l)}>Itinéraire</a>`; };
