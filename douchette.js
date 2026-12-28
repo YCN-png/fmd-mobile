@@ -40,4 +40,19 @@
     el.value = r;
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }, true);
+
+  // 28/12/2026 (demande de Yacine : « à chaque fois que j'ai scanné, remets-moi sur la barre de recherche ») : quand aucun champ
+  // n'est en cours de saisie (on vient de toucher un bouton, une case…), le scan part dans la barre de recherche du document
+  // (attribut data-scan-ici, un seul par écran) au lieu d'être perdu. Jamais pendant une fenêtre ouverte.
+  const enSaisie = (el) => !!el && (el.isContentEditable || /^(TEXTAREA|SELECT|IFRAME)$/.test(el.tagName) || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color)$/.test(el.type)));
+  const visible = (el) => el.getClientRects().length > 0;
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.key.length !== 1 || e.key === ' ') return;
+    if (enSaisie(document.activeElement)) return;
+    const c = document.querySelector('[data-scan-ici]'); if (!c || !visible(c)) return;
+    if ([...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].some(visible)) return;
+    // 1er caractère écrit ici (il remplace l'ancien texte), les suivants arrivent normalement dans le champ
+    e.preventDefault(); c.focus(); c.value = e.key; try { c.setSelectionRange(1, 1); } catch { /* */ }
+    c.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 })();
