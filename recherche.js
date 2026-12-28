@@ -126,13 +126,14 @@
     return ((db && db.tiers) || []).filter((t) => t && (!filtre || filtre(t)) && contientTout(texteTiers(t), m)); };
   R.contacts = (db, q) => { const m = R.mots(q); if (!m.length) return [];
     return ((db && db.contacts) || []).filter((k) => k && contientTout(plat([k.prenom, k.nom, k.email, k.tel, k.poste, ((db.tiers || []).find((t) => t.id === k.tiers) || {}).nom].join(' ')), m)); };
+  // Numéros de série des garanties compris (28/12/2026).
   // Document : n°, réf. client, objet, nom / code du tiers, et les articles des lignes (réf. + description) : chercher
   // « vis 12x40 » trouve aussi les devis et commandes qui en contiennent ; « ruko » trouve les commandes fournisseurs chez RUKO.
   const textesD = new WeakMap();
-  const texteDoc = (db, d) => { const c = textesD.get(d); const cle = `${d.modifie || ''}|${(d.lignes || []).length}`; if (c && c.m === cle) return c.t;
+  const texteDoc = (db, d) => { const c = textesD.get(d); const cle = `${d.modifie || ''}|${(d.lignes || []).length}|${(d.garanties || []).length}`; if (c && c.m === cle) return c.t;
     const t = (db.tiers || []).find((x) => x.id === d.tiers) || {};
     const prods = (d.lignes || []).map((l) => { const p = l.produit && D.produit && Array.isArray(db.produits) ? D.produit(db, l.produit) : null; return `${l.ref || (p && p.ref) || ''} ${l.desc || ''}`; }).join(' ');
-    const x = plat([d.ref, d.ref_client, d.conducteur, d.commande_par, d.objet, d.titre, t.nom, t.alt, t.code_client, t.code_fourn, prods].join(' '));
+    const x = plat([d.ref, d.ref_client, d.conducteur, d.commande_par, d.objet, d.titre, t.nom, t.alt, t.code_client, t.code_fourn, prods, (d.garanties || []).map((g) => g.sn).join(' ')].join(' '));
     textesD.set(d, { m: cle, t: x }); return x; };
   R.texteDocument = (db, d) => (db && d ? texteDoc(db, d) : '');
   R.TYPES_DOCS = [['prop', 'Propositions commerciales', 'propositions'], ['cmd', 'Commandes clients', 'commandes'], ['fact', 'Factures', 'factures'], ['achat', 'Commandes fournisseurs', 'achats']];

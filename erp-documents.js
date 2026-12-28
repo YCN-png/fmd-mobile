@@ -128,12 +128,14 @@
     // 18/12/2026 (demande : « sur le PDF des devis et factures n'affiche pas les remises ») : documents clients = prix unitaire
     // APRÈS remise, sans colonne Remise. Les commandes fournisseurs (achat, litige) gardent la colonne Remise.
     const avecRemise = type === 'achat' || type === 'litige'; const NC = avecRemise ? 7 : 6;
+    // Garantie par numéro de série (28/12/2026). Bon de livraison : seulement si l'article part en une seule fois, sinon on ne sait pas quels numéros partent.
+    const garantiesPdf = (gs) => gs.map((g) => `<div class="gar">N° de série ${esc(g.sn)} · ${esc(D.texteGarantie(d, g))}${g.note ? ` · ${esc(g.note)}` : ''}</div>`).join('');
     const puAff = (l) => (avecRemise ? l.pu : D.arrondi((+l.pu || 0) * (1 - (+l.remise || 0) / 100)));
     const stCmd = (g) => { const h = g.lignes.reduce((s, l) => s + D.htLigne(l), 0); const tv = g.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0);
       return `<tr class="st stc"><td colspan="${NC - 3}">Sous-total commande (${g.lignes.length} ligne${g.lignes.length > 1 ? 's' : ''})</td><td class="nb" colspan="2">HT ${D.euros(h)} · TVA ${D.euros(tv)}</td><td class="nb">${D.euros(h + tv)} TTC</td></tr><tr class="sep"><td colspan="${NC}"></td></tr>`; };
     const corpsTable = groupes.filter((g) => g.lignes.length).map((g) => `${plusieurs ? `<tr class="rub${g.cmd ? ' rubc' : ''}"><td colspan="${NC}">${esc(g.titre)}</td></tr>` : ''}
       ${g.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
-        return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(puAff(l))}</td>${avecRemise ? `<td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td>` : ''}<td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
+        return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}${type === 'cmd' || type === 'fact' ? garantiesPdf(D.garantiesLigne(d, l)) : ''}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(puAff(l))}</td>${avecRemise ? `<td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td>` : ''}<td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
       ${g.cmd ? stCmd(g) : plusieurs ? `<tr class="st"><td colspan="${NC - 1}">Sous-total HT</td><td class="nb">${D.euros(g.lignes.reduce((s, l) => s + D.htLigne(l), 0))}</td></tr>` : ''}`).join('');
     // Détail de la TVA par taux
     const taux = [...new Set(d.lignes.map((l) => l.tva ?? D.TVA))].sort((a, b) => b - a);
@@ -152,7 +154,7 @@
     // Bon de livraison (24/12/2026, js/erp-livraisons.js) : quantités seulement, aucun prix ni TVA.
     const resteBl = type === 'bl' ? d.lignes.reduce((n, l) => n + l.cmd - l.avant - l.qte, 0) : 0;
     const tableBl = type === 'bl' ? `<table class="lignes"><thead><tr><th style="width:52%">Articles</th><th class="nb">Commandé</th><th class="nb">Déjà livré</th><th class="nb">Livré ce jour</th><th class="nb">Reste à livrer</th></tr></thead><tbody>${d.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
-      return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}</td><td class="nb">${D.nombre(l.cmd)}</td><td class="nb">${D.nombre(l.avant)}</td><td class="nb"><b>${D.nombre(l.qte)}</b></td><td class="nb">${D.nombre(D.arrondi(l.cmd - l.avant - l.qte))}</td></tr>`; }).join('')}</tbody></table>` : '';
+      return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${l.qte >= l.cmd ? garantiesPdf(D.garantiesLigne(d, l)) : ''}</td><td class="nb">${D.nombre(l.cmd)}</td><td class="nb">${D.nombre(l.avant)}</td><td class="nb"><b>${D.nombre(l.qte)}</b></td><td class="nb">${D.nombre(D.arrondi(l.cmd - l.avant - l.qte))}</td></tr>`; }).join('')}</tbody></table>` : '';
     const perso = pb ? persoPb : type === 'prop' ? `Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
       : type === 'cmd' ? `Merci pour votre commande${d.expedition ? ` · ${esc(d.expedition)}` : ''}.`
         : type === 'fact' && d.avoir ? `Avoir sur la facture N° ${esc(d.origine_ref || '')} : ce montant vient en déduction de vos prochains règlements ou vous est remboursé.`
@@ -179,7 +181,7 @@ table.lignes{width:100%;border-collapse:collapse;border:1px solid #dcc6b8}thead{
 .lignes th{background:#E2B79D;color:#080808;font-style:italic;font-weight:700;font-size:9.5px;text-align:left;padding:2.2mm 2mm;border-left:1px solid rgba(255,255,255,.55)}
 .lignes td{padding:1.6mm 2mm;border-left:1px solid #eadfd8;vertical-align:top}.lignes tbody tr:not(.rub):not(.st) td{border-bottom:1px solid #f3ebe5}
 .lignes .rub td{font-weight:700;background:#faf3ee;border-top:1px solid #dcc6b8;font-size:9.5px}.lignes .rubc td{background:#080808;color:#F7DAC5;font-size:10.5px;padding:2.4mm 2mm;border-top:none}.lignes .stc td{background:#faf3ee;border-top:1.4px solid #C9987D}.lignes .sep td{height:4mm;border:none;background:#fff}.lignes .st td{font-weight:700;border-top:1px solid #dcc6b8}
-.ref{color:#75655b;font-size:8.5px}.nb{text-align:right;white-space:nowrap}.c{text-align:center}
+.ref{color:#75655b;font-size:8.5px}.gar{font-size:8.5px;color:#4f433b;margin-top:.6mm}.nb{text-align:right;white-space:nowrap}.c{text-align:center}
 .bas{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;margin-top:5mm;padding-top:4mm;border-top:1.4px solid #C9987D}
 table.tva{border-collapse:collapse;font-size:9px}.tva th,.tva td{border:1px solid #dcc6b8;padding:1.4mm 2.4mm}.tva th{background:#faf3ee;font-weight:700;text-align:left}
 .tot{width:70mm;font-size:10.5px}.tot div{display:flex;justify-content:space-between;padding:1.2mm 2mm}.tot .ttc{background:#080808;color:#F7DAC5;border-radius:2mm;font-weight:800;font-size:13px;padding:2.6mm 3mm;margin-top:1mm}

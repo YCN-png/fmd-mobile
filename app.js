@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.411"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.412"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1116,7 +1116,7 @@
       const pills = [base ? `<span class="pastille neutre petite">Prix de base ${euros(base)}</span>` : '', tpt ? `<span class="etat ${tpt[1]}">${tpt[0]}${tp.type === 'reduction' || tp.type === 'hors' ? ` −${pc(tp.remise)}` : ''}</span>` : '', k === 'commandes' && l.tarif === 'demande' ? '<span class="etat bleu">Tarif demandé</span>' : k === 'commandes' && l.tarif === 'fait' ? '<span class="etat vert">Tarif de Farid</span>' : '', l.auto && !p ? `<span class="pastille neutre petite">${esc(l.auto)}</span>` : ''].join('');
       const cases = [['TVA', pc(l.tva ?? 20)], margeCachee ? null : ['P. achat', l.produit || l.pa != null ? euros(pa) : '—'], ['P.U. HT', euros(l.pu)], ['Qté', (+l.qte || 0).toLocaleString('fr-FR')], ['Réduc.', +l.remise ? pc(l.remise) : '—'], ['Total HT', `<b>${euros(htl)}</b>`],
         margeCachee || !(l.produit || l.pa != null) ? null : ['Marge', `<span class="${ml < 0 ? 'moins' : ''}">${euros(ml)}</span>${pa > 0 ? `<i>coef. ${coef(htl, pa * (+l.qte || 0))}</i>` : ''}`]].filter(Boolean);
-      return `<div class="ligne-doc"><div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${p && p.ref ? `<span class="ref-doc">${esc(p.ref)}</span> ` : ''}${esc(l.desc || (p || {}).libelle || '')}</b>${pills ? `<span class="pills-doc">${pills}</span>` : ''}${p && k !== 'factures' ? `<small>Stock physique ${(+p.stock || 0).toLocaleString('fr-FR')}${p.emplacement ? ' · ' + esc(p.emplacement) : ''}</small>` : ''}</span></div>
+      return `<div class="ligne-doc"><div class="ligne-devis">${vignetteLigne(l)}<span class="txt"><b>${p && p.ref ? `<span class="ref-doc">${esc(p.ref)}</span> ` : ''}${esc(l.desc || (p || {}).libelle || '')}</b>${pills ? `<span class="pills-doc">${pills}</span>` : ''}${p && k !== 'factures' ? `<small>Stock physique ${(+p.stock || 0).toLocaleString('fr-FR')}${p.emplacement ? ' · ' + esc(p.emplacement) : ''}</small>` : ''}${k === 'propositions' ? '' : window.FMDERP.garantiesLigne(d, l).map((g) => `<small>N° de série ${esc(g.sn)} · ${esc(window.FMDERP.texteGarantie(d, g))}</small>`).join('')}</span></div>
         <dl class="cases-doc">${cases.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></div>`; };
     const lies = docsLies(k, id);
     const ligneDoc = (x) => { const ex = etatDoc(x.k, x.d); return `<button type="button" class="conv" data-doc-lie="${esc(x.k)}:${esc(x.d.id)}"><span class="ico-doc">${ico(x.k === 'factures' ? 'notes' : 'devis', 20)}</span><span class="txt"><b>${esc(nomType(x.k, x.d))} ${esc(x.d.ref || '')}</b><small>${esc(jour(x.d.date))} · ${euros(htD(x.d))} HT</small></span><span class="etat ${ex[1]}">${esc(ex[0])}</span><span class="droite">›</span></button>`; };

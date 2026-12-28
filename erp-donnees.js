@@ -170,6 +170,20 @@
   D.resteCommande = (c) => D.arrondi((c.lignes || []).reduce((s, l) => s + Math.max(0, D.resteLigne(l)), 0));
   D.livraisonEntamee = (c) => (c.lignes || []).some((l) => D.livreLigne(l) > 0);
   D.livreeEnPartie = (c) => ['validee', 'en_cours'].includes(c.etat) && D.livraisonEntamee(c);
+  // Garantie par numéro de série (28/12/2026, js/erp-garanties.js) : d.garanties sur la commande, copiées sur sa facture.
+  D.cleSerie = (sn) => String(sn || '').replace(/\s+/g, '').toLowerCase();
+  D.memeArticle = (a, b) => (a.produit || b.produit ? a.produit === b.produit : (a.desc || '') === (b.desc || ''));
+  // Garanties d'une ligne : sur la première ligne de l'article seulement s'il est écrit deux fois (g.cmd : facture de fin de mois).
+  // Sur un bon de livraison, l.cmd est une quantité : seul un identifiant (texte) compte.
+  D.garantiesLigne = (d, l) => { const cmd = (x) => (typeof x.cmd === 'string' ? x.cmd : ''); const meme = (x) => D.memeArticle(x, l) && cmd(x) === cmd(l);
+    return (d.lignes || []).find(meme) === l ? (d.garanties || []).filter(meme) : []; };
+  D.debutGarantie = (d, g) => g.debut || (d.etat === 'livree' ? String(d.livraison || d.date || '').slice(0, 10) : '');
+  // Dernier jour couvert : 24 mois depuis le 15/03/2026 = 14/03/2028. Fin de mois ramenée au dernier jour (31/01 + 1 mois = fin février).
+  D.finGarantie = (d, g) => { const x = D.debutGarantie(d, g); if (!x || !(+g.mois > 0)) return ''; const [a, m, j] = x.split('-').map(Number);
+    const dernier = new Date(a, m - 1 + +g.mois + 1, 0, 12).getDate(); return D.iso(new Date(a, m - 1 + +g.mois, j > dernier ? dernier : j - 1, 12)); };
+  D.texteGarantie = (d, g) => { const fin = D.finGarantie(d, g); return fin ? `garantie ${+g.mois} mois, jusqu’au ${D.jour(fin)}` : `garantie ${+g.mois} mois à partir de la livraison`; };
+  // Copie pour la facture : le début connu ce jour-là est figé, un document émis ne change plus.
+  D.garantiesFacture = (c, groupee) => { const l = (c.garanties || []).map((g) => ({ ...g, debut: D.debutGarantie(c, g), ...(groupee ? { cmd: c.id } : {}) })); return l.length ? { garanties: l } : {}; };
   D.etatCommande = (c) => (D.tarifEnAttente(c) ? 'attente_tarif' : c.facturee && c.etat !== 'brouillon' && c.etat !== 'annulee' ? 'facturee' : c.etat);
   // ---------- demande de tarif à Farid (27/12/2026, demande de Yacine) ----------
   // Commande pas saisie par Farid : on coche des articles (l.tarif = 'choisi'). À la validation elle part à Farid (l.tarif = 'demande',
