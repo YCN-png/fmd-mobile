@@ -706,6 +706,8 @@
     (db.tiers || []).forEach((t) => {
       if (!t.client && !t.prospect) return;
       if (D.estParticulier(t)) { if (!t.client || t.prospect) { t.client = true; t.prospect = false; D.toucher(t); n++; } return; }
+      // Particulier inscrit sur la boutique : client dès l'inscription (Yacine, 29/12/2026). Un FMD pas encore à jour le remet en prospect : corrigé une fois par jour au plus, pour ne pas s'écrire sans fin.
+      if (t.compte_site && !avec.has(t.id)) { if (!t.client && !(Date.now() - Date.parse(t.modifie || 0) < 86400000)) { t.client = true; t.prospect = false; D.toucher(t); n++; } return; }
       const cli = avec.has(t.id);
       if (!!t.client === cli && !!t.prospect === !cli) return;
       t.client = cli; t.prospect = !cli; if (cli && t.statut_prospect !== 'fait') t.statut_prospect = 'fait';
