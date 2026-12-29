@@ -741,6 +741,16 @@
   const livreDe = (doc, id) => (doc.lignes || []).filter((l) => l.produit === id && l.livre).reduce((a, l) => a + D.livreLigne(l), 0); // déjà parti : plus réservé
   D.stockReserve = (db, id) => (db.commandes || []).filter((c) => !D.estTest(c) && ['brouillon', 'validee', 'en_cours'].includes(c.etat)).reduce((s, c) => s + qteDe(c, id) - livreDe(c, id), 0);
   D.stockAttendu = (db, id) => (db.achats || []).filter((a) => ['commande', 'ar_recu', 'recue_partiel'].includes(a.etat)).reduce((s, a) => s + (a.lignes || []).filter((l) => l.produit === id).reduce((x, l) => x + l.qte - (l.recu || 0), 0), 0);
+  // Rayons du magasin où l'article est rangé (29/12/2026, demande de Yacine : « sur les fiches produits ajoute le rayon ») : ceux de
+  // l'inventaire (p.emplacements3d, écrit à la fin de l'inventaire). Les noms du plan 3D d'origine (A1, C2… un seul chiffre) sont
+  // ignorés : ils avaient été attribués automatiquement, l'article n'y est pas vraiment.
+  D.rayonsMagasin = (p) => {
+    const m = new Map();
+    ((p && p.emplacements3d) || []).forEach((e) => { const r = String((e && e.rayon) || '').trim(); if (!r || /^[A-Z]\d$/i.test(r)) return;
+      if (!m.has(r)) m.set(r, new Set()); m.get(r).add(+e.niveau || 1); });
+    return [...m].sort((a, b) => a[0].localeCompare(b[0], 'fr', { numeric: true })).map(([rayon, s]) => { const etages = [...s].sort((a, b) => a - b);
+      return { rayon, etages, texte: `${rayon} · étage${etages.length > 1 ? 's' : ''} ${etages.join(', ')}` }; });
+  };
   D.stockVirtuel = (db, p) => (+p.stock || 0) - D.stockReserve(db, p.id) + D.stockAttendu(db, p.id);
   // Commande au fournisseur depuis une commande client (24/12/2026, js/erp-commande-fournisseur.js) : l.cf = { id, tiers, recu }.
   // Mis de côté = reçu pour une commande client et pas encore livré ; « sauf » = commande à ne pas compter. Partagé avec FMD Mobile.

@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.424"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.427"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1742,7 +1742,7 @@
     return `<header class="entete cat-fiche-tete"><div style="display:flex;align-items:flex-end;gap:12px;min-width:0">${retour}<div style="min-width:0"><small>Catalogue · ${esc(p.ref || '')}</small><h1>${esc(p.libelle || p.ref)}</h1></div></div></header>
       <div class="cat-fiche"><div class="cat-col">
         <section class="widget cat-visuel"><div class="visuel">${imageProduit(p, 260)}</div>${blocPhoto(p)}
-          <div class="pastilles"><span class="pastille cat-etat ${etatStock[0]}">${esc(etatStock[1])}</span>${p.en_vente === false ? '<span class="pastille neutre">Hors vente</span>' : ''}${p.marque ? `<span class="pastille neutre">${esc(p.marque)}</span>` : ''}</div>
+          <div class="pastilles"><span class="pastille cat-etat ${etatStock[0]}">${esc(etatStock[1])}</span>${FD().rayonsMagasin(p).map((r) => `<span class="pastille" data-rayon-magasin>Rayon ${esc(r.texte)}</span>`).join('')}${p.en_vente === false ? '<span class="pastille neutre">Hors vente</span>' : ''}${p.marque ? `<span class="pastille neutre">${esc(p.marque)}</span>` : ''}</div>
           <p class="cat-ids">${esc([p.ref && 'Réf. ' + p.ref, p.code_barres && 'Code-barres ' + p.code_barres].filter(Boolean).join(' · '))}</p></section>
         <section class="widget chaud cat-prix"><div class="tete"><h2>Prix</h2>${boutonMarge()}</div>
           ${ligne('Prix net HT', euros(net))}${promoActive(p) ? ligne('Prix promo HT', euros(+p.prix_promo) + (p.promo_au ? ` <small>jusqu’au ${new Date(p.promo_au + 'T12:00:00').toLocaleDateString('fr-FR')}</small>` : '')) : ''}${ligne('Prix TTC', euros(net * 1.2))}${FD().boitageVente(p) ? ligne('Boîtage de vente', `${esc(texteBoitage(p))} <small>stock à l’unité</small>`) : ''}
