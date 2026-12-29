@@ -624,6 +624,27 @@
       statut: !max ? (echues.length ? 'retard' : 'sans') : total > max ? 'depasse' : pct >= SEUIL_PROCHE ? 'proche' : echues.length ? 'retard' : 'ok' };
   };
   D.toucher = (o) => { o.modifie = D.maintenant(); };
+
+  // ---------- fournisseurs et marques : un seul nom (29/12/2026, demande de Yacine : « DL Chemicals ou Fischer sont 2 fois ») ----------
+  // La liste « Fournisseur » d'une fiche réunit les comptes fournisseurs et les marques des articles : « FISCHER » et « Fischer »,
+  // « EDMA S.A.S » et « EDMA » s'y suivaient. Même nom = mêmes mots sans majuscules, accents, ponctuation ni forme juridique.
+  const FORMES_FOURN = new Set('sarl sas sasu sa eurl nv bv srl spa ltd gmbh kg co ag'.split(' '));
+  D.cleFourn = (nom) => { const l = String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\./g, '').split(/[^a-z0-9]+/).filter(Boolean);
+    const u = l.filter((m) => !FORMES_FOURN.has(m)); return (u.length ? u : l).join(' '); };
+  // Compte fournisseur portant déjà ce nom (nom, nom alternatif, ou ancien nom d'un compte fusionné), sinon null.
+  D.fournisseurConnu = (db, nom, sauf) => { const k = D.cleFourn(nom); if (!k) return null; const l = (db.tiers || []).filter((t) => t && t.fournisseur && t.id !== sauf);
+    const t = l.find((x) => D.cleFourn(x.nom) === k) || l.find((x) => D.cleFourn(x.alt) === k); if (t) return t;
+    const f = (db.fusions || []).find((x) => x && !x.annulee && x.source && x.source.fournisseur && D.cleFourn(x.source.nom) === k);
+    const g = f && D.tiers(db, f.dans); return g && g.fournisseur && g.id !== sauf ? g : null; };
+  // { liste : un nom par fournisseur, trouver(saisie) : le nom déjà utilisé, ou la saisie si elle est nouvelle }
+  D.marquesConnues = (db) => { const n = new Map(); (db.produits || []).forEach((p) => { const m = p && String(p.marque || '').trim(); if (m) n.set(m, (n.get(m) || 0) + 1); });
+    const par = new Map(); [...n].sort((a, b) => b[1] - a[1]).forEach(([m]) => { const k = D.cleFourn(m); if (k && !par.has(k)) par.set(k, m); }); // l'écriture la plus fréquente gagne
+    const marques = [...par]; const noms = new Map(par);
+    const proche = (k) => { const x = k.length >= 3 && marques.find(([b]) => b.length >= 3 && (b.startsWith(k + ' ') || k.startsWith(b + ' '))); return x ? x[1] : ''; }; // « HECO » et « HECO-Schrauben »
+    (db.tiers || []).forEach((t) => { if (!t || !t.fournisseur || !t.nom) return; const ks = [t.nom, t.alt].map(D.cleFourn).filter(Boolean);
+      const nom = ks.map((k) => par.get(k)).find(Boolean) || proche(D.cleFourn(t.nom)) || t.nom; ks.forEach((k) => { if (!noms.has(k)) noms.set(k, nom); }); });
+    (db.fusions || []).forEach((f) => { if (!f || f.annulee || !f.source || !f.source.fournisseur) return; const g = D.tiers(db, f.dans); const k = D.cleFourn(f.source.nom); const nom = g && noms.get(D.cleFourn(g.nom)); if (k && nom && !noms.has(k)) noms.set(k, nom); });
+    return { liste: [...new Set(noms.values())].sort((a, b) => a.localeCompare(b, 'fr')), trouver: (s) => { const x = String(s || '').trim(); return noms.get(D.cleFourn(x)) || x; } }; };
   // Le client accepte une proposition (fiche du CRM, dossier de rendez-vous, FMD Mobile) : un prospect devient client.
   D.signerProposition = (db, d) => {
     d.etat = 'signee'; D.evt(db, `Proposition ${d.ref} signée`, { tiers: d.tiers, objet: { type: 'prop', id: d.id } });
