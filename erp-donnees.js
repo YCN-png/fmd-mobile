@@ -746,7 +746,7 @@
   // Site de vendeur ou fiche sans marque : rien à comparer ici, la marque est contrôlée avant le dépôt (robot « proposer-fiches »).
   const SITES_MARQUE = [[/(^|\.)kapriol\.com$/, /kapriol/], [/(^|\.)ruko\.de$/, /ruko/], [/(^|\.)diager\.com$/, /diager/], [/(^|\.)first-plast\.fr$/, /first/], [/(^|\.)medid\.es$/, /medid/],
     [/(^|\.)rhodius-abrasives\.com$/, /rhodius/], [/(^|\.)dl-chem\.com$/, /^dl/], [/(^|\.)aexalt\.net$/, /aexalt/], [/(^|\.)kstools\.fr$/, /^ks/], [/(^|\.)rothenberger\.com$/, /rothenberger/],
-    [/(^|\.)(fischer\.(fr|group)|upat\.com)$/, /fischer|upat/], [/(^|\.)aspenpumps\.com$/, /aspen|xtra|advanced|javac|bigfoot/], [/(^|\.)xenum\.com$/, /xenum/], [/(^|\.)salola\.fr$/, /salola/],
+    [/(^|\.)(fischer\.(fr|group)|upat\.com)$/, /fischer|upat/], [/(^|\.)aspenpumps\.com$/, /aspen|xtra|advanced|javac|bigfoot|2emme/], [/(^|\.)xenum\.com$/, /xenum/], [/(^|\.)salola\.fr$/, /salola/],
     [/(^|\.)heco-schrauben\./, /heco/], [/(^|\.)indexfix\.com$/, /index/], [/(^|\.)uniortools\.com$/, /unior/]];
   D.photoAutreMarque = (p, x) => {
     const m = String((p && p.marque) || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, ''); if (!m || !x) return false;
