@@ -35,11 +35,14 @@
   const enDataUrl = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url); const b = await r.blob(); return new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); };
   D.ressourcesDocs = async () => {
     if (ressources) return ressources;
-    const r = { logo: '', police: '' };
+    const r = { logo: '', police: '', titre: '', bandeau: '' };
     // Logo des PDF FMD (21 nov. 2026, fourni par l'utilisateur : symbole + « FMD » rose gold 3D) ; pas pour FM'RENOV.
     try { r.logo = await enDataUrl('assets/logos/apercus/FMD-logo-rose-gold-3d.png'); } catch {
       try { r.logo = await enDataUrl('assets/logos/apercus/FMD-lettrage-rose-gold-transparent.png'); } catch { /* sans logo : lettrage texte */ } }
     try { r.police = await enDataUrl('assets/polices/Montserrat-latin-1.woff2'); } catch { /* police du système */ }
+    // 29/12/2026 : bandeau noir et police des titres de la fiche technique (outils/catalogue/bandeau-documents.js).
+    try { r.titre = await enDataUrl('assets/polices/MontserratAlternates-latin-7.woff2'); } catch { /* titres en Montserrat */ }
+    try { r.bandeau = await enDataUrl('assets/logos/documents-bandeau.jpg'); } catch { /* bandeau uni, lettrage FMD */ }
     ressources = r; return r;
   };
 
@@ -77,9 +80,10 @@
   };
 
   // ---------- HTML du document (PDF A4) ----------
-  // Mise en page demandée le 10 nov. (exemple « Le petit potager ») : logo + coordonnées en haut à gauche, cadre client
-  // arrondi à droite, « À Angers, le … », titre centré, tableau à colonnes avec rubriques et sous-totaux, détail de TVA,
-  // totaux à droite, phrase personnalisée, pied avec le site et les mentions. Couleurs FMD : noir + rose gold.
+  // 29/12/2026 (demande : « je veux que les devis et tout ressemblent à ça ») : même allure que la fiche technique de la boutique
+  // (infra/vps/boutique/site-v4/public/fiche-technique.css). Bandeau noir et n° dans la pastille blanche, cadre arrondi du client,
+  // titre et informations à droite, bloc crème avec nos adresses, tableau aux filets fins, même pied de page.
+  // Le même document existe à la main pour la boutique (site-v4/pdf.mjs) : changer les deux ensemble.
   const UNITE = (l) => (/bo[iî]te|lot|coffret|couronne|ensemble/i.test(l.desc) ? 'u.' : /\b(m|mètre)\b/i.test(l.desc) && /× ?1 ?m\b/.test(l.desc) ? 'm' : 'u.');
   D.htmlDoc = (db, type, d, res = {}) => {
     // FM'PAREBRISE (10/12/2026, demande : « sur les factures et devis garde toujours l'adresse de l'entreprise à 23 rue
@@ -143,12 +147,12 @@
     const detailTva = `<table class="tva"><tr><th>Détails TVA</th>${taux.map((x) => `<th class="nb">${D.nombre(x)} %</th>`).join('')}<th class="nb">Total</th></tr>
       <tr><td>Base HT</td>${taux.map((x) => `<td class="nb">${D.euros(base(x))}</td>`).join('')}<td class="nb">${D.euros(ht)}</td></tr>
       <tr><td>Montant TVA</td>${taux.map((x) => `<td class="nb">${D.euros(base(x) * x / 100)}</td>`).join('')}<td class="nb">${D.euros(tva)}</td></tr></table>`;
-    const sousTitre = pb ? [`Véhicule immatriculé ${pb.immat || '—'}`, type === 'prop' ? `Valable jusqu’au ${D.jour(d.fin)}` : `Échéance : ${D.jour(d.echeance)}`].join(' · ') : (type === 'prop' ? [d.ref_client && `Chantier / référence : ${d.ref_client}`, D.personnesDoc(d), `Valable jusqu’au ${D.jour(d.fin)}`].filter(Boolean).join(' · ')
-      : type === 'cmd' ? [d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), d.livraison && `Livraison prévue le ${D.jour(d.livraison)}`].filter(Boolean).join(' · ')
-        : type === 'fact' ? [parCommande && `Facture récapitulative de ${d.commandes.length} commande${d.commandes.length > 1 ? 's' : ''} (du ${D.jour(d.commandes[0].date)} au ${D.jour(d.commandes[d.commandes.length - 1].date)})`, d.avoir && `Sur la facture N° ${d.origine_ref || ''}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), !d.avoir && `Échéance : ${D.jour(d.echeance)}`].filter(Boolean).join(' · ')
-          : type === 'bl' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d)].filter(Boolean).join(' · ')
-          : type === 'litige' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.ar_num && `Votre AR : ${d.ar_num}`].filter(Boolean).join(' · ')
-          : [d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.livraison && `Livraison souhaitée le ${D.jour(d.livraison)}`].filter(Boolean).join(' · '));
+    const infosDoc = (pb ? [`Véhicule immatriculé ${pb.immat || '—'}`, type === 'prop' ? `Valable jusqu’au ${D.jour(d.fin)}` : `Échéance : ${D.jour(d.echeance)}`] : (type === 'prop' ? [d.ref_client && `Chantier / référence : ${d.ref_client}`, D.personnesDoc(d), `Valable jusqu’au ${D.jour(d.fin)}`].filter(Boolean)
+      : type === 'cmd' ? [d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), d.livraison && `Livraison prévue le ${D.jour(d.livraison)}`].filter(Boolean)
+        : type === 'fact' ? [parCommande && `Facture récapitulative de ${d.commandes.length} commande${d.commandes.length > 1 ? 's' : ''} (du ${D.jour(d.commandes[0].date)} au ${D.jour(d.commandes[d.commandes.length - 1].date)})`, d.avoir && `Sur la facture N° ${d.origine_ref || ''}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d), !d.avoir && `Échéance : ${D.jour(d.echeance)}`].filter(Boolean)
+          : type === 'bl' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_client && `Votre référence : ${d.ref_client}`, D.personnesDoc(d)].filter(Boolean)
+          : type === 'litige' ? [`Commande N° ${d.commande_ref} du ${D.jour(d.commande_date)}`, d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.ar_num && `Votre AR : ${d.ar_num}`].filter(Boolean)
+          : [d.ref_fourn && `Votre référence : ${d.ref_fourn}`, d.livraison && `Livraison souhaitée le ${D.jour(d.livraison)}`].filter(Boolean))).flatMap((x) => String(x).split(/ · (?=Conducteur de travaux :|Commandé par :)/)).map((x) => /^(Valable jusqu’au|Livraison prévue le|Livraison souhaitée le) (.+)$/.exec(x) || /^(.+?) : (.+)$/.exec(x) || [x, '', x]);
     const persoPb = pb ? (type === 'prop' ? `Devis pour le remplacement ${/^[aeiouyéè]/i.test(pb.vitrage || 'pare') ? 'de l’' : 'du '}${esc((pb.vitrage || 'pare-brise').toLowerCase())} du véhicule ${esc(pb.immat || '')}. ${pb.payeur === 'assurance' ? `Pris en charge par ${esc(pb.assurance || 'votre assurance')} selon votre contrat${frPb ? ` : franchise de ${D.euros(frPb)} à votre charge` : ''}. ` : ''}Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
       : d.payee ? `Facture acquittée le ${D.jour(d.paiement)} : merci pour votre confiance.` : pb.payeur === 'assurance' ? `Intervention sur le véhicule ${esc(pb.immat || '')} : ${D.euros(D.arrondi(ttc - frPb))} réglés directement par ${esc(pb.assurance || 'votre assurance')}${frPb ? `, franchise de ${D.euros(frPb)} à régler par vous` : ''}.` : `Intervention sur le véhicule ${esc(pb.immat || '')} : règlement à réception, au plus tard le ${D.jour(d.echeance)}.`) : '';
     // Bon de livraison (24/12/2026, js/erp-livraisons.js) : quantités seulement, aucun prix ni TVA.
@@ -163,59 +167,65 @@
           : type === 'litige' ? `Les articles ci-dessus, facturés ou commandés sur la commande ${esc(d.commande_ref)}, ne nous ont pas été livrés (${esc(d.motif || 'articles manquants')}). Merci de nous les livrer au ${esc(D.BOUTIQUE.adresse)}, ${esc(D.BOUTIQUE.ville)}, ou de nous adresser un avoir du montant correspondant, et de nous confirmer la suite donnée à cette réclamation.`
           : `Merci de nous livrer au ${esc(D.BOUTIQUE.adresse)}, ${esc(D.BOUTIQUE.ville)}${d.livraison ? ` pour le ${D.jour(d.livraison)}` : ''} et de nous retourner un accusé de réception de commande.`;
     const mentions = [S.forme, S.capital && `capital de ${S.capital}`, S.siret && `SIRET ${S.siret}`, S.naf && `NAF ${S.naf}`, S.tva_intra && `TVA intracom. ${S.tva_intra}`].filter(Boolean).join(' · ');
+    const coord = pb ? `<div><b>${esc(S.nom)} · FM’PAREBRISE, bris de glace</b>${esc(S.adresse)}, ${esc(S.ville)}</div><div><b>Nous contacter</b>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>`
+      : `<div><b>${esc(S.nom)}</b>${esc(S.activite)}<br>${esc(S.adresse)}<br>${esc(S.ville)}</div><div class="agence"><b>Notre Agence à Angers</b>${esc(D.BOUTIQUE.adresse.replace(/^3 quai/, '3 Quai'))}, ${esc(D.BOUTIQUE.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>`;
+    // En haut et en bas de chaque page imprimée : la place du filet et du pied (thead et tfoot du cadre, répétés par Chromium).
     return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(titre)} ${esc(d.ref)}</title><style>
-${res.police ? `@font-face{font-family:'Montserrat';src:url(${res.police}) format('woff2');font-weight:100 900}` : ''}
-@page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0}body{font:10px/1.45 Montserrat,Arial,sans-serif;color:#080808;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.page{padding:12mm 14mm 34mm;min-height:297mm;position:relative}
+${res.police ? `@font-face{font-family:'Montserrat';src:url(${res.police}) format('woff2');font-weight:100 900}` : ''}${res.titre ? `@font-face{font-family:'Montserrat Alternates';src:url(${res.titre}) format('woff2');font-weight:700}` : ''}
+@page{size:A4;margin:0}*{box-sizing:border-box}html,body{margin:0}body{font:10px/1.42 Montserrat,Arial,sans-serif;color:#080808;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cadre{width:100%;border-collapse:collapse}.cadre>*>tr>td{padding:0}.esp-h{height:12mm}.esp-b{height:24mm}.lignes thead{display:table-header-group}.lignes tr{page-break-inside:avoid}
+.page{padding:0 14mm;position:relative}
 .filet{position:fixed;top:0;left:0;right:0;height:2mm;background:linear-gradient(90deg,#F7DAC5,#EAC2A9 24%,#C9987D 48%,#A3735C 78%,#6F4A3C)}
-.haut{display:flex;justify-content:space-between;align-items:flex-start;gap:10mm}
-.emet img{height:17mm;display:block;margin:-1mm 0 2mm -1.5mm}.emet .lettrage{font-size:28px;font-weight:800;color:#A3735C;letter-spacing:.06em}
-.emet b{font-size:13px}.emet .act{color:#A3735C;font-size:8.5px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;margin-bottom:1.5mm}
-.agence{margin-top:2.5mm;border:1.4px solid #C9987D;border-radius:3mm;padding:2mm 3mm;font-size:9px;line-height:1.4;max-width:70mm}.agence b{display:block;color:#A3735C;font-size:9.5px;letter-spacing:.04em}
-.client{width:84mm;border:1.4px solid #C9987D;border-radius:5mm;padding:4mm 5mm;min-height:32mm;margin-top:14mm;display:flex;gap:4mm;align-items:flex-start}
-.client img{width:14mm;height:14mm;object-fit:contain;border-radius:2mm;flex:none}.client b{font-size:11.5px}
-.lieu{text-align:right;margin-top:5mm;font-style:italic;color:#4f433b}
-h1{text-align:center;font-size:21px;margin:7mm 0 1mm;font-weight:800}h1 span{color:#A3735C}
-.sous{text-align:center;color:#4f433b;margin-bottom:6mm}
-table.lignes{width:100%;border-collapse:collapse;border:1px solid #dcc6b8}thead{display:table-header-group}tr{page-break-inside:avoid}
-.lignes th{background:#E2B79D;color:#080808;font-style:italic;font-weight:700;font-size:9.5px;text-align:left;padding:2.2mm 2mm;border-left:1px solid rgba(255,255,255,.55)}
-.lignes td{padding:1.6mm 2mm;border-left:1px solid #eadfd8;vertical-align:top}.lignes tbody tr:not(.rub):not(.st) td{border-bottom:1px solid #f3ebe5}
-.lignes .rub td{font-weight:700;background:#faf3ee;border-top:1px solid #dcc6b8;font-size:9.5px}.lignes .rubc td{background:#080808;color:#F7DAC5;font-size:10.5px;padding:2.4mm 2mm;border-top:none}.lignes .stc td{background:#faf3ee;border-top:1.4px solid #C9987D}.lignes .sep td{height:4mm;border:none;background:#fff}.lignes .st td{font-weight:700;border-top:1px solid #dcc6b8}
-.ref{color:#75655b;font-size:8.5px}.gar{font-size:8.5px;color:#4f433b;margin-top:.6mm}.nb{text-align:right;white-space:nowrap}.c{text-align:center}
-.bas{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;margin-top:5mm;padding-top:4mm;border-top:1.4px solid #C9987D}
-table.tva{border-collapse:collapse;font-size:9px}.tva th,.tva td{border:1px solid #dcc6b8;padding:1.4mm 2.4mm}.tva th{background:#faf3ee;font-weight:700;text-align:left}
-.tot{width:70mm;font-size:10.5px}.tot div{display:flex;justify-content:space-between;padding:1.2mm 2mm}.tot .ttc{background:#080808;color:#F7DAC5;border-radius:2mm;font-weight:800;font-size:13px;padding:2.6mm 3mm;margin-top:1mm}
-.perso{text-align:center;color:#A3735C;font-weight:700;margin:7mm 8mm 0;font-size:10px}
-.accord{margin-top:7mm;border:1px dashed #C9987D;border-radius:3mm;padding:4mm;height:30mm;display:flex;justify-content:space-between;font-size:9.5px}
-.legal{margin-top:5mm;font-size:8.5px;color:#4f433b}
-.paye{display:inline-block;border:2px solid #2f7a4d;color:#2f7a4d;font-weight:800;letter-spacing:.14em;text-transform:uppercase;padding:2mm 5mm;border-radius:2mm;transform:rotate(-4deg);margin-top:5mm}
-.note{margin-top:5mm;font-size:9.5px}
+h1,h2,.genre,.lettrage{font-family:'Montserrat Alternates',Montserrat,sans-serif;font-weight:700;letter-spacing:-.03em}
+.bandeau{position:relative;height:24.2mm;margin:-12mm -14mm 5.5mm;background:#080808;color:#F4ECE6}.bandeau img{position:absolute;left:0;top:0;width:210mm;height:24.2mm;display:block}
+.lettrage{position:absolute;left:14mm;top:5mm;font-size:30px;color:#EAC2A9}.genre{position:absolute;left:58mm;top:8.6mm;font-size:17.3px;line-height:6mm;color:#EAC2A9}
+.no{position:absolute;right:14mm;top:5.5mm;height:12mm;min-width:32mm;padding:0 5mm;border-radius:6mm;background:#fff;color:#080808;font-weight:700;font-size:13px;line-height:12mm;text-align:center;white-space:nowrap}
+.haut{display:flex;gap:8mm;align-items:stretch}.haut>div{min-width:0}
+.client{flex:none;width:82mm;min-height:34mm;border:.3mm solid #E9DDD5;border-radius:7mm;padding:5mm 6mm;display:flex;gap:4mm;align-items:center;font-size:11px;line-height:1.5}
+.client img{width:17mm;height:17mm;object-fit:contain;flex:none}.client b{font-size:13.5px;line-height:1.25}
+.titre{flex:1}h1{margin:0 0 2.5mm;font-size:24px;line-height:1.06}h1 span{white-space:nowrap}
+.info{display:flex;gap:3mm;padding:1mm 0;border-bottom:.2mm solid #E9DDD5;font-size:11px}.info span{flex:none;width:37mm;color:#5E524B}.info b{min-width:0;overflow-wrap:anywhere}
+.societe{display:flex;gap:8mm;margin-top:4.5mm;padding:3mm 6mm;border-radius:6mm;background:#FAF3EE;color:#3B332E;font-size:10px}.societe>div{flex:1}.societe b{display:block;color:#080808;font-size:11px}
+h2{margin:5mm 0 2mm;font-size:17px;line-height:1.1}
+table.lignes{width:100%;border-collapse:separate;border-spacing:0;font-size:10.5px}
+.lignes th{background:#F0DCCF;font-weight:700;text-align:left;padding:1.8mm 2mm;font-size:10.5px}.lignes th:first-child{border-radius:2.4mm 0 0 2.4mm}.lignes th:last-child{border-radius:0 2.4mm 2.4mm 0}.lignes th.nb{text-align:right}.lignes th.c{text-align:center}
+.lignes td{padding:1.4mm 2mm;border-bottom:.2mm solid #E9DDD5;vertical-align:top}.lignes td:last-child{font-weight:700}
+.lignes .rub td{padding-top:2.4mm;font-weight:700;font-size:11px}.lignes .rubc td{background:#080808;color:#F7DAC5;font-size:11px;padding:2.4mm 3mm;border:0;border-radius:2.4mm}.lignes .st td{font-weight:700;color:#5E524B}.lignes .st td:last-child{color:#080808}.lignes .stc td{background:#FAF3EE;color:#080808}.lignes .sep td{height:4mm;padding:0;border:0}
+.ref{color:#5E524B;font-size:9.5px}.gar{font-size:9px;color:#5E524B;margin-top:.6mm}.nb{text-align:right;white-space:nowrap}.c{text-align:center}
+.bas{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;margin-top:4.5mm;page-break-inside:avoid}
+table.tva{border-collapse:collapse;font-size:9.5px}.tva th,.tva td{padding:1.5mm 2.6mm;border-bottom:.2mm solid #E9DDD5}.tva th{font-weight:700;text-align:left}.tva th.nb{text-align:right}.tva td:first-child{color:#5E524B}
+.tot{width:76mm;font-size:11px}.tot div{display:flex;justify-content:space-between;padding:1.4mm 5mm}.tot .ttc{background:#080808;color:#F7DAC5;border-radius:6mm;font-weight:700;font-size:15px;padding:3mm 5mm;margin-bottom:1mm}
+.perso{margin:4mm 0 0;font-weight:700;font-size:11px}
+.accord{margin-top:3.5mm;border-radius:6mm;background:#FAF3EE;padding:4mm 6mm;height:28mm;display:flex;justify-content:space-between;font-size:10px;page-break-inside:avoid}.accord b{font-size:11px}
+.legal{margin-top:3mm;font-size:9px;color:#5E524B}
+.paye{display:inline-block;border-radius:6mm;background:#2f7a4d;color:#fff;font-weight:700;font-size:12px;padding:2.4mm 6mm;margin-top:2mm}
+.note{margin-top:4mm;font-size:10.5px}
 .filigrane{position:fixed;top:118mm;left:0;right:0;text-align:center;font-size:88px;font-weight:800;color:rgba(163,115,92,.12);transform:rotate(-24deg)}
-.pied{position:fixed;left:14mm;right:14mm;bottom:8mm;font-size:8.5px;color:#4f433b;border-top:1px solid #eadfd8;padding-top:3mm}
-.pied .site{font-size:17px;font-weight:800;color:#A3735C;letter-spacing:.01em;margin-bottom:.8mm}
-.pb-bandeau{margin:4mm 0 0;display:flex;gap:6mm;align-items:stretch;background:#080808;border-radius:5mm;padding:3.5mm 6mm;color:#F7DAC5}
+.pied{position:fixed;left:14mm;right:14mm;bottom:8mm;display:flex;justify-content:space-between;align-items:center;gap:8mm;font-size:9px;color:#5E524B;border-top:.3mm solid #DCC6B8;padding-top:3mm;background:#fff}.pied b{display:block;color:#080808}.pied .site{text-align:right;white-space:nowrap}
+.pb-bandeau{margin:3mm 0 0;display:flex;gap:6mm;align-items:stretch;background:#080808;border-radius:6mm;padding:3.5mm 6mm;color:#F7DAC5}
 .pb-plaque-zone{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5mm;background:linear-gradient(135deg,#F7DAC5,#C9987D 55%,#A3735C);border-radius:4mm;padding:3mm 4mm}
 .pb-plaque-zone svg{width:70mm;height:auto;display:block;filter:drop-shadow(0 1mm 1.5mm rgba(0,0,0,.35))}.plaque-txt{font-size:30px;font-weight:800;background:#fff;color:#080808;border:3px solid #080808;border-radius:3mm;padding:2mm 6mm;letter-spacing:.06em}
 .pb-veh{font-size:12px;font-weight:800;letter-spacing:.12em;color:#080808}
 .pb-infos{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:2.5mm 5mm;align-content:center}.pb-infos span{display:block;font-size:7.5px;letter-spacing:.14em;text-transform:uppercase;color:#C9987D}.pb-infos b{font-size:11px;color:#fff}
-.pb-infos b{word-break:break-all}.pb-doc{padding-bottom:30mm}.pb-doc .client{margin-top:6mm;min-height:26mm}.pb-doc .lieu{margin-top:3mm}.pb-doc h1{margin-top:5mm}.pb-doc .sous{margin-bottom:4mm}.pb-sinistre{margin:2.5mm 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:2mm 5mm;border:1px solid #E7C9B5;border-radius:4mm;padding:2.5mm 6mm;background:#FBF3EE}.pb-sinistre span{display:block;font-size:7.5px;letter-spacing:.14em;text-transform:uppercase;color:#6F4A3C}.pb-sinistre b{font-size:11px;color:#080808}
-.tot .part{color:#2f7a4d;font-weight:700}.tot .fr{font-weight:800;border-top:1px dashed #C9987D;margin-top:1mm}
-</style></head><body><div class="filet"></div><div class="page${pb ? ' pb-doc' : ''}">
+.pb-infos b{word-break:break-all}.pb-doc h1{font-size:20px;margin-bottom:1.5mm}.pb-doc .client{min-height:24mm;padding:3mm 6mm}.pb-doc .bandeau{margin-bottom:4mm}.pb-doc .societe{margin-top:3mm;padding:2.5mm 6mm}.pb-doc h2{margin:3mm 0 1.5mm}.pb-doc .bas{margin-top:3mm}.pb-doc .perso{margin-top:2.5mm;font-size:10px}.pb-doc .accord{height:24mm;margin-top:2.5mm;padding:3mm 6mm}.pb-sinistre{margin:2.5mm 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:2mm 5mm;border:.3mm solid #E9DDD5;border-radius:6mm;padding:2.5mm 6mm}.pb-sinistre span{display:block;font-size:9px;color:#5E524B}.pb-sinistre b{font-size:11px;color:#080808}
+.tot .part{color:#2f7a4d;font-weight:700}.tot .fr{font-weight:800;border-top:.2mm solid #C9987D;margin-top:1mm}
+</style></head><body><div class="filet"></div>
+<div class="pied"><div><b>${pb ? 'FM’PAREBRISE, FMD' : 'FMD, quincaillerie à Angers'}</b>${esc(S.activite)} · ${esc(S.adresse)}, ${esc(S.ville)}<br>Tél. ${esc(S.tel)} · ${esc(S.email)}${mentions ? `<br>${esc(mentions)}` : ''}${S.rib ? ` · RIB ${esc(S.rib)}` : ''}</div><div class="site"><b>${esc(S.web)}</b>${S.horaires ? esc(S.horaires.replace(/^du /, 'Du ').replace(' et le vendredi', ',|le vendredi')).replace('|', '<br>') : ''}</div></div>
+<table class="cadre"><thead><tr><td><div class="esp-h"></div></td></tr></thead><tfoot><tr><td><div class="esp-b"></div></td></tr></tfoot><tbody><tr><td><div class="page${pb ? ' pb-doc' : ''}">
+<div class="bandeau">${res.bandeau ? `<img src="${res.bandeau}" alt="FMD">` : '<div class="lettrage">FMD</div>'}<div class="genre">${esc(titre)}</div><div class="no">N° ${esc(d.ref)}</div></div>
 ${brouillon ? '<div class="filigrane">BROUILLON</div>' : type === 'bl' && d.etat === 'annule' ? '<div class="filigrane">ANNULÉ</div>' : ''}
-<div class="haut"><div class="emet">${res.logo ? `<img src="${res.logo}" alt="FMD">` : '<div class="lettrage">FMD</div>'}<div class="act">${pb ? 'FM’PAREBRISE · Bris de glace' : esc(S.activite)}</div><b>${esc(S.nom)}</b><br>${esc(S.adresse)}<br>${esc(S.ville)}${pb ? `<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}` : `<div class="agence"><b>Notre Agence à Angers</b>${esc(D.BOUTIQUE.adresse.replace(/^3 quai/, '3 Quai'))}, ${esc(D.BOUTIQUE.ville)}<br>Tél. : ${esc(S.tel)}<br>E-mail : ${esc(S.email)}</div>`}</div>
-<div><div class="client">${D.estParticulier && D.estParticulier(t) ? '<div><b>Client particulier</b></div>' : `${t.logo ? `<img src="${t.logo}" alt="">` : ''}<div><b>${esc(t.nom || '')}</b>${k ? `<br>${esc(nomContact(k))}` : ''}<br>${esc(t.adresse || '')}<br>${esc([t.cp, t.ville].filter(Boolean).join(' '))}${t.code_client && type !== 'achat' ? `<br><span class="ref">Code client ${esc(t.code_client)}</span>` : ''}</div>`}</div>
-<div class="lieu">À ${esc(S.lieu || 'Angers')}, le ${dateLongue(d.date)}</div></div></div>
-${blocPb}<h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="sous">${esc(sousTitre)}</div>
-${type === 'bl' ? tableBl : `<table class="lignes"><thead><tr><th style="width:52%">${type === 'achat' ? 'Articles commandés' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
+<div class="haut"><div class="client">${D.estParticulier && D.estParticulier(t) ? '<div><b>Client particulier</b></div>' : `${t.logo ? `<img src="${t.logo}" alt="">` : ''}<div><b>${esc(t.nom || '')}</b>${k ? `<br>${esc(nomContact(k))}` : ''}<br>${esc(t.adresse || '')}<br>${esc([t.cp, t.ville].filter(Boolean).join(' '))}${t.code_client && type !== 'achat' ? `<br><span class="ref">Code client ${esc(t.code_client)}</span>` : ''}</div>`}</div>
+<div class="titre"><h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="info"><span>Date</span><b>${dateLongue(d.date)}</b></div>${infosDoc.map(([, a, b]) => (a ? `<div class="info"><span>${esc(a)}</span><b>${esc(b)}</b></div>` : `<div class="info"><b>${esc(b)}</b></div>`)).join('')}</div></div>
+<div class="societe">${coord}</div>
+${blocPb}<h2>${type === 'achat' ? 'Articles commandés' : type === 'bl' || type === 'litige' ? 'Articles' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</h2>
+${type === 'bl' ? tableBl : `<table class="lignes"><thead><tr><th style="width:52%">Désignation</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
 <div class="bas">${detailTva}<div class="tot">${pb ? `<div><span>Total HT</span><b>${D.euros(ht)}</b></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div class="ttc"><span>Total TTC</span><span>${D.euros(ttc)}</span></div>` : `<div class="ttc"><span>Total HT</span><span>${D.euros(ht)}</span></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div><span>Total TTC</span><b>${D.euros(ttc)}</b></div>`}${pb && pb.payeur === 'assurance' ? `<div class="part"><span>Part ${esc(pb.assurance || 'assurance')}</span><span>${D.euros(D.arrondi(ttc - frPb))}</span></div><div class="fr"><span>Franchise à votre charge</span><span>${D.euros(frPb)}</span></div>` : ''}</div></div>`}
 <p class="perso">${perso}</p>
 ${d.note_pub ? `<p class="note">${esc(d.note_pub).replace(/\n/g, '<br>')}</p>` : ''}
 ${type === 'bl' ? '<div class="accord"><div><b>Marchandise reçue en bon état</b><br>Date :<br><br>Nom de la personne qui réceptionne :</div><div><b>Signature et cachet du client</b></div></div>' : ''}
 ${type === 'prop' ? `<div class="accord"><div><b>Bon pour accord</b><br>Date :<br><br>Nom et qualité du signataire :</div><div><b>Signature et cachet de l’entreprise</b></div></div>` : ''}
 ${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond || '—')}${d.mode ? ` · ${esc(d.mode)}` : ''}. En cas de retard de paiement : pénalités au taux de trois fois le taux d’intérêt légal et indemnité forfaitaire de 40 € pour frais de recouvrement (art. L441-10 du Code de commerce). Pas d’escompte pour paiement anticipé.</p>${d.payee ? `<div class="paye">Acquittée le ${D.jour(d.paiement)}</div>` : ''}` : ''}
-<div class="pied"><div class="site">${esc(S.web)}</div><div>${esc(S.nom)} · ${esc(S.activite)} · ${esc(S.adresse)}, ${esc(S.ville)} · Tél. ${esc(S.tel)} · ${esc(S.email)}</div>
-<div>${mentions ? esc(mentions) : S.horaires ? `Boutique ouverte ${esc(S.horaires)}` : ''}${S.rib ? ` · RIB ${esc(S.rib)}` : ''}</div></div>
-</div></body></html>`;
+</div></td></tr></tbody></table></body></html>`;
   };
 
   // ---------- fabrication du PDF ----------

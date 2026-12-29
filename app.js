@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.421"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.422"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -2328,6 +2328,8 @@
     try {
       const doc = fr.contentDocument; doc.open(); doc.write(html); doc.close();
       await new Promise((r) => setTimeout(r, 60)); try { await doc.fonts.ready; } catch { /* police du système */ }
+      // Le dessin se fait dans une image de l'appli : les deux polices doivent être chargées ici aussi (29/12/2026).
+      try { await Promise.all(['400 10px Montserrat', '700 10px Montserrat', '700 10px "Montserrat Alternates"'].map((f) => document.fonts.load(f))); } catch { /* police du système */ }
       await Promise.all([...doc.images].map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))));
       const h2c = (el, o = {}) => window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true, ...o });
       const PX = 210 / 794; const PAGE = 297 / PX; // 1 px CSS = 0,2645 mm ; page A4 = 1123 px
@@ -2336,7 +2338,7 @@
       const piedC = pied ? await h2c(pied) : null; const piedH = pied ? pied.getBoundingClientRect().height : 0;
       if (pied) pied.style.display = 'none'; if (filet) filet.style.display = 'none';
       const H = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight); fr.style.height = H + 'px'; await new Promise((r) => setTimeout(r, 60));
-      const coupes = [...doc.querySelectorAll('tr, .bas, .perso, .note, .accord, .legal, .sous, .haut, h1')].map((el) => el.getBoundingClientRect().bottom).sort((a, b) => a - b);
+      const coupes = [...doc.querySelectorAll('tr, .bas, .perso, .note, .accord, .legal, .societe, .bandeau, .haut, .pb-bandeau, .pb-sinistre, h1')].map((el) => el.getBoundingClientRect().bottom).sort((a, b) => a - b);
       // Fin réelle du contenu (la page du PC a une hauteur minimum d'une feuille A4 : pas de page blanche en plus)
       const finContenu = Math.min(H, Math.ceil(Math.max(0, ...[...doc.querySelectorAll('.page > *')].filter((el) => getComputedStyle(el).position !== 'fixed').map((el) => el.getBoundingClientRect().bottom))) + 16);
       const zonePied = piedH + 8 / PX + 4 / PX; const haut2 = 12 / PX;
@@ -2351,13 +2353,13 @@
         const s = document.createElement('canvas'); s.width = C.width; s.height = Math.max(1, Math.round((b - a) * ech)); const g = s.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, s.width, s.height);
         g.drawImage(C, 0, Math.round(a * ech), C.width, s.height, 0, 0, s.width, s.height);
         pdf.addImage(s.toDataURL('image/jpeg', 0.9), 'JPEG', 0, i ? 12 : 0, 210, (b - a) * PX);
-        // filet rose gold en haut de chaque page
-        [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].reduce((prev, cur) => { if (prev) { const [c0, x0] = prev; const [, x1] = cur; pdf.setFillColor(c0); pdf.rect(x0 * 210, 0, (x1 - x0) * 210 + 0.2, 2, 'F'); } return cur; }, null);
+        // filet rose gold en haut des pages suivantes (la première a son bandeau noir, 29/12/2026)
+        if (i) [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].reduce((prev, cur) => { if (prev) { const [c0, x0] = prev; const [, x1] = cur; pdf.setFillColor(c0); pdf.rect(x0 * 210, 0, (x1 - x0) * 210 + 0.2, 2, 'F'); } return cur; }, null);
         if (piedC) pdf.addImage(piedC.toDataURL('image/jpeg', 0.92), 'JPEG', 14, 297 - 8 - piedH * PX, 182, piedH * PX);
         if (pages.length > 1) { pdf.setFontSize(7); pdf.setTextColor('#75655b'); pdf.text(`Page ${i + 1} / ${pages.length}`, 196, 293, { align: 'right' }); }
         const ap = document.createElement('canvas'); ap.width = C.width; ap.height = Math.round(297 * km); const ga = ap.getContext('2d'); ga.fillStyle = '#fff'; ga.fillRect(0, 0, ap.width, ap.height);
-        ga.drawImage(s, 0, Math.round((i ? 12 : 0) * km)); const gr = ga.createLinearGradient(0, 0, ap.width, 0);
-        [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].forEach(([c0, x0]) => gr.addColorStop(x0, c0)); ga.fillStyle = gr; ga.fillRect(0, 0, ap.width, Math.round(2 * km));
+        ga.drawImage(s, 0, Math.round((i ? 12 : 0) * km)); if (i) { const gr = ga.createLinearGradient(0, 0, ap.width, 0);
+        [['#F7DAC5', 0], ['#EAC2A9', 0.24], ['#C9987D', 0.48], ['#A3735C', 0.78], ['#6F4A3C', 1]].forEach(([c0, x0]) => gr.addColorStop(x0, c0)); ga.fillStyle = gr; ga.fillRect(0, 0, ap.width, Math.round(2 * km)); }
         if (piedC) ga.drawImage(piedC, Math.round(14 * km), Math.round((297 - 8 - piedH * PX) * km), Math.round(182 * km), Math.round(piedH * PX * km));
         apercus.push(ap.toDataURL('image/jpeg', 0.8)); });
       const blob = pdf.output('blob'); const b64 = String(pdf.output('datauristring')).replace(/^data:[^,]*,/, '');
