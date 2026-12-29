@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.422"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.424"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -2322,7 +2322,11 @@
   const nomPdf = (d) => `${String(d.ref || 'document').replace(/[()]/g, '')} - ${((tiersDe(d.tiers) || {}).nom || '').replace(/[\\/:*?"<>|]/g, '-')}.pdf`;
   async function fabriquerPdf(k, d) {
     const D = await outilsPdf(); const db = await baseDoc(d); const type = k === 'commandes' ? 'cmd' : 'prop';
-    const html = D.htmlDoc(db, type, d, await D.ressourcesDocs());
+    // Photo de chaque article (29/12/2026) : beaucoup de fabricants refusent qu'une page web lise leurs images, le serveur FMD les lit alors
+    // à notre place (fonction photo-document, à partir de la fiche du produit).
+    const lirePhoto = async (u, id) => { try { return await enDataUrl(u); } catch { const { data, error } = await sb.functions.invoke('photo-document', { body: { produit: id } }); if (error) throw error; return (data && data.image) || ''; } };
+    const [base, photos] = await Promise.all([D.ressourcesDocs(), D.photosDoc(db, d, lirePhoto)]);
+    const html = D.htmlDoc(db, type, d, { ...base, photos });
     const fr = document.createElement('iframe'); fr.setAttribute('aria-hidden', 'true'); fr.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;height:1123px;border:0;background:#fff';
     document.body.appendChild(fr);
     try {

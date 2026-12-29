@@ -79,6 +79,27 @@
     return { a, sujet, corps: corps.join(NL), contact: k, fiche: [t.nom, k ? `Contact : ${nomContact(k)}${k.poste ? ` (${k.poste})` : ''}` : 'Contact : à renseigner', `${TITRES[type]} ${d.ref} · ${ht} HT · ${ttc} TTC`, a ? `E-mail : ${a}` : 'E-mail : à renseigner'] };
   };
 
+  // ---------- photo de chaque article (29/12/2026, demande : « rajoute l'image du produit quand même ») ----------
+  // Avant de fabriquer le document : { id du produit: petite image carrée, incluse dans le PDF }. Photo de la fiche seulement (jamais une
+  // photo proposée). Lien mort, trop lent ou refusé : la ligne reste sans photo, le document part quand même.
+  // lire (facultatif) : autre façon de lire une adresse en ligne (FMD Mobile).
+  const photosLues = new Map(); const COTE_PHOTO = 240;
+  const photoLisible = (u) => typeof u === 'string' && /^(https:\/\/|data:image\/)/i.test(u) && !/^https:\/\/((www\.)?indexfix\.com|(drive|docs)\.google\.com)\//i.test(u);
+  const auPlus = (promesse, ms) => new Promise((ok, ko) => { const m = setTimeout(() => ko(new Error('trop long')), ms); promesse.then((x) => { clearTimeout(m); ok(x); }, (e) => { clearTimeout(m); ko(e); }); });
+  const photoReduite = async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = c.height = COTE_PHOTO; const g = c.getContext('2d');
+    const l = i.naturalWidth || COTE_PHOTO, h = i.naturalHeight || COTE_PHOTO; const k = COTE_PHOTO / Math.max(l, h);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, COTE_PHOTO, COTE_PHOTO); g.imageSmoothingQuality = 'high'; g.drawImage(i, (COTE_PHOTO - l * k) / 2, (COTE_PHOTO - h * k) / 2, l * k, h * k); return c.toDataURL('image/jpeg', 0.86); };
+  D.photosDoc = async (db, d, lire) => {
+    const enLigne = lire || (async (u) => (window.lanceur && window.lanceur.imageEnDonnees ? window.lanceur.imageEnDonnees(u) : enDataUrl(u))); const photos = {};
+    const file = [...new Set((d.lignes || []).map((l) => l.produit).filter(Boolean))]; const fin = Date.now() + 25000;
+    const suite = async () => { while (file.length && Date.now() < fin) { const id = file.shift(); const p = D.produit(db, id); if (!p) continue;
+      const m = p.modele_id && D.modele ? D.modele(db, p.modele_id) : null; const src = [p.image, m && D.imageVariante(m, p)].find((u) => photoLisible(u) && !(D.photoAutreMarque && D.photoAutreMarque(p, { url: u }))); if (!src) continue; // jamais la photo d'une autre marque
+      const vu = photosLues.get(src); if (vu && (vu.image || Date.now() - vu.le < 300000)) { if (vu.image) photos[id] = vu.image; continue; }
+      let image = ''; try { const brut = /^data:/i.test(src) ? src : await auPlus(enLigne(src, id), 8000); if (brut) image = await auPlus(photoReduite(brut), 8000); } catch { /* sans photo */ }
+      photosLues.set(src, { image, le: Date.now() }); if (image) photos[id] = image; } };
+    await Promise.all(Array.from({ length: 8 }, suite)); return photos;
+  };
+
   // ---------- HTML du document (PDF A4) ----------
   // 29/12/2026 (demande : « je veux que les devis et tout ressemblent à ça ») : même allure que la fiche technique de la boutique
   // (infra/vps/boutique/site-v4/public/fiche-technique.css). Bandeau noir et n° dans la pastille blanche, cadre arrondi du client,
@@ -137,9 +158,12 @@
     const puAff = (l) => (avecRemise ? l.pu : D.arrondi((+l.pu || 0) * (1 - (+l.remise || 0) / 100)));
     const stCmd = (g) => { const h = g.lignes.reduce((s, l) => s + D.htLigne(l), 0); const tv = g.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0);
       return `<tr class="st stc"><td colspan="${NC - 3}">Sous-total commande (${g.lignes.length} ligne${g.lignes.length > 1 ? 's' : ''})</td><td class="nb" colspan="2">HT ${D.euros(h)} · TVA ${D.euros(tv)}</td><td class="nb">${D.euros(h + tv)} TTC</td></tr><tr class="sep"><td colspan="${NC}"></td></tr>`; };
+    // Photo à gauche de la désignation ; sans aucune photo dans le document, pas de place vide.
+    const photos = pb ? {} : res.photos || {}; const avecPhotos = d.lignes.some((l) => l.produit && photos[l.produit]);
+    const art = (l, texte) => (avecPhotos ? `<div class="art"><div class="ph">${l.produit && photos[l.produit] ? `<img src="${photos[l.produit]}" alt="">` : ''}</div><div class="de">${texte}</div></div>` : texte);
     const corpsTable = groupes.filter((g) => g.lignes.length).map((g) => `${plusieurs ? `<tr class="rub${g.cmd ? ' rubc' : ''}"><td colspan="${NC}">${esc(g.titre)}</td></tr>` : ''}
       ${g.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
-        return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}${type === 'cmd' || type === 'fact' ? garantiesPdf(D.garantiesLigne(d, l)) : ''}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(puAff(l))}</td>${avecRemise ? `<td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td>` : ''}<td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
+        return `<tr${avecPhotos ? ' class="pl"' : ''}><td>${art(l, `${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${(type === 'achat' || type === 'litige') && l.ref_fourn ? ` <span class="ref">(${esc(l.ref_fourn)})</span>` : ''}${type === 'cmd' || type === 'fact' ? garantiesPdf(D.garantiesLigne(d, l)) : ''}`)}</td><td class="nb">${D.nombre(l.qte)}</td><td class="c">${l.unite ? esc(l.unite) : UNITE(l)}</td><td class="nb">${D.euros(puAff(l))}</td>${avecRemise ? `<td class="nb">${l.remise ? `${D.nombre(l.remise)} %` : ''}</td>` : ''}<td class="nb">${D.nombre(l.tva)} %</td><td class="nb">${D.euros(D.htLigne(l))}</td></tr>`; }).join('')}
       ${g.cmd ? stCmd(g) : plusieurs ? `<tr class="st"><td colspan="${NC - 1}">Sous-total HT</td><td class="nb">${D.euros(g.lignes.reduce((s, l) => s + D.htLigne(l), 0))}</td></tr>` : ''}`).join('');
     // Détail de la TVA par taux
     const taux = [...new Set(d.lignes.map((l) => l.tva ?? D.TVA))].sort((a, b) => b - a);
@@ -157,8 +181,8 @@
       : d.payee ? `Facture acquittée le ${D.jour(d.paiement)} : merci pour votre confiance.` : pb.payeur === 'assurance' ? `Intervention sur le véhicule ${esc(pb.immat || '')} : ${D.euros(D.arrondi(ttc - frPb))} réglés directement par ${esc(pb.assurance || 'votre assurance')}${frPb ? `, franchise de ${D.euros(frPb)} à régler par vous` : ''}.` : `Intervention sur le véhicule ${esc(pb.immat || '')} : règlement à réception, au plus tard le ${D.jour(d.echeance)}.`) : '';
     // Bon de livraison (24/12/2026, js/erp-livraisons.js) : quantités seulement, aucun prix ni TVA.
     const resteBl = type === 'bl' ? d.lignes.reduce((n, l) => n + l.cmd - l.avant - l.qte, 0) : 0;
-    const tableBl = type === 'bl' ? `<table class="lignes"><thead><tr><th style="width:52%">Articles</th><th class="nb">Commandé</th><th class="nb">Déjà livré</th><th class="nb">Livré ce jour</th><th class="nb">Reste à livrer</th></tr></thead><tbody>${d.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
-      return `<tr><td>${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${l.qte >= l.cmd ? garantiesPdf(D.garantiesLigne(d, l)) : ''}</td><td class="nb">${D.nombre(l.cmd)}</td><td class="nb">${D.nombre(l.avant)}</td><td class="nb"><b>${D.nombre(l.qte)}</b></td><td class="nb">${D.nombre(D.arrondi(l.cmd - l.avant - l.qte))}</td></tr>`; }).join('')}</tbody></table>` : '';
+    const tableBl = type === 'bl' ? `<table class="lignes${avecPhotos ? ' photos' : ''}"><thead><tr><th style="width:52%">Articles</th><th class="nb">Commandé</th><th class="nb">Déjà livré</th><th class="nb">Livré ce jour</th><th class="nb">Reste à livrer</th></tr></thead><tbody>${d.lignes.map((l) => { const p = l.produit && D.produit(db, l.produit);
+      return `<tr${avecPhotos ? ' class="pl"' : ''}><td>${art(l, `${p ? `<span class="ref">${esc(p.ref)}</span> ` : ''}${esc(l.desc)}${l.qte >= l.cmd ? garantiesPdf(D.garantiesLigne(d, l)) : ''}`)}</td><td class="nb">${D.nombre(l.cmd)}</td><td class="nb">${D.nombre(l.avant)}</td><td class="nb"><b>${D.nombre(l.qte)}</b></td><td class="nb">${D.nombre(D.arrondi(l.cmd - l.avant - l.qte))}</td></tr>`; }).join('')}</tbody></table>` : '';
     const perso = pb ? persoPb : type === 'prop' ? `Pour accepter ce devis, retournez-le signé avec la mention « Bon pour accord ».`
       : type === 'cmd' ? `Merci pour votre commande${d.expedition ? ` · ${esc(d.expedition)}` : ''}.`
         : type === 'fact' && d.avoir ? `Avoir sur la facture N° ${esc(d.origine_ref || '')} : ce montant vient en déduction de vos prochains règlements ou vous est remboursé.`
@@ -191,6 +215,7 @@ table.lignes{width:100%;border-collapse:separate;border-spacing:0;font-size:10.5
 .lignes th{background:#F0DCCF;font-weight:700;text-align:left;padding:1.8mm 2mm;font-size:10.5px}.lignes th:first-child{border-radius:2.4mm 0 0 2.4mm}.lignes th:last-child{border-radius:0 2.4mm 2.4mm 0}.lignes th.nb{text-align:right}.lignes th.c{text-align:center}
 .lignes td{padding:1.4mm 2mm;border-bottom:.2mm solid #E9DDD5;vertical-align:top}.lignes td:last-child{font-weight:700}
 .lignes .rub td{padding-top:2.4mm;font-weight:700;font-size:11px}.lignes .rubc td{background:#080808;color:#F7DAC5;font-size:11px;padding:2.4mm 3mm;border:0;border-radius:2.4mm}.lignes .st td{font-weight:700;color:#5E524B}.lignes .st td:last-child{color:#080808}.lignes .stc td{background:#FAF3EE;color:#080808}.lignes .sep td{height:4mm;padding:0;border:0}
+.photos tbody td{vertical-align:middle}.photos tr.pl td{padding-top:.8mm;padding-bottom:.8mm}.art{display:flex;align-items:center}.ph{flex:none;width:13mm;height:13mm;margin-right:3mm}.ph img{display:block;width:13mm;height:13mm}.de{flex:1;min-width:0}
 .ref{color:#5E524B;font-size:9.5px}.gar{font-size:9px;color:#5E524B;margin-top:.6mm}.nb{text-align:right;white-space:nowrap}.c{text-align:center}
 .bas{display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;margin-top:4.5mm;page-break-inside:avoid}
 table.tva{border-collapse:collapse;font-size:9.5px}.tva th,.tva td{padding:1.5mm 2.6mm;border-bottom:.2mm solid #E9DDD5}.tva th{font-weight:700;text-align:left}.tva th.nb{text-align:right}.tva td:first-child{color:#5E524B}
@@ -198,7 +223,7 @@ table.tva{border-collapse:collapse;font-size:9.5px}.tva th,.tva td{padding:1.5mm
 .perso{margin:4mm 0 0;font-weight:700;font-size:11px}
 .accord{margin-top:3.5mm;border-radius:6mm;background:#FAF3EE;padding:4mm 6mm;height:28mm;display:flex;justify-content:space-between;font-size:10px;page-break-inside:avoid}.accord b{font-size:11px}
 .legal{margin-top:3mm;font-size:9px;color:#5E524B}
-.paye{display:inline-block;border-radius:6mm;background:#2f7a4d;color:#fff;font-weight:700;font-size:12px;padding:2.4mm 6mm;margin-top:2mm}
+.fin{page-break-inside:avoid}.paye{display:inline-block;border-radius:6mm;background:#2f7a4d;color:#fff;font-weight:700;font-size:12px;padding:2.4mm 6mm;margin-top:2mm}
 .note{margin-top:4mm;font-size:10.5px}
 .filigrane{position:fixed;top:118mm;left:0;right:0;text-align:center;font-size:88px;font-weight:800;color:rgba(163,115,92,.12);transform:rotate(-24deg)}
 .pied{position:fixed;left:14mm;right:14mm;bottom:8mm;display:flex;justify-content:space-between;align-items:center;gap:8mm;font-size:9px;color:#5E524B;border-top:.3mm solid #DCC6B8;padding-top:3mm;background:#fff}.pied b{display:block;color:#080808}.pied .site{text-align:right;white-space:nowrap}
@@ -218,20 +243,20 @@ ${brouillon ? '<div class="filigrane">BROUILLON</div>' : type === 'bl' && d.etat
 <div class="titre"><h1>${esc(titre)} <span>N° ${esc(d.ref)}</span></h1><div class="info"><span>Date</span><b>${dateLongue(d.date)}</b></div>${infosDoc.map(([, a, b]) => (a ? `<div class="info"><span>${esc(a)}</span><b>${esc(b)}</b></div>` : `<div class="info"><b>${esc(b)}</b></div>`)).join('')}</div></div>
 <div class="societe">${coord}</div>
 ${blocPb}<h2>${type === 'achat' ? 'Articles commandés' : type === 'bl' || type === 'litige' ? 'Articles' : pb ? 'Fournitures et prestations' : 'Produits et prestations'}</h2>
-${type === 'bl' ? tableBl : `<table class="lignes"><thead><tr><th style="width:52%">Désignation</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
+${type === 'bl' ? tableBl : `<table class="lignes${avecPhotos ? ' photos' : ''}"><thead><tr><th style="width:52%">Désignation</th><th class="nb">Qté</th><th class="c">Unité</th><th class="nb">P.U. HT</th>${avecRemise ? '<th class="nb">Remise</th>' : ''}<th class="nb">TVA</th><th class="nb">Total HT</th></tr></thead><tbody>${corpsTable}</tbody></table>
 <div class="bas">${detailTva}<div class="tot">${pb ? `<div><span>Total HT</span><b>${D.euros(ht)}</b></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div class="ttc"><span>Total TTC</span><span>${D.euros(ttc)}</span></div>` : `<div class="ttc"><span>Total HT</span><span>${D.euros(ht)}</span></div><div><span>Total TVA</span><span>${D.euros(tva)}</span></div><div><span>Total TTC</span><b>${D.euros(ttc)}</b></div>`}${pb && pb.payeur === 'assurance' ? `<div class="part"><span>Part ${esc(pb.assurance || 'assurance')}</span><span>${D.euros(D.arrondi(ttc - frPb))}</span></div><div class="fr"><span>Franchise à votre charge</span><span>${D.euros(frPb)}</span></div>` : ''}</div></div>`}
 <p class="perso">${perso}</p>
 ${d.note_pub ? `<p class="note">${esc(d.note_pub).replace(/\n/g, '<br>')}</p>` : ''}
 ${type === 'bl' ? '<div class="accord"><div><b>Marchandise reçue en bon état</b><br>Date :<br><br>Nom de la personne qui réceptionne :</div><div><b>Signature et cachet du client</b></div></div>' : ''}
 ${type === 'prop' ? `<div class="accord"><div><b>Bon pour accord</b><br>Date :<br><br>Nom et qualité du signataire :</div><div><b>Signature et cachet de l’entreprise</b></div></div>` : ''}
-${type === 'fact' ? `<p class="legal">Conditions de règlement : ${esc(d.cond || '—')}${d.mode ? ` · ${esc(d.mode)}` : ''}. En cas de retard de paiement : pénalités au taux de trois fois le taux d’intérêt légal et indemnité forfaitaire de 40 € pour frais de recouvrement (art. L441-10 du Code de commerce). Pas d’escompte pour paiement anticipé.</p>${d.payee ? `<div class="paye">Acquittée le ${D.jour(d.paiement)}</div>` : ''}` : ''}
+${type === 'fact' ? `<div class="fin"><p class="legal">Conditions de règlement : ${esc(d.cond || '—')}${d.mode ? ` · ${esc(d.mode)}` : ''}. En cas de retard de paiement : pénalités au taux de trois fois le taux d’intérêt légal et indemnité forfaitaire de 40 € pour frais de recouvrement (art. L441-10 du Code de commerce). Pas d’escompte pour paiement anticipé.</p>${d.payee ? `<div class="paye">Acquittée le ${D.jour(d.paiement)}</div>` : ''}</div>` : ''}
 </div></td></tr></tbody></table></body></html>`;
   };
 
   // ---------- fabrication du PDF ----------
   const nomFichier = (db, d) => { const t = d.client_emis || D.tiers(db, d.tiers) || {}; return `${String(d.ref).replace(/[()]/g, '')} - ${D.estParticulier && D.estParticulier(t) ? 'Particulier' : t.nom || ''}`; };
   D.produirePdf = async (v, type, d) => {
-    const html = D.htmlDoc(v.db, type, d, await D.ressourcesDocs());
+    const [base, photos] = await Promise.all([D.ressourcesDocs(), d.parebrise ? {} : D.photosDoc(v.db, d)]); const html = D.htmlDoc(v.db, type, d, { ...base, photos });
     if (!window.lanceur || !window.lanceur.docPdf) { imprimerSansLanceur(html); return null; }
     const chemin = await window.lanceur.docPdf(html, DOSSIERS[type], nomFichier(v.db, d));
     d.pdf = { chemin, le: D.maintenant() };
