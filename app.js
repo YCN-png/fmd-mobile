@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.432"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.433"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -276,7 +276,7 @@
   });
 
   // ================= CRM (lecture seule) =================
-  const htDoc = (d) => (d.lignes || []).reduce((s, l) => s + Math.round((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100) * 100) / 100, 0);
+  const htDoc = (d) => (d.lignes || []).reduce((s, l) => s + (l.ht_net != null ? l.ht_net : Math.round((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100) * 100) / 100), 0); // ht_net : avoir déduit (D.ventes)
   const ETAT_CMD = { brouillon: ['Brouillon', ''], validee: ['Validée', ''], en_cours: ['En cours', 'bleu'], livree: ['Livrée', 'vert'], facturee: ['Facturée', 'vert'], annulee: ['Annulée', ''] };
   function ventes() {
     const db = S.crm; if (!db) return null;
@@ -648,7 +648,7 @@
     coutsEnCours = false; rendre(true);
   }
   // Marge HT d'une liste de documents (null tant que les prix de revient ne sont pas lus)
-  const margeDocs = (docs) => { let cout = 0; for (const d of docs) for (const l of d.lignes || []) { if (!l.produit) continue; if (!(l.produit in S.couts)) return null; cout += S.couts[l.produit] * (+l.qte || 0); } return { ht: rond2(docs.reduce((s, d) => s + htD(d), 0)), cout: rond2(cout) }; };
+  const margeDocs = (docs) => { let cout = 0; for (const d of docs) for (const l of d.lignes || []) { if (!l.produit) continue; if (!(l.produit in S.couts)) return null; cout += S.couts[l.produit] * window.FMDERP.qteCout(l); } return { ht: rond2(docs.reduce((s, d) => s + htD(d), 0)), cout: rond2(cout) }; };
   const idsLignes = (docs) => docs.flatMap((d) => (d.lignes || []).map((l) => l.produit)).filter(Boolean);
   // Photo d'un document : image du premier article qui en a une, sinon fond « studio » (comme la maquette)
   const photoDoc = (d, cls = '') => { const p = (d.lignes || []).map((l) => S.produitsCache[l.produit]).find((x) => x && x.image && /^(data:image|https:)/.test(x.image));
@@ -937,7 +937,7 @@
   // ================= CRM : clients, stock, devis (24/11/2026) =================
   const tiersDe = (id) => ((S.crm && S.crm.tiers) || []).find((t) => t.id === id) || null;
   const rond2 = (n) => Math.round((+n || 0) * 100) / 100;
-  const htL = (l) => rond2((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100));
+  const htL = (l) => (l.ht_net != null ? l.ht_net : rond2((+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100)));
   const htD = (d) => rond2((d.lignes || []).reduce((s, l) => s + htL(l), 0));
   const ttcD = (d) => rond2(htD(d) + (d.lignes || []).reduce((s, l) => s + htL(l) * ((l.tva ?? 20) / 100), 0));
   // Logo du client (16/12/2026, demande : « dans l'information du client de devis ou commande je veux pouvoir voir le logo
@@ -1647,7 +1647,7 @@
   // CRM › Catalogue sur PC (js/erp-catalogue.js : Espace produits, Liste, Fiche). Route interne « stock » gardée (#stock,
   // liens existants) : onglet Accueil (chiffres, ventes, répartition du catalogue, plus vendus, magasin 3D, réappro,
   // mouvements) et onglet Produits (familles + pages de 20). Toucher un produit = page « fiche produit » (route « produit »).
-  const htLigneV = (l) => (+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100);
+  const htLigneV = (l) => (l.ht_net != null ? l.ht_net : (+l.qte || 0) * (+l.pu || 0) * (1 - (+l.remise || 0) / 100));
   // Ventes comme le PC (D.ventes) : commandes hors brouillon / annulées. 24/12/2026 : sans les factures importées, qui comptaient
   // deux fois la même vente (règle « commandes seulement partout » du 17/12) ; avoirs déduits des quantités (D.quantitesRendues).
   const ventesCat = () => { const db = S.crm || {};
@@ -1757,7 +1757,7 @@
           ${enAlerte(p) || st <= 0 ? `<button class="btn-metal" type="button" data-commander="${esc(p.id)}">Commander</button>` : ''}</section>
         <section class="widget cat-ventes"><div class="tete"><h2>Ventes</h2><small>6 derniers mois</small></div>${barresMois(v.cles, v.qte, (n) => n.toLocaleString('fr-FR'))}
           <div class="cat-chiffres"><span><b>${v.qAn.toLocaleString('fr-FR')}</b><small>vendus sur 12 mois</small></span><span><b>${euros(v.caAn)}</b><small>CA HT sur 12 mois</small></span></div>
-          ${v.docs.length ? `<div class="convs">${v.docs.slice(0, 4).map((d) => { const t = tiersDe(d.tiers); const q = (d.lignes || []).filter((l) => l.produit === p.id).reduce((s, l) => s + FD().qteVendue(v.rendu, l), 0); const k = (db.commandes || []).includes(d) ? 'commandes' : 'factures';
+          ${v.docs.length ? `<div class="convs">${v.docs.slice(0, 4).map((d) => { const t = tiersDe(d.tiers); const q = (d.lignes || []).filter((l) => l.produit === p.id).reduce((s, l) => s + FD().qteVendue(v.rendu, l), 0); const k = (db.commandes || []).some((c) => c.id === d.id) ? 'commandes' : 'factures';
             const tag = k === 'commandes' ? 'button' : 'div'; return `<${tag} ${k === 'commandes' ? `type="button" data-voir-doc="commandes:${esc(d.id)}"` : ''} class="conv"><span class="txt"><b>${esc(d.ref || '—')} · ${esc((t || {}).nom || '—')}</b><small>${d.date ? new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR') : ''} · ${q.toLocaleString('fr-FR')} vendu${q > 1 ? 's' : ''}</small></span></${tag}>`; }).join('')}</div>` : ''}</section>
         <section class="widget cat-mvts"><div class="tete"><h2>Derniers mouvements</h2></div>${mvts.length ? mvts.map((m) => { const q = +m.qte || 0; return `<div class="mv"><span><b class="${q >= 0 ? 'plus' : 'moins'}">${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q).toLocaleString('fr-FR')}</b> ${esc(m.motif || '')}</span><small>${esc(String(m.par || '').split(' ')[0])}${m.par ? ' · ' : ''}${heure(m.d)}</small></div>`; }).join('') : '<p class="vide">Aucun mouvement.</p>'}</section>
         </div>

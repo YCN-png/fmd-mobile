@@ -81,14 +81,14 @@
   D.arrondi = (n) => Math.round(n * 100) / 100;
 
   // ---------- montants ----------
-  D.htLigne = (l) => D.arrondi(l.qte * l.pu * (1 - (l.remise || 0) / 100));
+  D.htLigne = (l) => (l.ht_net != null ? l.ht_net : D.arrondi(l.qte * l.pu * (1 - (l.remise || 0) / 100))); // ht_net : vente après avoir (D.ventes)
   D.ht = (doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.htLigne(l), 0));
   // Ventes comptées dans le CA, la marge, le top et les statistiques produits (24 nov. 2026) : commandes clients
   // + factures importées sans commande (import de l'historique, erp-historique.js) + avoirs (en négatif : un avoir baisse
   // le CA et la marge). Les factures « normales » viennent d'une commande : déjà comptées par elle.
   // 17/12/2026 : COMMANDES SEULEMENT partout (demande : « prends en compte que les commandes et non les factures, faut pas
   // qu'il y ait un doublon » puis « la même partout ») : une vente facturée et aussi importée comme commande (ou facture
-  // importée sans « N° commande liée ») était comptée deux fois. Factures et avoirs ne comptent plus dans le CA / la marge.
+  // importée sans « N° commande liée ») était comptée deux fois. Factures jamais comptées dans le CA / la marge ; avoirs déduits de la commande d'origine depuis le 29/12/2026.
   // Client de test (26/12/2026, demande de Yacine : « sur le vrai mais je veux pas toucher au stock ») : UNE fiche fictive, identifiant
   // fixe. Ses documents se voient partout (listes, fiche, PDF, relances, boutique) mais ne comptent nulle part : ni stock (sorties,
   // réservé, mis de côté), ni CA, marge, meilleures ventes, commissions ou Compta ; ses numéros sont à part (CO-TEST-001, FA-TEST-001…).
@@ -96,35 +96,51 @@
   D.ID_TEST = 'tiers-test';
   D.estTest = (d) => !!d && d.tiers === D.ID_TEST;
   D.docsReels = (l) => (l || []).filter((d) => !D.estTest(d));
-  D.ventes = (db) => D.docsReels(db.commandes);
-  // Quantité vendue = quantité commandée − quantité en avoir (24/12/2026, demande de Yacine : « lorsqu'il y a un avoir il faut
-  // déduire la quantité en avoir de la quantité vendue »). QUANTITÉS seulement : le CA et la marge restent ceux des commandes.
-  // Renvoie une Map « ligne de commande → quantité rendue ». L'avoir est retiré de la vente d'origine : les commandes de sa
-  // facture si elles sont connues, sinon (avoirs importés) les dernières commandes du même client avant l'avoir. Jamais plus que
-  // la quantité commandée : une facture refaite puis annulée deux fois, ou une facture sans commande, n'enlève rien de trop.
-  // « Avoir prix » (le client garde l'article) : ses lignes n'ont pas de produit, la quantité vendue ne change pas.
-  // Même règle pour la boutique et la liste des prix : infra/vps/boutique/annexe.py, infra/vps/prix/lister.py.
-  D.quantitesRendues = (db) => {
+  // Avoirs déduits des ventes : quantités (24/12/2026), puis CA et marge (29/12/2026, choix de Yacine : « Oui, partout »).
+  // Renvoie une Map « ligne de commande → { q, ht, cout } » : quantité rendue, montant HT rendu, quantité dont le coût d'achat est retiré.
+  // L'avoir est retiré de la vente d'origine : les commandes de sa facture si elles sont connues, sinon (avoirs importés) les
+  // dernières commandes du même client avant l'avoir. Jamais plus que la commande : une facture refaite puis annulée deux fois,
+  // ou une facture sans commande, n'enlève rien de trop. Montant = celui de l'avoir. Avoir importé moins cher que la vente (geste
+  // sur le prix) : le coût baisse dans la même proportion. « Avoir prix » (le client garde l'article) : le montant seulement.
+  // Quantités, même règle pour la boutique et la liste des prix : infra/vps/boutique/annexe.py, infra/vps/prix/lister.py.
+  const cleVente = (l) => l.produit || String(l.ref_import || l.desc || '').trim().toLowerCase(); // ligne importée sans fiche : sa référence
+  D.avoirsParLigne = (db) => {
     const rendu = new Map(); const jour = (d) => String(d.date || '').slice(0, 10);
     const avoirs = (db.factures || []).filter((f) => f.avoir).sort((a, b) => jour(a).localeCompare(jour(b)));
     if (!avoirs.length) return rendu;
     const parCle = new Map(); const factures = new Map(db.factures.map((f) => [f.id, f]));
-    D.ventes(db).forEach((c) => { if (c.etat === 'brouillon' || c.etat === 'annulee') return;
-      (c.lignes || []).forEach((l) => { if (!l.produit || !(+l.qte > 0)) return; const k = `${c.tiers}|${l.produit}`; if (!parCle.has(k)) parCle.set(k, []); parCle.get(k).push({ c, l }); }); });
+    D.docsReels(db.commandes).forEach((c) => { if (c.etat === 'brouillon' || c.etat === 'annulee') return;
+      (c.lignes || []).forEach((l) => { const r = cleVente(l); if (!r || !(+l.qte > 0)) return; const k = `${c.tiers}|${r}`; if (!parCle.has(k)) parCle.set(k, []); parCle.get(k).push({ c, l }); }); });
     parCle.forEach((v) => v.sort((a, b) => jour(b.c).localeCompare(jour(a.c)))); // la plus récente d'abord
+    const de = (l) => rendu.get(l) || { q: 0, ht: 0, cout: 0 };
     avoirs.forEach((a) => {
       const f = a.origine && factures.get(a.origine);
       const cmds = new Set(f ? [f.cmd_importee, ...(f.commandes || []).map((c) => c.id), ...(f.liens || []).filter((x) => x.type === 'cmd').map((x) => x.id)].filter(Boolean) : []);
       if (f && !cmds.size && !f.importe) return; // facture faite sans commande : jamais comptée dans les ventes
-      (a.lignes || []).forEach((x) => { let reste = -(+x.qte || 0); if (!x.produit || !(reste > 0)) return;
-        for (const { c, l } of parCle.get(`${a.tiers}|${x.produit}`) || []) {
+      const prix = a.avoir_nature === 'prix';
+      (a.lignes || []).forEach((x) => { let reste = -(+x.qte || 0); if (!(reste > 0)) return;
+        const source = prix ? f && (f.lignes || [])[x.avoir_ligne] : x; const r = source && cleVente(source); if (!r) return;
+        let montant = -D.htLigne(x); const unite = montant / reste;
+        for (const { c, l } of parCle.get(`${a.tiers}|${r}`) || []) {
           if (cmds.size ? !cmds.has(c.id) : jour(c) > jour(a)) continue;
-          const n = Math.min(reste, +l.qte - (rendu.get(l) || 0)); if (!(n > 0)) continue;
-          rendu.set(l, D.arrondi((rendu.get(l) || 0) + n)); reste = D.arrondi(reste - n); if (!(reste > 0)) break;
+          const d = de(l); const libre = Math.max(0, D.arrondi(D.htLigne(l) - d.ht));
+          if (prix) { const m = Math.min(montant, libre); if (!(m > 0)) continue; rendu.set(l, { ...d, ht: D.arrondi(d.ht + m) }); montant = D.arrondi(montant - m); if (!(montant > 0)) break; continue; }
+          const n = Math.min(reste, +l.qte - d.q); if (!(n > 0)) continue;
+          const vente = D.htLigne(l) / +l.qte; const part = a.avoir_nature === 'retour' || !(vente > 0) ? 1 : Math.min(1, Math.max(0, unite / vente));
+          rendu.set(l, { q: D.arrondi(d.q + n), ht: D.arrondi(d.ht + Math.min(libre, Math.max(0, n * unite))), cout: d.cout + n * part });
+          reste = D.arrondi(reste - n); if (!(reste > 0)) break;
         } });
     });
     return rendu;
   };
+  // Quantité rendue par ligne de commande d'origine (db.commandes), pour les articles qui ont une fiche.
+  D.quantitesRendues = (db) => { const r = new Map(); D.avoirsParLigne(db).forEach((x, l) => { if (l.produit && x.q > 0) r.set(l, x.q); }); return r; };
+  // Commandes comptées dans le CA, la marge et les statistiques, avoirs déduits. Une commande touchée par un avoir est une COPIE
+  // (lecture seule, à comparer par son id) : qte = quantité gardée, ht_net = HT gardé (D.htLigne), qte_cout = quantité comptée dans
+  // le coût (D.coutLigne), rendu = quantité reprise. Les documents du client, eux, ne changent jamais.
+  D.ventes = (db) => { const cmds = D.docsReels(db.commandes); const av = D.avoirsParLigne(db); if (!av.size) return cmds;
+    return cmds.map((c) => ((c.lignes || []).some((l) => av.has(l)) ? { ...c, lignes: c.lignes.map((l) => { const x = av.get(l); if (!x) return l;
+      return { ...l, qte: D.arrondi(+l.qte - x.q), rendu: x.q, ht_net: D.arrondi(D.htLigne(l) - x.ht), qte_cout: Math.max(0, +l.qte - x.cout) }; }) } : c)); };
   D.qteVendue = (rendu, l) => D.arrondi((+l.qte || 0) - (rendu.get(l) || 0));
   D.tva = (doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.htLigne(l) * (l.tva ?? D.TVA) / 100, 0));
   D.ttc = (doc) => D.arrondi(D.ht(doc) + D.tva(doc));
@@ -156,7 +172,8 @@
   D.pmpTxt = (p) => (+p.pmp > 0 ? `${D.euros(p.pmp)} HT` : D.sansPrixAchat(p) ? '<span class="erp-moins">À renseigner</span>' : `${D.euros(D.prixRevient(p))} HT <span class="erp-gris">(prix fournisseur)</span>`);
   // Prix d'achat d'une ligne de document : celui écrit sur la ligne (colonne « P. achat »), sinon celui du produit (à jour).
   D.paLigne = (db, l) => (l.pa != null && l.pa !== '' ? +l.pa : D.prixRevient(l.produit && D.produit(db, l.produit)));
-  D.cout = (db, doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.paLigne(db, l) * (+l.qte || 0), 0));
+  D.qteCout = (l) => (l.qte_cout != null ? l.qte_cout : +l.qte || 0); // quantité comptée dans le coût d'achat (avoirs : D.ventes)
+  D.cout = (db, doc) => D.arrondi(doc.lignes.reduce((s, l) => s + D.paLigne(db, l) * D.qteCout(l), 0));
   // Commande client : « Facturée » dès qu'une facture a été créée depuis elle (20 nov. 2026) ; d.etat garde la livraison
   // (validée / en cours / livrée) pour le stock et le bouton « Classer livrée ».
   // Commande client : Commandée → En préparation → Colis prêt → Retirée / Livrée (23/12/2026, demande : même suivi que sur la boutique).
