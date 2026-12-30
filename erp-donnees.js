@@ -622,6 +622,30 @@
     db.evenements.unshift({ id: D.id('ev'), d: o.d || D.maintenant(), par: o.par || D.MOI, tiers: o.tiers || null, objet: o.objet || null, titre, texte: o.texte || '', type: o.type || 'auto' });
     if (db.evenements.length > 600) db.evenements.length = 600;
   };
+  // ---------- délais réels des fournisseurs (demande de Yacine, 30/12/2026) ----------
+  // Envoi de la commande : d.commande_le. Chaque réception : d.receptions = [{ le, delai }]. Tout reçu : d.recu_le et d.delai_reel, en jours ouvrés
+  // de l'agence (ni samedi, ni dimanche, ni jour férié) : commandé vendredi, reçu lundi = 1. Commande incomplète : jamais comptée.
+  // Délai d'un fournisseur : médiane de ses 10 dernières commandes complètes, à partir de 3. Même règle pour la boutique : infra/vps/boutique/annexe.py.
+  D.DELAIS_MIN = 3; D.DELAIS_MAX = 10;
+  const midi = (d) => new Date(String(d).slice(0, 10) + 'T12:00:00Z');
+  const estFerie = (d) => { const a = d.getUTCFullYear(), n = a % 19, c = Math.floor(a / 100), e = a % 100, h = (19 * n + c - (c >> 2) - Math.floor((c - Math.floor((c + 8) / 25) + 1) / 3) + 15) % 30, l = (32 + 2 * (c % 4) + 2 * (e >> 2) - h - (e % 4)) % 7, q = h + l - 7 * Math.floor((n + 11 * h + 22 * l) / 451) + 114;
+    const ecart = Math.round((d - Date.UTC(a, Math.floor(q / 31) - 1, (q % 31) + 1, 12)) / 864e5); return [1, 39, 50].includes(ecart) || ['1/1', '1/5', '8/5', '14/7', '15/8', '1/11', '11/11', '25/12'].includes(`${d.getUTCDate()}/${d.getUTCMonth() + 1}`); };
+  D.joursOuvres = (de, a) => { const fin = midi(a); let d = midi(de), n = 0; if (isNaN(d) || isNaN(fin)) return null;
+    while (d < fin) { d = new Date(+d + 864e5); if (d.getUTCDay() % 6 && !estFerie(d)) n++; } return n; };
+  D.oublierDelai = (d) => { delete d.commande_le; delete d.receptions; delete d.recu_le; delete d.delai_reel; };
+  D.noterEnvoi = (d) => { D.oublierDelai(d); d.commande_le = D.auj(); };
+  // Commande envoyée avant cette version : la date d'envoi est relue dans le journal ; introuvable, le délai n'est pas mesuré.
+  D.dateEnvoi = (db, d) => { if (d.commande_le) return d.commande_le;
+    const e = (db.evenements || []).find((x) => x.objet && x.objet.type === 'achat' && x.objet.id === d.id && /envoyée au fournisseur/.test(x.titre || '')); return e ? D.iso(new Date(e.d)) : ''; };
+  D.noterReception = (db, d, le) => { const envoi = D.dateEnvoi(db, d); if (!envoi) return; d.commande_le = envoi; const auj = D.auj(); le = le > auj ? auj : le < envoi ? envoi : le;
+    const delai = D.joursOuvres(envoi, le); (d.receptions = d.receptions || []).push({ le, delai });
+    if (d.etat === 'recue') { d.recu_le = d.receptions.map((r) => r.le).sort().pop(); d.delai_reel = D.joursOuvres(envoi, d.recu_le); } };
+  D.delaiMesure = (db, tiers) => { const l = (db.achats || []).filter((a) => a.tiers === tiers && Number.isInteger(a.delai_reel) && a.recu_le && !['brouillon', 'annule', 'refuse'].includes(a.etat))
+    .sort((a, b) => (a.recu_le < b.recu_le ? 1 : a.recu_le > b.recu_le ? -1 : a.id < b.id ? 1 : -1)).slice(0, D.DELAIS_MAX).map((a) => a.delai_reel).sort((a, b) => a - b);
+    return { nb: l.length, jours: l.length >= D.DELAIS_MIN ? Math.min(60, Math.max(1, l[l.length >> 1])) : null }; };
+  D.joursOuvresTxt = (n) => `${n} jour${n > 1 ? 's' : ''} ouvré${n > 1 ? 's' : ''}`;
+  D.delaiMesureTxt = (db, tiers) => { const { nb, jours } = D.delaiMesure(db, tiers);
+    return jours ? `${D.joursOuvresTxt(jours)} (${nb} dernières commandes reçues)` : `Pas encore : ${nb} commande${nb > 1 ? 's' : ''} mesurée${nb > 1 ? 's' : ''} sur ${D.DELAIS_MIN} nécessaires`; };
   // Encours détaillé d'un client (23/11/2026, règles expliquées dans js/erp-encours.js).
   const SEUIL_PROCHE = 0.8;
   const jours = (a, b) => Math.floor((new Date(String(b).slice(0, 10) + 'T12:00:00') - new Date(String(a).slice(0, 10) + 'T12:00:00')) / 864e5);
