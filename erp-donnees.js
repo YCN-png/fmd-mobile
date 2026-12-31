@@ -29,6 +29,7 @@
   D.MODES = ['Virement', 'Chèque', 'Carte bancaire', 'Prélèvement', 'Espèces'];
   D.EXPEDITIONS = ['Retrait au comptoir', 'Livraison FMD', 'Transporteur', 'Coursier', 'Livraison sur chantier en 2 h'];
   D.LIVRAISON_2H = D.EXPEDITIONS[4]; // proposée sur la boutique (site-v4/chantiers.mjs) : garder le même texte
+  D.LIVRAISON_CHANTIER = D.EXPEDITIONS[1]; // livraison au tarif pro choisie sur la boutique (31/12/2026) : même texte dans chantiers.mjs
   D.ORIGINES = ['Comptoir', 'Téléphone', 'E-mail', 'Site internet', 'Visite commerciale', 'Salon'];
   // Un seul endroit de stock (21 nov. 2026, demande : « supprime les différents entrepôts, tout le stock va au même endroit »).
   D.ENTREPOTS = ['Magasin'];
