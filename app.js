@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.440"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.441"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1946,19 +1946,19 @@
     const cle = () => G.idsDe(d).sort().join(); if (!d.lignes.length || d.propose === cle()) return true;
     let l;
     try {
-      const hab = G.habitudes(S.crm || {}, d.tiers).slice(0, 40); const comp = await G.complements(G.idsDe(d));
+      const s = G.suggestions(S.crm || {}, d); const hab = [...s.souvent, ...s.avec, ...s.metier]; const comp = await G.complements(G.idsDe(d));
       const fiches = new Map((await sourceInventaire.produits([...comp, ...hab].map((x) => x.id))).map((p) => [p.id, p])); const refs = new Map();
       const sansId = hab.filter((x) => !x.id).map((x) => x.ref);
       if (sansId.length) { const { data } = await sb.from('crm_produits').select('id,data').eq('supprime', false).in('ref', [...new Set(sansId.flatMap((r) => [r, r.toUpperCase()]))]).limit(100); lignesProduits(data).forEach((p) => { S.produitsCache[p.id] = p; refs.set(String(p.ref || '').trim().toLowerCase(), p); }); }
-      l = G.choisir(S.crm || {}, d, comp, hab, (x) => (x.id ? fiches.get(x.id) : refs.get(x.ref)), (p) => +prixPour(d.tiers, p).pu || 0);
+      l = G.choisir(S.crm || {}, d, comp, s, (x) => (x.id ? fiches.get(x.id) : refs.get(x.ref)), (p) => +prixPour(d.tiers, p).pu || 0);
     } catch (e) { console.warn('articles proposés', e); return true; }
-    if (S.devis !== d) return false; if (!l.avec.length && !l.souvent.length) return true;
+    if (S.devis !== d) return false; if (!l.length) return true;
     const nom = (tiersDe(d.tiers) || {}).nom || 'ce client'; const faits = new Map();
     const ligne = ({ p, dit }) => `<li>${imageProduit(p, 56)}<div><b>${esc(p.libelle || p.ref)}</b><small>${esc(detailPrix(d, p))}${FD().boitageVente(p) ? ` · ${esc(texteBoitage(p))}` : ''}</small>${dit ? `<small>${esc(dit)}</small>` : ''}</div><button type="button" class="btn-verre petit" data-pro="${esc(p.id)}" aria-label="Ajouter ${esc(p.libelle || p.ref)}">Ajouter</button></li>`;
     const groupe = (t, x) => (x.length ? `<h4>${esc(t)}</h4><ul>${x.map(ligne).join('')}</ul>` : '');
     return new Promise((ok) => {
       const f = document.createElement('div'); f.className = 'modale-panier';
-      f.innerHTML = `<div class="modale-panier-boite modale-proposer" role="dialog" aria-modal="true" aria-label="Avant de valider"><h3>Avant de valider</h3><div class="pro-corps"><p>Ces articles peuvent intéresser ${esc(nom)}.</p>${groupe('Va avec cette commande', l.avec)}${groupe('Ce client en commande souvent', l.souvent)}</div>
+      f.innerHTML = `<div class="modale-panier-boite modale-proposer" role="dialog" aria-modal="true" aria-label="Avant de valider"><h3>Avant de valider</h3><div class="pro-corps"><p>Ces articles peuvent intéresser ${esc(nom)}.</p>${l.map((g) => groupe(g.titre, g.l)).join('')}</div>
         <p class="pro-total" role="status"></p><div class="modale-panier-boutons"><button type="button" class="btn-verre" data-non>Revenir à la commande</button><button type="button" class="btn-metal" data-oui>Finaliser</button></div></div>`;
       const total = () => { f.querySelector('.pro-total').textContent = `Total : ${euros(htD(d))} HT`; }; total();
       const fin = (v) => { document.removeEventListener('keydown', echap, true); f.remove(); if (v) d.propose = cle(); else if (faits.size) rendre(true); ok(v); };

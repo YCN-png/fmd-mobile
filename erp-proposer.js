@@ -1,12 +1,13 @@
 // FMD — articles proposés au moment de valider une commande client (28/12/2026, demande de Yacine : « lorsque je veux valider une commande,
 // propose-moi une liste de références susceptibles de l'intéresser, pouvoir les ajouter à la commande et/ou finaliser »).
-// Deux listes : ce qui va avec les articles de la commande (mêmes règles que le panier de la boutique : site-v4/complements.mjs, lu par
-// /api/complements) et ce que ce client commande souvent (ses commandes). Seulement des articles en vente et en stock, au prix automatique du client.
+// Quatre listes, comme la fenêtre du panier de la boutique (31/12/2026, demande de Yacine : « met la même chose quand on valide la commande sur le CRM ») :
+// ce que ce client achète souvent, ce qui est souvent acheté avec ses articles, ce que prennent les clients de son métier (code NAF), puis ce qui va avec la commande
+// (mêmes règles que la boutique : site-v4/complements.mjs, lu par /api/complements). Seulement des articles en vente et en stock, au prix automatique du client.
 // Partagé avec FMD Mobile (mobile/app.js) : calcul commun, fenêtre propre à chaque écran.
 (function () {
   'use strict';
   const D = (window.FMDERP = window.FMDERP || {}); const U = D.ui; const esc = U ? U.esc : String;
-  const JOURS = 730, FOIS = 2, MAX = 5, ATTENTE = 2500; const FRAIS = /^(frais|transport|livraison|eco[- ]?(part|contrib))/i;
+  const JOURS = 730, FOIS = 2, MAX = 3, CLIENTS = 3, ATTENTE = 2500; const FRAIS = /^(frais|transport|livraison|eco[- ]?(part|contrib))/i;
   const cleRef = (r) => String(r || '').trim().toLowerCase();
   const idsDe = (d) => [...new Set((d.lignes || []).map((l) => l.produit).filter(Boolean))];
 
@@ -22,25 +23,47 @@
     } catch { return []; } finally { clearTimeout(m); }
   }
 
-  // Articles commandés au moins 2 fois par ce client depuis 2 ans, les plus fréquents d'abord : [{ id ou ref, fois, date }].
-  // Une ligne importée sans produit relié n'a que sa référence ; parRef (facultatif) la relie au catalogue.
-  function habitudes(db, tiersId, parRef) {
-    const debut = D.ajout(D.auj(), -JOURS); const rendu = D.quantitesRendues(db); const par = new Map();
-    (db.commandes || []).forEach((c) => { if (c.tiers !== tiersId || ['brouillon', 'annulee'].includes(c.etat) || String(c.date || '').slice(0, 10) < debut) return; const vus = new Set();
-      (c.lignes || []).forEach((l) => { const ref = cleRef(l.ref_import); const id = l.produit || (ref && parRef && parRef(ref)) || ''; if ((!id && !ref) || FRAIS.test(String(l.desc || '').trim()) || !(D.qteVendue(rendu, l) > 0)) return;
-        const k = id ? `id:${id}` : `ref:${ref}`; if (vus.has(k)) return; vus.add(k);
-        const x = par.get(k) || { id, ref: id ? '' : ref, fois: 0, date: '' }; x.fois += 1; if (String(c.date) > x.date) x.date = String(c.date); par.set(k, x); }); });
-    return [...par.values()].filter((x) => x.fois >= FOIS).sort((a, b) => b.fois - a.fois || b.date.localeCompare(a.date));
+  // Une ligne importée sans produit relié n'a que sa référence ; parRef (facultatif, PC) la relie au catalogue. Clé : « id:… » ou « ref:… ».
+  const article = (k) => (k.startsWith('id:') ? { id: k.slice(3), ref: '' } : { id: '', ref: k.slice(4) });
+  const cleLigne = (l, parRef) => { const ref = cleRef(l.ref_import); const id = l.produit || (ref && parRef && parRef(ref)) || ''; return FRAIS.test(String(l.desc || '').trim()) ? '' : id ? `id:${id}` : ref ? `ref:${ref}` : ''; };
+  const court = (t) => { const x = String(t || '').trim(); return x.length > 48 ? `${x.slice(0, 47).trim()}…` : x; };
+  const plusForts = (m) => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+
+  // Tout ce que les commandes des 2 dernières années disent pour ce client : { souvent, avec, metier } = [{ id ou ref, dit }], du plus au moins utile,
+  // et achetes : les clés de tout ce qu'il a déjà pris (« avec » et « métier » ne montrent que du nouveau pour lui).
+  function suggestions(db, d, parRef) {
+    const debut = D.ajout(D.auj(), -JOURS); const rendu = D.quantitesRendues(db); const nom = new Map(); const paniers = []; const seul = new Map(); const moi = new Map();
+    for (const c of db.commandes || []) { const date = String(c.date || ''); if (['brouillon', 'annulee'].includes(c.etat) || date.slice(0, 10) < debut) continue; const l = new Set();
+      for (const x of c.lignes || []) { const k = cleLigne(x, parRef); if (!k || !(D.qteVendue(rendu, x) > 0)) continue; l.add(k); if (x.desc && !nom.has(k)) nom.set(k, x.desc); }
+      if (!l.size) continue; paniers.push({ tiers: c.tiers, l }); l.forEach((k) => { seul.set(k, (seul.get(k) || 0) + 1); if (c.tiers === d.tiers) { const x = moi.get(k) || { fois: 0, date: '' }; x.fois += 1; if (date > x.date) x.date = date; moi.set(k, x); } }); }
+    const souvent = [...moi].filter(([, x]) => x.fois >= FOIS).sort((a, b) => b[1].fois - a[1].fois || b[1].date.localeCompare(a[1].date)).map(([k, x]) => ({ ...article(k), dit: `Commandé ${x.fois} fois, la dernière le ${D.jour(x.date)}` }));
+
+    // Souvent acheté avec : au moins 2 commandes en commun, et plus que le hasard (comme ensemble.py). Les articles de la commande comptent d'abord, puis tous ceux du client.
+    const ici = new Set(); (d.lignes || []).forEach((x) => { const k = cleLigne(x, parRef); if (k) { ici.add(k); if (x.desc) nom.set(k, x.desc); } });
+    const liens = new Map(); [...ici, ...moi.keys()].forEach((k) => liens.set(k, new Map()));
+    paniers.forEach(({ l }) => l.forEach((a) => { const m = liens.get(a); if (m) l.forEach((b) => { if (b !== a && !moi.has(b) && !ici.has(b)) m.set(b, (m.get(b) || 0) + 1); }); }));
+    const note = new Map(); const source = new Map();
+    liens.forEach((m, a) => { const bons = new Map(); m.forEach((n, b) => { if (n >= FOIS && n * paniers.length > seul.get(a) * seul.get(b)) bons.set(b, n / Math.sqrt(seul.get(b))); });
+      plusForts(bons).slice(0, 15).forEach(([b], rang) => { const v = ((ici.has(a) ? 1000 : 0) + (moi.get(a) || { fois: 1 }).fois) / (rang + 1); note.set(b, (note.get(b) || 0) + v); if (!source.has(b) || v > source.get(b).v) source.set(b, { v, a }); }); });
+    const avec = plusForts(note).map(([k]) => ({ ...article(k), dit: nom.get(source.get(k).a) ? `Souvent pris avec ${court(nom.get(source.get(k).a))}` : '' }));
+
+    // Son métier : clients du même code NAF, puis des mêmes deux premiers chiffres. Un article compte s'il est pris par au moins 3 d'entre eux.
+    const code = new Map((db.tiers || []).map((t) => [t.id, String(t.naf || '').toUpperCase().replace(/[^0-9A-Z]/g, '')])); const sien = code.get(D.idTiers(db, d.tiers)) || ''; const metier = []; const vus = new Set();
+    if (sien.length >= 4) for (const c of [sien, sien.slice(0, 2)]) { const par = new Map();
+      paniers.forEach(({ tiers, l }) => { const t = code.has(tiers) ? tiers : D.idTiers(db, tiers); const n = code.get(t) || ''; if (n.length < 4 || (n !== c && (c.length > 2 || n.slice(0, 2) !== c))) return; l.forEach((k) => { if (moi.has(k) || ici.has(k)) return; if (!par.has(k)) par.set(k, new Set()); par.get(k).add(t); }); });
+      plusForts(new Map([...par].map(([k, x]) => [k, x.size]))).forEach(([k, n]) => { if (n >= CLIENTS && !vus.has(k)) { vus.add(k); metier.push({ ...article(k), dit: `Pris par ${n} clients de ce métier` }); } }); }
+    return { souvent: souvent.slice(0, 40), avec: avec.slice(0, 40), metier: metier.slice(0, 40), achetes: new Set(moi.keys()) };
   }
 
-  // Les deux listes finales : [{ p, dit }]. trouver(x) rend la fiche d'une proposition ; prix(p) le prix unitaire du client.
-  function choisir(db, d, comp, hab, trouver, prix) {
-    const pris = new Set(idsDe(d));
-    const garder = (l, dit) => { const r = []; for (const x of l) { const p = trouver(x); if (!p || pris.has(p.id) || !p.en_vente || FRAIS.test(String(p.libelle || '').trim()) || !(prix(p) > 0) || D.manqueStock(p, D.pasVente(p), D.misDeCote(db, p.id))) continue;
-      pris.add(p.id); r.push({ p, dit: dit(x) }); if (r.length === MAX) break; } return r; };
-    return { avec: garder(comp, (x) => x.dit || ''), souvent: garder(hab, (x) => `Commandé ${x.fois} fois, la dernière le ${D.jour(x.date)}`) };
+  // Les listes finales, dans l'ordre à montrer : [{ titre, l: [{ p, dit }] }], sans liste vide. trouver(x) rend la fiche d'une proposition ; prix(p) le prix unitaire du client.
+  function choisir(db, d, comp, s, trouver, prix) {
+    const pris = new Set(idsDe(d)); const connu = (p) => s.achetes.has(`id:${p.id}`) || s.achetes.has(`ref:${cleRef(p.ref)}`);
+    const garder = (l, nouveau) => { const r = []; for (const x of l) { const p = trouver(x); if (!p || pris.has(p.id) || !p.en_vente || (nouveau && connu(p)) || FRAIS.test(String(p.libelle || '').trim()) || !(prix(p) > 0) || D.manqueStock(p, D.pasVente(p), D.misDeCote(db, p.id))) continue;
+      pris.add(p.id); r.push({ p, dit: x.dit || '' }); if (r.length === MAX) break; } return r; };
+    const usage = garder(comp); // choisi en premier : l'article indispensable garde sa raison (« Pour appliquer »)
+    return [{ titre: 'Ce client achète souvent', l: garder(s.souvent) }, { titre: 'Souvent acheté avec ses articles', l: garder(s.avec, true) }, { titre: 'Les clients de son métier prennent aussi', l: garder(s.metier, true) }, { titre: 'Va avec cette commande', l: usage }].filter((g) => g.l.length);
   }
-  D.proposer = { complements, habitudes, choisir, idsDe };
+  D.proposer = { complements, suggestions, choisir, idsDe };
   if (!U) return;
 
   // ---------- fenêtre du PC ----------
@@ -72,7 +95,7 @@
     const brancher = (b) => { b.classList.add('pro-boite'); b.querySelector('[data-pro-fin]').addEventListener('click', finaliser); };
     const montrer = (y = -1) => { const d = doc(); if (!d || d.etat !== 'brouillon') { v.fermer(); v.rendre(); return; }
       const nom = (D.tiers(v.db, d.tiers) || {}).nom || 'ce client';
-      v.fenetre(titre, `<p class="erp-gris">Ces articles peuvent intéresser ${esc(nom)}. Ajoutez ceux que vous voulez, puis finalisez.</p>${groupe('Va avec cette commande', etat.l.avec)}${groupe('Ce client en commande souvent', etat.l.souvent)}`, pied(), (b) => {
+      v.fenetre(titre, `<p class="erp-gris">Ces articles peuvent intéresser ${esc(nom)}. Ajoutez ceux que vous voulez, puis finalisez.</p>${etat.l.map((g) => groupe(g.titre, g.l)).join('')}`, pied(), (b) => {
         brancher(b); if (y >= 0) b.classList.add('suite'); b.querySelector('[data-pro-total]').textContent = `Total : ${D.euros(D.ht(d))} HT`; const corps = b.querySelector('.crm-boite-corps'); corps.scrollTop = Math.max(0, y);
         b.addEventListener('input', (e) => { const li = e.target.closest('[data-pro]'); if (li) etat.qte.set(li.dataset.pro, e.target.value); });
         const plus = (li) => { const db = v.db; const p = D.produit(db, li.dataset.pro); const dd = doc(); if (!p || !dd) return; const q = D.qteVente(p, Math.max(1, +li.querySelector('input').value || 1));
@@ -83,8 +106,8 @@
         b.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.pro-l input')) { e.preventDefault(); plus(e.target.closest('[data-pro]')); } }); }); };
     const preparer = (comp) => { const db = v.db; const d = doc(); let refs = null;
       const parRef = (r) => { if (!refs) { refs = new Map(); db.produits.forEach((p) => { const k = cleRef(p.ref); if (k && !refs.has(k)) refs.set(k, p.id); }); } return refs.get(r); };
-      etat.l = choisir(db, d, comp, habitudes(db, d.tiers, parRef), (x) => D.produit(db, x.id), (p) => +D.prixPour(db, d.tiers, p.id).pu || 0);
-      return etat.l.avec.length + etat.l.souvent.length > 0; };
+      etat.l = choisir(db, d, comp, suggestions(db, d, parRef), (x) => D.produit(db, x.id), (p) => +D.prixPour(db, d.tiers, p.id).pu || 0);
+      return etat.l.length > 0; };
     const ids = idsDe(d0); if (!ids.length) return false;
     const pret = memo.get(ids.slice(0, 100).join());
     if (pret) { if (!preparer(pret)) return false; montrer(); return true; }
