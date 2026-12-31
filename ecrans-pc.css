@@ -72,11 +72,18 @@ body.clavier .hote-pc { bottom: 0; }
 }
 @media (max-width: 899px) {
   /* Messages : la liste, ou la conversation */
-  .hote-pc[data-hote=messages] { padding: calc(8px + var(--m-haut)) 10px 8px; }
+  .hote-pc:is([data-hote=messages], [data-hote=mails]) { padding: calc(8px + var(--m-haut)) 10px 8px; }
   .hote-pc .page-agenda.page-messagerie { grid-template-columns: minmax(0, 1fr); padding: 0; }
   .app:not(.en-conversation) .page-messagerie > .msg-conv, .app.en-conversation .page-messagerie > .msg-cote { display: none; }
-  .en-conversation .hote-pc[data-hote=messages] { padding: var(--m-haut) 0 var(--m-bas); }
+  .en-conversation .hote-pc:is([data-hote=messages], [data-hote=mails]) { padding: var(--m-haut) 0 var(--m-bas); }
   .en-conversation .msg-conv { border: 0 !important; border-radius: 0 !important; }
 }
 .msg-retour { display: none; }
 @media (max-width: 899px) { .msg-retour { display: grid; place-items: center; width: 44px; height: 44px; flex: none; margin-left: -6px; border: 1px solid var(--ligne); border-radius: 50%; background: none; color: inherit; font: 400 26px/1 sans-serif; padding: 0 2px 4px 0; } }
+/* Messages : l'équipe, ou les mails (31/12/2026) */
+.hote-pc:is([data-hote=messages], [data-hote=mails]) { display: flex; flex-direction: column; } .hote-pc:is([data-hote=messages], [data-hote=mails]) > .page-agenda { flex: 1; min-height: 0; height: auto; }
+.bascule-messages { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 10px; border-radius: 999px; background: var(--surface-3); width: min(360px, 100%); align-self: center; }
+.bascule-messages button { min-height: 44px; border: 0; border-radius: 999px; background: none; color: var(--texte-2); font: 600 14px Montserrat, sans-serif; } .bascule-messages button[aria-current] { background: var(--v4-cuivre, var(--metal)); color: #080808; font-weight: 700; }
+.en-conversation .bascule-messages { display: none; }
+@media (max-width: 899px) { .en-conversation .hote-pc[data-hote=mails] .ma-lecture { border-radius: 0; } }
+@media (min-width: 900px) { .en-conversation .bascule-messages { display: grid; } }

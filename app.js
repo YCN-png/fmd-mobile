@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.441"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.442"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -75,7 +75,7 @@
   // Caché au départ : l'écran peut être montré à un client, et la liste donne les prix des autres.
   const CLE_HISTO = 'fmd-mobile-historique-prix';
   let histoVisible = (() => { try { return localStorage.getItem(CLE_HISTO) === '1'; } catch { return false; } })();
-  const ROUTES = /^(accueil|agenda|taches|notes|messages|clients|stock|devis|inventaire|commerce)$/;
+  const ROUTES = /^(accueil|agenda|taches|notes|messages|mails|clients|stock|devis|inventaire|commerce)$/;
   const moi = () => (S.user ? S.user.id : null);
   const profil = (id) => S.profils.find((p) => p.id === id);
   const visible = (m) => !((m.de === moi() && m.masque_de) || (m.a === moi() && m.masque_a));
@@ -507,7 +507,7 @@
   // mêmes fichiers (app/js, app/css, copiés par construire.js), montés ici. Rien n'est réécrit : une nouveauté du PC arrive aussi ici.
   // Les styles du PC et ceux de l'appli portent les mêmes noms (.btn, .carte…) : un seul des deux jeux est actif à la fois
   // (choisirStyles). Barre du bas, messages et alertes : commun.css, toujours actif. Réglages tactiles : ecrans-pc.css.
-  const ECRANS_PC = { inventaire: 'inventaire', agenda: 'agenda', taches: 'taches', notes: 'notes', messages: 'messages', conv: 'messages' };
+  const ECRANS_PC = { inventaire: 'inventaire', agenda: 'agenda', taches: 'taches', notes: 'notes', messages: 'messages', conv: 'messages', mails: 'mails' };
   const ecranPc = (route) => ECRANS_PC[route] || '';
   try { if (!localStorage.getItem('fmd-serveur-panneau')) localStorage.setItem('fmd-serveur-panneau', 'range'); } catch { /* panneau « Serveur » rangé au départ : il couvrait les pages */ }
   const PC = { nom: '', hote: null, instance: null, conv: null, rdv: null };
@@ -515,7 +515,7 @@
     document.querySelectorAll('link[data-ecrans]').forEach((l) => { const eteint = (l.dataset.ecrans === 'pc') !== pc; if (l.disabled !== eteint) l.disabled = eteint; });
     document.documentElement.classList.toggle('ecran-pc', pc);
   }
-  const ctxPc = () => ({ sb, moi: { id: moi(), nom: nomDe(S.profil) }, admin: ['admin', 'super_admin'].includes((S.profil || {}).role), notifier: toast, esc, taches: true, crm: !!S.crm, ouvrirCrm: ouvrirRouteCrm });
+  const ctxPc = () => ({ sb, moi: { id: moi(), nom: nomDe(S.profil) }, admin: ['admin', 'super_admin'].includes((S.profil || {}).role), notifier: toast, esc, taches: true, crm: !!S.crm, ouvrirCrm: ouvrirRouteCrm, plein: (oui) => app.classList.toggle('en-conversation', !!oui) });
   // Lien « Ouvrir » d'un message ou d'un rendez-vous (route du CRM du PC) → la page de l'appli.
   function ouvrirRouteCrm(route) {
     const [tete, , id] = String(route || '').split('/'); const k = CLE_TYPE[tete];
@@ -593,9 +593,14 @@
     }
     if (nom === 'inventaire') placerInventaire(PC.hote);
     else {
-      const z = document.createElement('div'); z.className = 'page-agenda'; z.id = 'page-agenda'; PC.hote.appendChild(z);
+      const z = document.createElement('div'); z.className = 'page-agenda'; z.id = 'page-agenda';
+      if (nom === 'messages' || nom === 'mails') { // même entrée de la barre du bas : l'équipe, ou la boîte mail (31/12/2026)
+        const n = document.createElement('nav'); n.className = 'bascule-messages'; n.setAttribute('aria-label', 'Messages'); n.innerHTML = [['messages', 'Équipe'], ['mails', 'Mails']].map(([r, t]) => `<button type="button" data-vers="${r}"${r === nom ? ' aria-current="page"' : ''}>${t}</button>`).join('');
+        n.addEventListener('click', (e) => { const b = e.target.closest('[data-vers]'); if (b && b.dataset.vers !== PC.nom) { S.conv = null; aller(b.dataset.vers); } }); PC.hote.appendChild(n);
+      }
+      PC.hote.appendChild(z);
       if (nom === 'messages') monterMessages(z);
-      else PC.instance = { agenda: window.FMDAgenda, taches: window.FMDTaches, notes: window.FMDNotes }[nom].monter(z, ctxPc());
+      else PC.instance = { agenda: window.FMDAgenda, taches: window.FMDTaches, notes: window.FMDNotes, mails: window.FMDMails }[nom].monter(z, ctxPc());
     }
     PC.hote.scrollTop = 0; adresseRoute();
   }
@@ -625,7 +630,7 @@
   function dock() {
     const n = nonLus();
     const b = (r, nom, lib, autres = []) => `<button type="button" data-aller="${r}" class="${S.route === r || autres.includes(S.route) ? 'actif' : ''}" aria-label="${lib}" title="${lib}"${S.route === r ? ' aria-current="page"' : ''}>${ico(nom, 22)}<span>${lib}</span>${r === 'messages' && n ? `<span class="badge">${n}</span>` : ''}</button>`;
-    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Tiers', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Catalogue', ['produit'])}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv'])}</nav>`;
+    return `<nav class="dock" aria-label="Navigation">${b('accueil', 'accueil', 'Accueil')}${b('clients', 'clients', 'Tiers', ['client'])}${b('commerce', 'devis', 'Commerce', ['devis', 'doc'])}${b('stock', 'stock', 'Catalogue', ['produit'])}${b('inventaire', 'codebarre', 'Inventaire')}${b('agenda', 'agenda', 'Agenda', ['taches'])}${b('notes', 'notes', 'Notes')}${b('messages', 'messages', 'Messages', ['conv', 'mails'])}</nav>`;
   }
   const btnCompte = () => `<button type="button" class="avatar" data-compte aria-label="Mon compte">${esc(nomDe(S.profil).charAt(0).toUpperCase())}</button>`;
   const entete = (petit, titre, retour) => `<header class="entete"><div style="display:flex;align-items:flex-end;gap:12px">${retour ? `<button type="button" class="retour" data-aller="${retour}" aria-label="Retour">${ico('retour', 20, 2.2)}</button>` : ''}<div><small>${esc(petit)}</small><h1>${titre}</h1></div></div>${btnCompte()}</header>`;
@@ -729,7 +734,7 @@
         ${carteVentes(v, margePc)}
         <section class="tuiles" aria-label="Actions rapides">${tuile('assets/v4/carnet.webp', 'Nouvelle proposition commerciale', 'data-nouveau-devis')}${tuile('rayons/box.webp', 'Nouvelle commande', 'data-nouvelle-commande')}${tuile('rayons/helmet.webp', 'Nouveau client', 'data-nouveau-tiers="C"')}${tuile('rayons/loupe.webp', 'Scanner un produit', 'data-scanner-accueil')}</section>
         <section class="widget w-suivre" aria-label="Commandes à suivre"><div class="tete"><h2>Commandes à suivre</h2>${cmds.length ? '<button type="button" class="lien-tout" data-toutes-commandes>Tout voir</button>' : ''}</div>${cmds.length ? `<div class="convs">${cmds.slice(0, 4).map((c) => { const t = tiersDe(c.tiers); return `<button type="button" class="conv" data-voir-doc="commandes:${esc(c.id)}">${t ? avatarTiers(t, 46) : ''}<span class="txt"><b>${esc(c.nomTiers)}</b><small>${esc(c.ref)} · ${euros(c.ht)} HT</small></span><span class="etat ${c.etat[1]}">${esc(c.etat[0])}</span></button>`; }).join('')}</div>` : '<p class="vide">Aucune commande en cours.</p>'}</section>
-        <section class="widget widget-messages" aria-label="Messages"><div class="tete"><h2>Messages</h2>${nonLus() ? `<span class="compteur">${nonLus()}</span>` : ''}</div>${convs.length ? `<div class="convs">${convs.map(ligneConv).join('')}</div>` : '<p class="vide">Aucun message.</p>'}${pied}</section>
+        <section class="widget widget-messages" aria-label="Messages"><div class="tete"><h2>Messages</h2>${nonLus() ? `<span class="compteur">${nonLus()}</span>` : ''}<button type="button" class="lien-tout" data-aller="mails">Mes mails</button></div>${convs.length ? `<div class="convs">${convs.map(ligneConv).join('')}</div>` : '<p class="vide">Aucun message.</p>'}${pied}</section>
         <section class="widget w-taches" aria-label="Tâches"><div class="tete"><h2>Tâches</h2><button type="button" class="lien-tout" data-aller="taches">${restantes.length ? `Tout voir (${restantes.length})` : 'Ouvrir'}</button></div>${taches.length ? taches.map((t) => ligneTache(t, true)).join('') : '<p class="vide">Tout est fait.</p>'}</section>
         ${raccourciNotes()}
       </div>`;
@@ -2290,7 +2295,7 @@
   //   le téléphone (html2canvas) puis mis en pages A4 (jsPDF) : en-tête rose gold sur chaque page, pied de page FMD.
   // • Message : même texte que le PC (D.mailDoc, signature du compte). À = e-mail du contact / du client ; Copie = Farid.
   // • Envoi direct : boîte IONOS du commercial (comme « Envoyer depuis FMD » sur le PC), par la fonction serveur
-  //   supabase/functions/envoyer-document. Mot de passe tapé une fois par le commercial, gardé SEULEMENT sur ce téléphone.
+  //   la fonction serveur « mails » (31/12/2026). Mot de passe tapé une fois, chiffré sur le serveur FMD, jamais gardé sur le téléphone.
   // • Sans boîte IONOS : « Partager le PDF » (Mail, Gmail… du téléphone) ou « Ouvrir ma messagerie » (À, Copie, Objet et
   //   message déjà remplis + lien de téléchargement du PDF valable 30 jours).
   const PATRON_EMAIL = 'farid.medegueb@fmdistrib.fr';
@@ -2298,7 +2303,15 @@
   const emailsClient = (tiersId) => { const db = S.crm || {}; const t = tiersDe(tiersId) || {}; const ks = (db.contacts || []).filter((k) => k.tiers === tiersId); const k = ks.find((x) => x.defaut) || ks[0];
     return [...new Set([k && k.email, t.email, ...ks.map((x) => x.email)].filter(Boolean).map((x) => String(x).trim()))]; };
   const CLE_BOITE = () => 'fmd-mobile-boite-' + moi();
-  const boite = () => { try { const b = JSON.parse(localStorage.getItem(CLE_BOITE()) || 'null'); return b && b.adresse && b.motdepasse ? b : null; } catch { return null; } };
+  // Boîte reliée sur le serveur, la même que l'écran Mails (31/12/2026). Avant, le mot de passe restait en clair sur le téléphone :
+  // il est relié une dernière fois, puis effacé d'ici.
+  let boiteServeur = null; const boite = () => boiteServeur;
+  async function lireBoite() {
+    const r = await window.FMDMails.appeler(sb, { action: 'etat' }); let vieille = null; try { vieille = JSON.parse(localStorage.getItem(CLE_BOITE()) || 'null'); } catch { /* illisible */ }
+    boiteServeur = r.relie ? r : null;
+    if (vieille && !r.relie && vieille.adresse && vieille.motdepasse) { try { boiteServeur = await window.FMDMails.appeler(sb, { action: 'relier', adresse: vieille.adresse, motdepasse: vieille.motdepasse, nom: vieille.nom || nomDe(S.profil) }); } catch (e) { if (e.code !== 'motdepasse') throw e; } }
+    try { localStorage.removeItem(CLE_BOITE()); } catch { /* */ }
+  }
   const scripts = {};
   const chargerScript = (src) => scripts[src] || (scripts[src] = new Promise((ok, ko) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = () => { delete scripts[src]; ko(new Error('fichier ' + src + ' introuvable (connexion ?)')); }; document.head.appendChild(el); }));
   async function outilsPdf() {
@@ -2373,13 +2386,13 @@
   }
   // ---------- feuille « Envoyer par e-mail » ----------
   function htmlEnvoi() {
-    const E = S.envoi; const [k, id] = E.cle.split(':'); const d = docPar(k, id); const t = d && tiersDe(d.tiers); const b = boite();
+    const E = S.envoi; const [k, id] = E.cle.split(':'); const d = docPar(k, id); const t = d && tiersDe(d.tiers); const b = E.changer ? null : boite();
     const typeTxt = k === 'commandes' ? 'la commande' : 'la proposition commerciale'; const sugg = emailsClient(d && d.tiers);
     const pj = E.pdfEtat === 'ok' ? `<span>${ico('devis', 16)} <b>${esc(E.pdf.nom)}</b> · ${E.pdf.pages} page${E.pdf.pages > 1 ? 's' : ''} · ${Math.max(1, Math.round(E.pdf.blob.size / 1024))} Ko</span><button type="button" class="lien" data-env-voir>Voir le PDF</button>`
       : E.pdfEtat === 'err' ? `<span class="erreur-remise" style="margin:0">PDF impossible : ${esc(E.pdfErr || '')}</span><button type="button" class="lien" data-env-refaire>Réessayer</button>` : '<span>Préparation du PDF…</span>';
-    const boiteHtml = b ? `<p class="env-boite">✉ Envoyé depuis <b>${esc(b.adresse)}</b> (IONOS) · <button type="button" class="lien" data-env-boite-changer>changer</button></p>
+    const boiteHtml = E.boiteLue === false ? '<p class="env-boite">Lecture de votre boîte mail…</p>' : b ? `<p class="env-boite">✉ Envoyé depuis <b>${esc(b.adresse)}</b> (IONOS) · <button type="button" class="lien" data-env-boite-changer>changer</button></p>
         <button type="button" class="btn-metal plein" data-env-envoyer ${E.pdfEtat === 'ok' && !E.enCours ? '' : 'disabled'}>${ico('envoyer', 18, 2.2)} ${E.enCours ? 'Envoi en cours…' : 'Envoyer'}</button>`
-      : `<div class="env-boite-form"><p><b>Envoyer directement depuis FMD</b> : connectez une fois votre boîte e-mail IONOS sur ce téléphone (comme sur le PC). Le mot de passe reste sur ce téléphone.</p>
+      : `<div class="env-boite-form"><p><b>Envoyer directement depuis FMD</b> : reliez une fois votre boîte e-mail IONOS. Le mot de passe est chiffré sur le serveur FMD ; vos mails s’ouvrent aussi dans Messages › Mails.</p>
         <label class="champ">Adresse e-mail IONOS<input type="email" data-env="badr" value="${esc(E.badr || '')}" placeholder="prenom.nom@fmdistrib.fr" autocomplete="username"></label>
         <label class="champ">Mot de passe de la boîte mail<input type="password" data-env="bmdp" value="${esc(E.bmdp || '')}" autocomplete="current-password"></label>
         <button type="button" class="btn-metal plein" data-env-boite-ok ${E.pdfEtat === 'ok' && !E.enCours ? '' : 'disabled'}>${E.enCours ? 'Connexion à IONOS…' : 'Connecter ma boîte et envoyer'}</button></div>`;
@@ -2404,7 +2417,8 @@
     const [k, id] = cle.split(':'); const d = docPar(k, id); if (!d) { toast('Document introuvable.'); return; }
     const p = patron(); const moiEmail = (S.user && S.user.email) || ''; const pm = (S.profil && S.profil.preferences && S.profil.preferences.mail_ionos) || {};
     S.envoi = { cle, a: emailsClient(d.tiers)[0] || '', cc: p.email && p.email !== moiEmail ? p.email : '', sujet: '', corps: '', copieMoi: true, pdf: null, pdfEtat: 'prep',
-      badr: pm.adresse || (/@fmdistrib\.fr$/i.test(moiEmail) ? moiEmail : ''), bmdp: '', info: '', externe: false };
+      badr: pm.adresse || (/@fmdistrib\.fr$/i.test(moiEmail) ? moiEmail : ''), bmdp: '', info: '', externe: false, boiteLue: false, jeton: crypto.randomUUID() }; const E = S.envoi;
+    lireBoite().catch((er) => { E.info = er.message; E.infoErr = true; }).finally(() => { E.boiteLue = true; if (S.envoi === E) majEnvoi(); });
     S.feuille = `<div class="feuille" data-fermer-feuille><div class="panneau" role="dialog" aria-modal="true" data-envoi>${htmlEnvoi()}</div></div>`; rendre(true);
     preparerPdfEnvoi();
   }
@@ -2419,29 +2433,24 @@
   const listeMails = (x) => String(x || '').split(/[;,\s]+/).map((m) => m.trim()).filter(Boolean);
   const mailOk = (m) => /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(m);
   function verifierAdresses(E) { const a = listeMails(E.a), cc = listeMails(E.cc); if (!a.length) return 'Indiquez l’adresse e-mail du client.'; const m = [...a, ...cc].find((x) => !mailOk(x)); return m ? `Adresse invalide : ${m}` : ''; }
-  async function appelEnvoi(corps) {
-    const { data, error } = await sb.functions.invoke('envoyer-document', { body: corps });
-    if (!error) return data || { ok: false, erreur: 'réponse vide' };
-    try { const j = await error.context.json(); if (j && j.erreur) return j; } catch { /* message générique */ }
-    return { ok: false, erreur: /Failed to send|fetch/i.test(error.message || '') ? 'pas de connexion au serveur (réseau ?)' : error.message };
-  }
   async function envoyerDirect(nouvelle) {
     const E = S.envoi; if (!E || E.enCours || E.pdfEtat !== 'ok') return; const err = verifierAdresses(E); if (err) { infoEnvoi(err, true); return; }
-    let b = boite();
-    if (nouvelle) { const adr = String(E.badr || '').trim(); if (!mailOk(adr) || !E.bmdp) { infoEnvoi('Indiquez l’adresse et le mot de passe de votre boîte IONOS.', true); return; }
-      b = { adresse: adr, motdepasse: E.bmdp, serveur: 'smtp.ionos.fr', nom: nomDe(S.profil) }; }
-    if (!b) return;
+    const adr = String(E.badr || '').trim(); if (nouvelle && (!mailOk(adr) || !E.bmdp)) { infoEnvoi('Indiquez l’adresse et le mot de passe de votre boîte IONOS.', true); return; }
+    if (!nouvelle && !boite()) return;
     E.enCours = true; infoEnvoi(nouvelle ? 'Connexion à IONOS…' : 'Envoi en cours…');
-    const [k, id] = E.cle.split(':'); const d = docPar(k, id);
-    const r = await appelEnvoi({ boite: b, a: listeMails(E.a), cc: listeMails(E.cc), sujet: E.sujet, corps: E.corps, pdf: E.pdf.b64, nomPdf: E.pdf.nom, copieMoi: !!E.copieMoi });
-    if (S.envoi !== E) return; E.enCours = false;
-    if (!r.ok) { if (nouvelle && /refuse/i.test(r.erreur || '')) E.bmdp = '';
-      infoEnvoi('Non envoyé : ' + (r.erreur || 'erreur inconnue'), true); return; }
-    if (nouvelle) { try { localStorage.setItem(CLE_BOITE(), JSON.stringify(b)); } catch { /* gardée pour cet envoi seulement */ } E.bmdp = ''; }
+    const [k, id] = E.cle.split(':'); const d = docPar(k, id); let r;
+    try {
+      if (nouvelle) { boiteServeur = await window.FMDMails.appeler(sb, { action: 'relier', adresse: adr, motdepasse: E.bmdp, nom: nomDe(S.profil) }); E.bmdp = ''; E.changer = false; if (S.envoi !== E) return; infoEnvoi('Envoi en cours…'); }
+      r = await window.FMDMails.appeler(sb, { action: 'envoyer', jeton: E.jeton, a: listeMails(E.a), cc: listeMails(E.cc), cci: E.copieMoi ? [boite().adresse] : [], sujet: E.sujet, texte: E.corps, pieces: [{ nom: E.pdf.nom, type: 'application/pdf', b64: E.pdf.b64 }] });
+    } catch (er) {
+      E.enCours = false; if (er.code === 'motdepasse' || er.code === 'relier') { E.bmdp = ''; E.changer = true; } if (S.envoi !== E) return;
+      infoEnvoi((er.code === 'incertain' ? '' : 'Non envoyé : ') + er.message, true); return;
+    }
+    const de = boite().adresse; E.jeton = crypto.randomUUID(); if (S.envoi !== E) { noterEnvoi(E, `depuis ${de}`); return; } E.enCours = false;
     const dest = listeMails(E.a).join(', '); const copie = listeMails(E.cc);
-    infoEnvoi(`✓ E-mail envoyé à ${dest}${copie.length ? ` (copie : ${copie.join(', ')})` : ''} avec le PDF.`);
+    infoEnvoi(`✓ E-mail envoyé à ${dest}${copie.length ? ` (copie : ${copie.join(', ')})` : ''} avec le PDF.${r.refuses ? ` Adresse refusée : ${r.refuses.join(', ')}.` : ''}`);
     toast(`${d ? d.ref : 'Document'} envoyé à ${dest}.`);
-    noterEnvoi(E, `depuis ${r.de || b.adresse}`);
+    noterEnvoi(E, `depuis ${de}`);
   }
   async function noterEnvoi(E, via) {
     const [k, id] = E.cle.split(':'); const auteur = nomDe(S.profil); const dest = listeMails(E.a).join(', '); const copie = listeMails(E.cc);
@@ -2490,7 +2499,7 @@
     if (!S.envoi || !t.closest('.panneau[data-envoi]')) return false;
     if (t.closest('[data-env-envoyer]')) { envoyerDirect(false); return true; }
     if (t.closest('[data-env-boite-ok]')) { envoyerDirect(true); return true; }
-    if (t.closest('[data-env-boite-changer]')) { try { localStorage.removeItem(CLE_BOITE()); } catch { /* */ } majEnvoi(); return true; }
+    if (t.closest('[data-env-boite-changer]')) { S.envoi.changer = true; majEnvoi(); return true; }
     if (t.closest('[data-env-partager]')) { partagerPdf(); return true; }
     if (t.closest('[data-env-voir]')) { voirPdf(); return true; }
     if (t.closest('[data-env-mailto]')) { ouvrirMessagerie(); return true; }
