@@ -898,6 +898,9 @@
   D.estEntree = (m) => (+(m && m.qte) || 0) > 0 && ['commande', 'initial', 'manuel'].includes(D.natureMouvement(m));
   // Date de la dernière entrée, gardée sur la fiche (p.entree_stock, 29/12/2026, CRM › Déstockage) : la liste des mouvements ne garde que 500 lignes.
   const noterEntree = (p, d) => { const j = String(d || '').slice(0, 10); if (!p || !j || j <= String(p.entree_stock || '')) return false; p.entree_stock = j; return true; };
+  // Journal du stock (31/12/2026, js/erp-journal-stock.js) : les 10 derniers mouvements voyagent AVEC la fiche. La base les recopie dans
+  // stock_journal (Farid seul) au moment où le stock change, voir infra/vps/journalstock/journal-stock.sql.
+  D.noterMvt = (p, m) => { p.mvts = [...(Array.isArray(p.mvts) ? p.mvts : []), m].slice(-10); };
   D.mouvement = (db, produitId, qte, motif, o = {}) => {
     const p = D.produit(db, produitId); if (!p) return;
     const avant = +p.stock || 0;
@@ -912,6 +915,7 @@
     if (!p.flux || typeof p.flux !== 'object') p.flux = {};
     p.flux[nature] = D.arrondi((+p.flux[nature] || 0) + qte);
     db.mouvements.unshift({ id: mvId, d: o.d || D.maintenant(), produit: produitId, entrepot: 'Magasin', qte, motif, nature, par: o.par || D.MOI, ...(o.doc ? { doc: o.doc } : {}) });
+    if (qte) D.noterMvt(p, { id: mvId, q: qte, n: nature, m: motif || '', par: o.par || D.MOI, ...(o.doc ? { doc: o.doc } : {}) });
     if (D.estEntree({ qte, nature })) noterEntree(p, o.d || D.maintenant());
     if (db.mouvements.length > 500) db.mouvements.splice(500).forEach((m) => { if (!D.estEntree(m)) return; const x = D.produit(db, m.produit); if (noterEntree(x, m.d)) D.toucher(x); });
   };
