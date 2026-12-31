@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.439"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.440"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1977,10 +1977,11 @@
   const trioTxt = (x) => `Base ${euros(x.base)} · remise ${x.remise ? pc(x.remise) : '0 %'} · ${euros(x.net)} HT`;
   const detailPrix = (d, p, qte) => { const px = prixPour(d.tiers, p); const pu = rond2(px.pu * (1 - (+px.remise || 0) / 100)); return `${p.ref || ''} · ${euros(pu)} HT${qte ? ` · quantité ${qte}` : ''}`; };
   // Ajout d'un article au devis / à la commande : déjà présent = quantité + 1 (pas de 2e ligne), remise ramenée au maximum.
-  // Rupture de stock (18/12/2026, même règle que le PC : FMDERP.manqueStock) : pas de proposition ni de commande sur un
+  // Rupture de stock (18/12/2026, même règle que le PC : FMDERP.manqueStock) : pas de commande sur un
   // article qui n'est pas en stock, ni plus que le stock physique (quantité totale de l'article sur le document).
+  // Devis libres depuis le 31/12/2026 (demande de Yacine).
   const qteDoc = (d, id, sauf) => d.lignes.reduce((a, x) => a + (x !== sauf && x.produit === id ? +x.qte || 0 : 0), 0);
-  const manqueStock = (p, qte) => (window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte, window.FMDERP.misDeCote(S.crm || {}, p && p.id)) : ''); // sans ce qui est mis de côté pour des clients
+  const manqueStock = (d, p, qte) => (d.type === 'cmd' && window.FMDERP && window.FMDERP.manqueStock ? window.FMDERP.manqueStock(p, qte, window.FMDERP.misDeCote(S.crm || {}, p && p.id)) : ''); // sans ce qui est mis de côté pour des clients
   // Boîtage de vente (22/12/2026, même règle que le PC : erp-donnees.js) : stock à l'unité, quantité vendue par multiple.
   const FD = () => window.FMDERP;
   const texteBoitage = (p, qte) => (p ? FD().texteBoitage(p, qte) : '');
@@ -2001,7 +2002,7 @@
       <label class="champ">Fournisseur *<input name="fourn_nom" list="liste-fourn" required placeholder="Tapez son nom" autocomplete="off"><datalist id="liste-fourn">${fourns.map((t) => `<option value="${esc(t.nom)}"></option>`).join('')}</datalist></label>
       <div class="deux"><label class="champ">Prix d’achat HT *<input name="pa" inputmode="decimal" required></label><label class="champ">Prix de vente HT<input name="pv" inputmode="decimal"></label></div>
       <label class="champ">Code-barres<input name="code_barres" value="${val('code_barres')}" inputmode="numeric" maxlength="20"></label>
-      <label class="champ">Quantité en stock<input name="stock" inputmode="numeric" placeholder="0"></label><p class="aide">Un produit à 0 est créé, mais ne peut pas être ajouté au document.</p>
+      <label class="champ">Quantité en stock<input name="stock" inputmode="numeric" placeholder="0"></label>${S.devis && S.devis.type === 'cmd' ? '<p class="aide">Un produit à 0 est créé, mais ne peut pas être ajouté à la commande.</p>' : ''}
       <button class="btn-metal" type="submit">Créer le produit</button><button class="btn-verre" type="button" data-fermer>Annuler</button></form>`);
   }
   async function creerProduitDevis(f) {
@@ -2025,7 +2026,7 @@
   }
   function ajouterAuDevis(d, p) {
     const l = d.lignes.find((x) => x.produit === p.id); const pas = FD().pasVente(p); const suivante = l ? FD().qteSuivante(p, l.qte, 1) : pas;
-    const m = manqueStock(p, qteDoc(d, p.id, l) + suivante); if (m) { toast(m); return 0; }
+    const m = manqueStock(d, p, qteDoc(d, p.id, l) + suivante); if (m) { toast(m); return 0; }
     if (l) { l.qte = suivante; const mx = remiseMaxLigne(p, l.pu, l.qte); if ((+l.remise || 0) > mx) l.remise = mx; return l.qte; }
     const px = prixPour(d.tiers, p); d.lignes.push({ produit: p.id, desc: p.libelle || [p.modele, p.couleur, p.taille].filter(Boolean).join(' ') || p.ref, tva: 20, qte: pas, ...px, remise: Math.min(+px.remise || 0, remiseMaxLigne(p, px.pu, pas)) });
     return pas;
@@ -2167,7 +2168,7 @@
       d.saisie.remise = r ? String(r) : ''; const ch = app.querySelector('[data-art-remise]'); if (ch) ch.value = d.saisie.remise; majArticle(); return true; }
     const aq = t.closest('[data-art-qte]'); if (aq && d.saisie) { { const p = S.produitsCache[d.saisie.produit]; d.saisie.qte = Math.max(FD().pasVente(p), FD().qteSuivante(p, d.saisie.qte, +aq.dataset.artQte)); const z = app.querySelector('[data-art-boitage]'); if (z) z.textContent = texteBoitage(p, d.saisie.qte); } const sp = app.querySelector('[data-art-q]'); if (sp) sp.textContent = d.saisie.qte; majArticle(); return true; }
     if (t.closest('[data-art-ok]') && d.saisie) { const a = saisieArticle(d); if (a.trop || a.invalide) { toast(a.trop ? texteTrop(a) : 'Remise invalide.'); return true; }
-      if (!a.l || a.x.qte > a.l.qte) { const m = manqueStock(a.p, qteDoc(d, a.p.id, a.l) + a.x.qte); if (m) { toast(m); return true; } }
+      if (!a.l || a.x.qte > a.l.qte) { const m = manqueStock(d, a.p, qteDoc(d, a.p.id, a.l) + a.x.qte); if (m) { toast(m); return true; } }
       if (a.l && a.x.qte < a.l.qte && !(await demanderPanier('Êtes-vous sûr de supprimer cette quantité ?', a.p, `Quantité ${a.l.qte} → ${a.x.qte}`, true))) return true;
       if (d.saisie.cond) { const t0 = tiersDe(d.tiers); const rc = (t0 && +t0.remise) || 0; const min = plancherPrix(a.p, 1);
         if (a.pu < min - 0.005) { toast(`Prix client non enregistré : ${euros(a.pu)} est sous le minimum accepté à l’unité (${euros(min)}).`); return true; }
@@ -2189,7 +2190,7 @@
     const tl = t.closest('[data-tarif-ligne]'); if (tl) { const l = d.lignes[+tl.dataset.tarifLigne]; if (l) { if (l.tarif === 'choisi') delete l.tarif; else l.tarif = 'choisi'; rendre(true); } return true; }
     const q = t.closest('[data-qte]'); if (q) { const l = d.lignes[+q.dataset.qte]; if (!l) return true;
       const pq = l.produit ? S.produitsCache[l.produit] : null; const delta = FD().qteSuivante(pq, l.qte, +q.dataset.pas) - l.qte; // un boîtage à la fois
-      if (delta > 0 && l.produit) { const m = manqueStock(S.produitsCache[l.produit], qteDoc(d, l.produit) + delta); if (m) { toast(m); return true; } }
+      if (delta > 0 && l.produit) { const m = manqueStock(d, S.produitsCache[l.produit], qteDoc(d, l.produit) + delta); if (m) { toast(m); return true; } }
       // 16/12/2026 : seule question gardée = « Êtes-vous sûr de supprimer… » (une référence ou une quantité)
       if (delta < 0 && !(await demanderPanier(l.qte + delta <= 0 ? 'Êtes-vous sûr de supprimer ce produit du panier ?' : 'Êtes-vous sûr de supprimer cette quantité ?', S.produitsCache[l.produit] || { libelle: l.desc }, l.qte + delta <= 0 ? '' : `Quantité ${l.qte} → ${l.qte + delta}`, true))) return true;
       l.qte += delta; if (l.qte <= 0) { d.lignes.splice(+q.dataset.qte, 1); confirmer(`Retiré du panier : ${l.desc}`, true); }
@@ -2764,10 +2765,10 @@
     if (f.matches('[data-form-produit]')) {
       const b = f.querySelector('[type="submit"]'); if (b.disabled) return; b.disabled = true;
       try { const { p, existe } = await creerProduitDevis(f); const d = S.devis; S.feuille = null; S.rechStock = p.ref; lancerRechercheStock();
-        // Ajouté tout de suite s'il a un prix de vente et du stock ; sinon la recherche montre sa fiche.
-        const pret = d && d.etape === 2 && !existe && prixNet(p) > 0 && +p.stock > 0; const n = pret ? ajouterAuDevis(d, p) : 0; rendre();
+        // Ajouté tout de suite s'il a un prix de vente (et du stock pour une commande) ; sinon la recherche montre sa fiche.
+        const pret = d && d.etape === 2 && !existe && prixNet(p) > 0 && (d.type !== 'cmd' || +p.stock > 0); const n = pret ? ajouterAuDevis(d, p) : 0; rendre();
         if (n) confirmer(`Créé et ajouté au panier : ${p.libelle}`);
-        else toast(existe ? `Déjà au catalogue : ${p.ref} ${p.libelle || ''}.` : `Produit ${p.ref} créé.${prixNet(p) > 0 ? '' : ' Prix de vente à compléter sur le PC.'}${+p.stock > 0 ? '' : ' Pas de stock : il ne peut pas encore être ajouté.'}`); }
+        else toast(existe ? `Déjà au catalogue : ${p.ref} ${p.libelle || ''}.` : `Produit ${p.ref} créé.${prixNet(p) > 0 ? '' : ' Prix de vente à compléter sur le PC.'}${+p.stock > 0 || !d || d.type !== 'cmd' ? '' : ' Pas de stock : il ne peut pas encore être ajouté.'}`); }
       catch (er) { b.disabled = false; toast('Produit non créé : ' + er.message); } return;
     }
     if (f.matches('[data-form-pxc]')) {

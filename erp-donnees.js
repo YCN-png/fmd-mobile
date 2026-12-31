@@ -824,6 +824,7 @@
   // Provenance des lignes d'une commande client, pour l'écran et le PDF : [[titre, lignes]]. null si rien n'est commandé au fournisseur.
   D.provenances = (d) => { const l = d.lignes || []; if (!l.some((x) => x.cf)) return null;
     return [['Articles pris en stock magasin', l.filter((x) => x.produit && !x.cf)], ['Articles commandés au fournisseur', l.filter((x) => x.cf)], ['Prestations et divers', l.filter((x) => !x.produit && !x.cf)]].filter((g) => g[1].length); };
+  // Devis (propositions commerciales) : règle levée le 31/12/2026, à la demande de Yacine. Elle ne vaut plus que pour les commandes.
   // Pas de proposition commerciale ni de commande sur un produit qui n'est pas en stock (18/12/2026, demande de Yacine :
   // « on ne peut pas faire une commande ou un devis sur un produit qui n'est pas en stock »). Stock physique de la fiche :
   // 0 ou moins = refusé ; quantité totale de l'article sur le document plus grande que le stock = refusé. Lignes libres
@@ -831,7 +832,7 @@
   // cote (facultatif, 24/12/2026) = quantité mise de côté pour des commandes clients (D.misDeCote), donc pas à vendre.
   D.manqueStock = (p, qte, cote = 0) => { if (!p) return ''; const s = D.arrondi((+p.stock || 0) - cote); const nom = p.ref || p.libelle || 'Cet article';
     if (s <= 0 && cote > 0 && +p.stock > 0) return `${nom} : les ${D.nombre(p.stock)} en stock sont mis de côté pour des commandes clients.`;
-    if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une proposition commerciale ou à une commande.`;
+    if (s <= 0) return `${nom} n’est pas en stock : impossible de l’ajouter à une commande.`;
     if ((+qte || 0) > s + 1e-9) return `${nom} : seulement ${D.nombre(s)} en stock, impossible d’en mettre ${D.nombre(+qte || 0)}${D.boitageVente(p) ? ` (vendu par ${D.nombre(D.boitageVente(p))})` : ''}.`;
     return ''; };
   // ---------- boîtage de vente (22/12/2026) ----------
