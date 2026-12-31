@@ -5,7 +5,7 @@
 // D.A. FMD Signature (maquette V2 : https://claude.ai/artifact/6T9TEbxaE1DHg7L7GVLF56). Détail : cerveau/Mobile.md.
 (function () {
   'use strict';
-  const VERSION = "0.4.445"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
+  const VERSION = "0.4.446"; // remplacé à la fabrication (mobile/construire.js) par la version du logiciel FMD
   const C = window.FMD_CONFIG || {};
   const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fmd-mobile-session-serveur' }, global: window.FMDUsage ? { fetch: window.FMDUsage.fetch } : undefined });
   const app = document.getElementById('app');
@@ -1521,7 +1521,11 @@
   let numRechStock = 0;
   function lancerRechercheStock() {
     clearTimeout(minuteurStock); const num = ++numRechStock;
-    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : S.route === 'stock' ? (S.stkCat || 'tout') : 'tout'; const res = await chercherProduits(S.rechStock, S.rechStock ? 60 : 400, fam); if (num !== numRechStock) return; S.produits = res; S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
+    minuteurStock = setTimeout(async () => { try { const fam = S.route === 'devis' ? S.devisCat : S.route === 'stock' ? (S.stkCat || 'tout') : 'tout'; const doc = S.route === 'devis' && !!S.rechStock.trim();
+      let res = await chercherProduits(S.rechStock, doc ? 200 : S.rechStock ? 60 : 400, fam); if (num !== numRechStock) return;
+      // 31/12/2026 (demande de Yacine) : dans une commande ou une proposition, articles en stock d'abord. 200 résultats lus (40 affichés) pour ne pas en manquer.
+      if (doc) res = [...res.filter((p) => +p.stock > 0), ...res.filter((p) => !(+p.stock > 0))];
+      S.produits = res; S.produitsFam = fam; S.produitsCharges = true; } catch (e) { S.produits = []; S.produitsCharges = 'erreur'; toast('Catalogue : ' + e.message); } if (S.route === 'stock' || (S.route === 'devis' && S.devis && S.devis.etape === 2)) rendre(true); }, 300);
   }
   // ---------- page Stock (25/11/2026) : même écran que la maquette tablette — chiffres, magasin 3D / plan, à réapprovisionner,
   // derniers mouvements, puis tout le catalogue. Données : crm_produits (stock, pmp, alerte, emplacements3d) + crm.json
