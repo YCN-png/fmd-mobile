@@ -3106,6 +3106,7 @@ input.erp-nomcom-rempli { box-shadow: 0 0 0 3px rgba(201,152,125,.45); transitio
 .ali-prix dt { font-size: 13px; color: var(--texte-2, var(--texte)); } .ali-prix dd { margin: 2px 0 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ali-source { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; } .ali-source a { color: inherit; font-weight: 700; }
 .ali-offres { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto; }
+.ali-offre:only-child { grid-column: 1 / -1; } .ali-repli { margin-bottom: 14px; font-size: 14px; }
 .ali-offre, .ali-fait { display: flex; flex-direction: column; gap: 5px; padding: 14px; border-radius: 14px; background: var(--surface-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 .ali-offre > small { font-size: 13px; } .ali-offre > b:first-of-type { font-size: 20px; } .ali-fait { margin-top: auto; } .ali-fait > b:first-child { font-size: 16px; }
 .ali-offre .btn, .ali-fait .btn, .ali-non { min-height: 44px; justify-content: center; } .ali-offre .btn, .ali-fait .btn { margin-top: auto; }
